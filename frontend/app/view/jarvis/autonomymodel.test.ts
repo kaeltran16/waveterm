@@ -164,6 +164,14 @@ describe("initiativeCard", () => {
         expect(card?.acts.map((a) => [a.label, a.kind, a.primary === true])).toEqual(acts);
     });
 
+    it("makes Report the primary button of a review with no commits to merge", () => {
+        expect(initiativeCard("initiative-review", true)?.acts).toEqual([
+            { label: "Report", kind: "open-report", primary: true },
+            { label: "Merge", kind: "merge-initiative" },
+        ]);
+        expect(initiativeCard("initiative-held", true)).toEqual(initiativeCard("initiative-held"));
+    });
+
     it("is absent for any other kind", () => {
         expect(initiativeCard("run-land-held")).toBeNull();
     });
@@ -271,6 +279,34 @@ describe("autonomyBand", () => {
         );
         expect(band.text).toBe("Merge held: Verify failed");
         expect(band.controls.map((c) => c.kind)).toEqual(["report", "merge"]);
+    });
+
+    const ended = (readings: string[], over: Partial<EffortAutonomy> = {}): Partial<EffortAutonomy> => ({
+        summary: "nothing built",
+        reportdata: { ts: NOW, done: readings.map((reading) => ({ text: "clause", reading })) },
+        ...over,
+    });
+    it.each<[string, Partial<EffortAutonomy>, string]>([
+        ["all met", ended(["", "read another way"]), "Nothing built"],
+        ["some met", ended(["", "not met"]), "Finished, 1 of 2 done clauses met. Nothing built"],
+        ["stopped", ended(["Not met", "not met"], { stoppedts: 1 }), "Stopped, 0 of 2 done clauses met. Nothing built"],
+        ["stopped, no report data", { summary: "nothing built", stoppedts: 1 }, "Stopped. Nothing built"],
+        ["stopped, no summary", { stoppedts: 1 }, "Stopped"],
+    ])("says how it ended in review and done: %s", (_name, extra, text) => {
+        for (const state of ["review", "done"]) {
+            expect(autonomyBand({ state, ...extra }, base).text).toBe(text);
+        }
+    });
+
+    it.each([
+        ["in review", {}],
+        ["held", { merge: { state: "held", reason: "Verify failed" } }],
+    ])("makes Report the primary control with no commits to merge, %s", (_name, extra) => {
+        const band = autonomyBand({ state: "review", report: "C:/v/r.md", nocommits: true, ...extra }, base);
+        expect(band.controls).toEqual([
+            { label: "Report", kind: "report", primary: true },
+            { label: "Merge", kind: "merge" },
+        ]);
     });
 
     it("offers no Report before the report exists", () => {

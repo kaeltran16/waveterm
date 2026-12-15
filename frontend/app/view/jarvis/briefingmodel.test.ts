@@ -1339,6 +1339,22 @@ describe("buildAttentionQueue rows", () => {
         expect(queueActions(row).map((a) => a.label)).toEqual(["Report", "Merge"]);
     });
 
+    it.each([
+        [undefined, ["Merge"]],
+        [true, ["Report"]],
+    ])("reads a review card's primary button off its initiative: nocommits %s", (nocommits, primary) => {
+        const efforts = [
+            {
+                oref: "effort:e-9",
+                title: "T",
+                blockedChunks: [],
+                autonomy: { state: "review", nocommits },
+            } as EffortCardModel,
+        ];
+        const acts = queueActions(rowOf(item({ kind: "initiative-review", effortoid: "e-9" }), efforts));
+        expect(acts.filter((a) => a.primary).map((a) => a.label)).toEqual(primary);
+    });
+
     it("marks a blocked chunk of an initiative the conductor drives as parked, and no other", () => {
         const effort = (oid: string, autonomy?: EffortAutonomy) =>
             ({

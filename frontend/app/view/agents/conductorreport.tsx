@@ -549,9 +549,10 @@ export function ReportFooter({
                 <button
                     type="button"
                     data-report-merge
+                    data-primary={f.mergePrimary ? "" : undefined}
                     disabled={busy}
                     onClick={merge}
-                    className={cn(PRIMARY_BTN, "flex-none")}
+                    className={cn(f.mergePrimary ? PRIMARY_BTN : SECONDARY_BTN, "flex-none")}
                 >
                     Merge
                 </button>

@@ -901,6 +901,41 @@ func TestFinish(t *testing.T) {
 	}
 }
 
+func TestFinishRecordsABranchWithNoCommits(t *testing.T) {
+	ctx := context.Background()
+	report := filepath.Join(t.TempDir(), "report.md")
+	mustAct(t, os.WriteFile(report, []byte("# What landed\n"), 0o644))
+	cases := []struct {
+		name, landing string
+		arrange       func(t *testing.T, tree string, git func(...string) string)
+		want          bool
+	}{
+		{"no commits", effortauto.Landing_Branch, func(*testing.T, string, func(...string) string) {}, true},
+		{"a commit main lacks", effortauto.Landing_Branch, func(_ *testing.T, tree string, git func(...string) string) {
+			git("-C", tree, "commit", "-q", "--allow-empty", "-m", "work")
+		}, false},
+		{"git cannot be read", effortauto.Landing_Branch, func(t *testing.T, _ string, _ func(...string) string) {
+			initiativeProjectPath = func(string) (string, error) { return t.TempDir(), nil }
+		}, false},
+		{"on main", effortauto.Landing_Main, func(*testing.T, string, func(...string) string) {}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, _, git := keptBranchEffort(t)
+			mustAct(t, handoffOn(t, e.OID, c.landing))
+			a := mustEffort(t, e.OID).Autonomy
+			c.arrange(t, a.Worktree, git)
+			tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, strings.TrimPrefix(a.Conductor, "tab:"))
+			mustAct(t, err)
+			mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Finish, Report: report,
+				Summary: "stopped", SourceBlock: "block:" + tab.BlockIds[0]}))
+			if got := mustEffort(t, e.OID).Autonomy.NoCommits; got != c.want {
+				t.Fatalf("NoCommits = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestStanding(t *testing.T) {
 	ctx := context.Background()
 	stubConductor(t, nil)

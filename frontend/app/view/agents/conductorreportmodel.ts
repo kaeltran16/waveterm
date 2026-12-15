@@ -5,6 +5,7 @@
 // (autonomy.reportdata) and the change map read from git. Every answer is computed by rule, so the wording stays true
 // for any initiative; the conductor files facts, not the report's prose.
 
+import { clauseCount, clauseMet, clausesMetText } from "@/app/view/jarvis/autonomymodel";
 import { fmtGap } from "./arcmessagemodel";
 import { plural } from "./cockpitsurfacemodel";
 import { agentIdOf, runIdOf, workSpan } from "./initiativeoverviewmodel";
@@ -51,7 +52,8 @@ export type ConductorReport = {
     questions: ReportQuestion[];
     guards: ReportGuard[];
     changes: ReportChanges;
-    footer: { landing: string; canMerge: boolean; landed: boolean };
+    // a branch with nothing to merge keeps Merge, but not as the primary button
+    footer: { landing: string; canMerge: boolean; mergePrimary: boolean; landed: boolean };
 };
 
 const AREA_COLORS = 6;
@@ -60,7 +62,6 @@ const SUB_CALLS = 2;
 const SHORT_ID = 8;
 const MINUS = "−";
 const DONE_STATE = "done";
-const STOPPED_STATE = "stopped";
 const DEFERRED = "deferred";
 const LANDED = "landed";
 const HELD = "held";
@@ -106,20 +107,32 @@ type Ctx = {
 const runsWorkers = (c: Ctx) => `${plural(c.runs, "run")}, ${plural(c.workers, "worker")}`;
 
 function asked(c: Ctx): ReportQuestion {
-    const read = c.d.done.filter((x) => x.reading).length;
-    const n = c.d.done.length;
-    // a stopped initiative may finish with its done line unmet
-    const stopped = c.e.autonomy?.state === STOPPED_STATE;
+    const count = clauseCount(c.d);
+    const read = c.d.done.filter((x) => x.reading && clauseMet(x)).length;
+    const answer = askedAnswer(c.e.autonomy?.stoppedts != null, count);
     return {
         key: "asked",
         question: "Did it do what I asked?",
-        answer: stopped ? "Stopped" : "Yes",
-        tone: stopped ? "warn" : "ok",
-        sub: `${n} of ${plural(n, "done clause")}` + (read > 0 ? ` · ${plural(read, "reading")}` : ""),
-        lines: c.d.done.map((x) =>
-            x.reading ? line(`${x.text}: read as ${x.reading}`, "warn", x.refs) : line(x.text, "ok", x.refs)
-        ),
+        answer,
+        tone: answer === "Yes" ? "ok" : "warn",
+        sub: clausesMetText(count) + (read > 0 ? ` · ${plural(read, "reading")}` : ""),
+        lines: c.d.done.map((x) => {
+            if (!x.reading) {
+                return line(x.text, "ok", x.refs);
+            }
+            return line(`${x.text}: ${clauseMet(x) ? "read as " : ""}${x.reading}`, "warn", x.refs);
+        }),
     };
+}
+
+function askedAnswer(stopped: boolean, { met, total }: { met: number; total: number }): string {
+    if (stopped) {
+        return "Stopped";
+    }
+    if (met === total) {
+        return "Yes";
+    }
+    return met > 0 ? "Partly" : "No";
 }
 
 function metricDelta(m: EffortReportMetric): string | null {
@@ -287,14 +300,14 @@ function changesOf(map: ChangeMapState): ReportChanges {
 function footerOf(a: EffortAutonomy, map: ChangeMapState): ConductorReport["footer"] {
     if (a.landing === MAIN) {
         const commits = map.kind === "ok" ? ` · ${plural(map.map.commits, "commit")}` : "";
-        return { landing: `landed on main${commits}`, canMerge: false, landed: true };
+        return { landing: `landed on main${commits}`, canMerge: false, mergePrimary: false, landed: true };
     }
     const branch = a.branch ?? "";
     if (a.merge?.state === LANDED || a.state === DONE_STATE) {
-        return { landing: `merged ${branch} → main`, canMerge: false, landed: true };
+        return { landing: `merged ${branch} → main`, canMerge: false, mergePrimary: false, landed: true };
     }
     const held = a.merge?.state === HELD ? ` · held: ${a.merge.reason ?? ""}` : "";
-    return { landing: `${branch} → main${held}`, canMerge: true, landed: false };
+    return { landing: `${branch} → main${held}`, canMerge: true, mergePrimary: !a.nocommits, landed: false };
 }
 
 // a main landing whose runs recorded no commits comes back with no range to compare

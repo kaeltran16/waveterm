@@ -99,27 +99,49 @@ describe("conductorReport", () => {
         });
     });
 
-    it.each([
-        ["done", "Yes", "ok"],
-        ["review", "Yes", "ok"],
-        ["stopped", "Stopped", "warn"],
-    ])("answers Did it do what I asked? in state %s with every clause, a read one amber", (state, answer, tone) => {
-        const r = report(
-            effort(
-                data({
-                    done: [
-                        { text: "Leftovers removed", refs: ["#1", "#2"] },
-                        { text: "dag lock no longer waits on git", reading: "all git work under it" },
-                    ],
-                }),
-                { state }
-            )
-        );
-        const asked = q(r, "asked");
-        expect([asked.answer, asked.tone, asked.sub]).toEqual([answer, tone, "2 of 2 done clauses · 1 reading"]);
+    // the waiting card draws the same cases (pkg/jarvis attentioninitiative_test.go) and must agree on the counts
+    const STOPPED = { stoppedts: FINISH - MIN };
+    it.each<[string, string[], Partial<EffortAutonomy>, string, string, string]>([
+        ["all met", ["", ""], {}, "Yes", "ok", "2 of 2 done clauses met"],
+        [
+            'a reading that is not "not met"',
+            ["", "noted, met on staging"],
+            {},
+            "Yes",
+            "ok",
+            "2 of 2 done clauses met · 1 reading",
+        ],
+        ["some met", ["", "not met: no time", ""], {}, "Partly", "warn", "2 of 3 done clauses met"],
+        ["none met, in another case", ["Not met: no time"], {}, "No", "warn", "0 of 1 done clause met"],
+        ["stopped with all met", [""], STOPPED, "Stopped", "warn", "1 of 1 done clause met"],
+        ["stopped with some met", ["not met", ""], STOPPED, "Stopped", "warn", "1 of 2 done clauses met"],
+        [
+            "stopped with none met",
+            ["not met", "NOT MET: cut", "not met"],
+            STOPPED,
+            "Stopped",
+            "warn",
+            "0 of 3 done clauses met",
+        ],
+    ])("answers Did it do what I asked? %s", (_name, readings, autonomy, answer, tone, sub) => {
+        const done = readings.map((reading) => ({ text: "clause", reading }));
+        for (const state of ["review", "done"]) {
+            const asked = q(report(effort(data({ done }), { ...autonomy, state })), "asked");
+            expect([asked.answer, asked.tone, asked.sub]).toEqual([answer, tone, sub]);
+        }
+    });
+
+    it("lines each done clause, amber with how it was read or why it is not met", () => {
+        const done = [
+            { text: "Leftovers removed", refs: ["#1", "#2"] },
+            { text: "dag lock no longer waits on git", reading: "all git work under it" },
+            { text: "Docs fixed", reading: "Not met: no time" },
+        ];
+        const asked = q(report(effort(data({ done }))), "asked");
         expect(asked.lines.map((l) => [l.text, l.tone, l.refs.map((x) => x.text)])).toEqual([
             ["Leftovers removed", "ok", ["#1", "#2"]],
             ["dag lock no longer waits on git: read as all git work under it", "warn", []],
+            ["Docs fixed: Not met: no time", "warn", []],
         ]);
     });
 
@@ -320,7 +342,14 @@ describe("conductorReport", () => {
                 "a branch in review",
                 { state: "review", landing: "branch", branch: "wave/init-dc4f8b66" },
                 OK,
-                { landing: "wave/init-dc4f8b66 → main", canMerge: true, landed: false },
+                { landing: "wave/init-dc4f8b66 → main", canMerge: true, mergePrimary: true, landed: false },
+                "review",
+            ],
+            [
+                "a branch with no commits",
+                { state: "review", landing: "branch", branch: "wave/x", nocommits: true },
+                OK,
+                { landing: "wave/x → main", canMerge: true, mergePrimary: false, landed: false },
                 "review",
             ],
             [
@@ -332,28 +361,33 @@ describe("conductorReport", () => {
                     merge: { state: "held", reason: "main has uncommitted changes" },
                 },
                 OK,
-                { landing: "wave/x → main · held: main has uncommitted changes", canMerge: true, landed: false },
+                {
+                    landing: "wave/x → main · held: main has uncommitted changes",
+                    canMerge: true,
+                    mergePrimary: true,
+                    landed: false,
+                },
                 "review",
             ],
             [
                 "a merged branch",
                 { state: "done", landing: "branch", branch: "wave/x", merge: { state: "landed", commit: "abc1234" } },
                 OK,
-                { landing: "merged wave/x → main", canMerge: false, landed: true },
+                { landing: "merged wave/x → main", canMerge: false, mergePrimary: false, landed: true },
                 "done",
             ],
             [
                 "a main landing",
                 {},
                 OK,
-                { landing: "landed on main · 6 commits", canMerge: false, landed: true },
+                { landing: "landed on main · 6 commits", canMerge: false, mergePrimary: false, landed: true },
                 "done",
             ],
             [
                 "a main landing while the map loads",
                 {},
                 { kind: "loading" },
-                { landing: "landed on main", canMerge: false, landed: true },
+                { landing: "landed on main", canMerge: false, mergePrimary: false, landed: true },
                 "done",
             ],
         ])("%s", (_name, autonomy, map, footer, badge) => {

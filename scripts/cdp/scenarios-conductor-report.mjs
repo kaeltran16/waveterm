@@ -7,7 +7,8 @@
 // stubbed by assignment; teardown puts both back. The maps name this checkout and real commits in it, so the Diff
 // surface the openers land on reads a real range.
 //
-// Steps: 1-5 main, 6-9 branch, 10 hub, 11 initiative tab, 12 main with no commits recorded.
+// Steps: 1-5 main, 6-9 branch, 10 hub, 11 initiative tab, 12 main with no commits recorded, 13 a branch stopped before
+// anything was built.
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -369,6 +370,7 @@ const READ = `(() => {
             landing: flat(footer.querySelector("[data-report-landing]")),
             landed: footer.querySelector("[data-report-landed]") != null,
             merge: footer.querySelector("[data-report-merge]") != null,
+            mergePrimary: footer.querySelector("[data-report-merge]")?.dataset.primary != null,
             mergeEnabled: footer.querySelector("[data-report-merge]")?.disabled === false,
             openDiff: footer.querySelector("[data-report-open-diff]")?.disabled === false,
             openDiffTitle: footer.querySelector("[data-report-open-diff]")?.title ?? null,
@@ -702,6 +704,7 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                     o.merges === 1 &&
                     o.footer?.merge &&
                     o.footer.mergeEnabled &&
+                    o.footer.mergePrimary &&
                     !o.footer.landed &&
                     o.footer.landing === `${BRANCH} → main` &&
                     o.footer.openDiff &&
@@ -857,6 +860,33 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                     !o.map.diff &&
                     o.map.diffTitle === NO_RANGE_TITLE;
                 return [ok, { footer: o.footer, map: o.map }];
+            });
+
+            await step("13. branch: stopped at its check-in with no clause met: Did it do what I asked? reads Stopped, 0 of 3 done clauses met in amber, no line says read as, and Merge is there but not primary", async () => {
+                const stopped = branchEffort(f, now, { stoppedts: now - 10 * MIN, nocommits: true, summary: "Nothing built before the stop." });
+                stopped.chunks = stopped.chunks.map((c) => ({ ...c, status: "pending" }));
+                stopped.autonomy.reportdata = {
+                    ts: stopped.autonomy.reportdata.ts,
+                    done: ["Suites audited", "Slices merged", "Re-measured"].map((text) => ({ text, reading: "not met: stopped before it was built" })),
+                };
+                await seedDetail(h, stopped);
+                await showBranch();
+                const drawn = await waitRead(h, `(o) => o.inConductorTab && o.badge === "review" && o.summary === "Nothing built before the stop."`);
+                await openQuestion(h, "asked");
+                const o = await read(h);
+                await h.shot(SHOT(13, "stopped"));
+                await seedDetail(h, branchEffort(f, now));
+                const asked = o.questions.find((x) => x.key === "asked");
+                const ok =
+                    drawn &&
+                    asked.answer === "Stopped" &&
+                    asked.tone === "warn" &&
+                    asked.sub === "0 of 3 done clauses met" &&
+                    asked.lines.length === 3 &&
+                    asked.lines.every((l) => l.tone === "warn" && l.text.includes(": not met: ") && !l.text.includes("read as")) &&
+                    o.footer.merge &&
+                    !o.footer.mergePrimary;
+                return [ok, { asked, footer: o.footer }];
             });
 
             return steps;

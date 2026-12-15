@@ -161,8 +161,8 @@ export interface QueueRow {
     // a blocked initiative chunk: what Unblock and Done write to, and the open that lands on it
     chunk?: QueueChunk;
     // an initiative card (autonomymodel): the initiative its buttons act on, its report file ("" before one
-    // is written), and the card's detail line
-    initiative?: { effortOid: string; report: string };
+    // is written), whether its branch has nothing to merge, and the card's detail line
+    initiative?: { effortOid: string; report: string; noCommits?: boolean };
     subline?: string;
     // a held land's bare reason: which of its buttons can clear it
     holdReason?: string;
@@ -359,7 +359,11 @@ function initiativeRow(a: AttentionItem, effort: EffortCardModel | undefined): Q
         runId: null,
         taskId: "",
         retry: false,
-        initiative: { effortOid: oid, report: effort?.autonomy?.report ?? "" },
+        initiative: {
+            effortOid: oid,
+            report: effort?.autonomy?.report ?? "",
+            noCommits: effort?.autonomy?.nocommits,
+        },
         subline: a.why ?? "",
     };
 }
@@ -469,7 +473,7 @@ export function queueActions(row: QueueRow): QueueAct[] {
     if (row.chunk != null) {
         return CHUNK_ACTS;
     }
-    const card = initiativeCard(row.wireKind);
+    const card = initiativeCard(row.wireKind, row.initiative?.noCommits);
     if (card != null) {
         return card.acts;
     }

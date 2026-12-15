@@ -34,11 +34,11 @@ export const autoHub = {
         await h.goto("jarvis");
         await setFixture(h, "autonomy");
 
-        // 1. the Waiting tray holds the four initiative cards and the parked chunk, each with its buttons
+        // 1. the Waiting tray holds the five initiative cards and the parked chunk, each with its buttons
         await openWaitingTray(h);
         const waiting = await lookEval(h, `
             const fx = ${FIXTURE};
-            await until(() => document.querySelectorAll('[data-jarvis-brief-row="queue"]').length >= 5, 4000);
+            await until(() => document.querySelectorAll('[data-jarvis-brief-row="queue"]').length >= 6, 4000);
             await nap(500);
             const rows = [...document.querySelectorAll('[data-jarvis-brief-row="queue"]')];
             const card = (title) => {
@@ -46,6 +46,7 @@ export const autoHub = {
                 if (r == null) return null;
                 const kind = r.querySelector("[data-jarvis-queue-kind]");
                 return {
+                    text: flat(r),
                     kind: flat(kind),
                     pulse: kind?.classList.contains("pulse-glow") ?? false,
                     acts: [...r.querySelectorAll("[data-jarvis-queue-act]")].map((b) => flat(b)),
@@ -60,6 +61,7 @@ export const autoHub = {
                 held: card(fx.held),
                 parked: card(fx.parked),
                 done: card(fx.done),
+                stopped: card(fx.stopped),
             };
         `);
         const { fx } = waiting;
@@ -163,7 +165,8 @@ export const autoHub = {
             detail: JSON.stringify(sent),
         });
 
-        // 4. the initiative whose start the CPU gate refused: its row and its band wait for CPU, and Pause stays
+        // 4. the initiative whose start the CPU gate refused: its row and its band wait for CPU, and Pause stays.
+        // Its row is past its project's cap, so the group opens for it and closes after
         const gated = await lookEval(h, `
             const fx = ${FIXTURE};
             const { AUTONOMY_PLANS } = await mod("app/view/jarvis/briefingfixtures.ts");
@@ -173,7 +176,10 @@ export const autoHub = {
             const key = "effort:" + fx.gatedOid;
             const plan = AUTONOMY_PLANS.find((e) => e.oid === fx.gatedOid);
             if (plan != null) globalStore.set(effortDetailAtom, (prev) => new Map(prev).set(key, plan));
+            const more = (which) => document.querySelectorAll('[data-jarvis-group-more="' + which + '"]').forEach((b) => b.click());
+            more("more");
             const row = () => ${rowsExpr}.find((el) => flat(el).includes(fx.gated));
+            await until(() => row() != null, 3000);
             row()?.scrollIntoView({ block: "center" });
             row()?.click();
             const band = () => document.querySelector('[data-hub-initiative="' + fx.gatedOid + '"] [data-jarvis-autonomy-band]');
@@ -202,9 +208,61 @@ export const autoHub = {
             const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
             const { globalStore } = await mod("app/store/jotaiStore.ts");
             (await mod("app/view/agents/workspacestore.ts")).closeWorkspaceTab("hub", "initiative:" + fx.gatedOid);
+            document.querySelectorAll('[data-jarvis-group-more="less"]').forEach((b) => b.click());
             globalStore.set(effortDetailAtom, (prev) => {
                 const next = new Map(prev);
                 next.delete("effort:" + fx.gatedOid);
+                return next;
+            });
+        `);
+
+        // 5. the initiative stopped before anything was built: its card (read in step 1) and its band say so, and Report
+        // is the primary button of both. Its row is past its project's cap, so the group opens for it and closes after
+        const band = await lookEval(h, `
+            const fx = ${FIXTURE};
+            const { AUTONOMY_PLANS } = await mod("app/view/jarvis/briefingfixtures.ts");
+            const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const more = (which) => document.querySelectorAll('[data-jarvis-group-more="' + which + '"]').forEach((b) => b.click());
+            const plan = AUTONOMY_PLANS.find((e) => e.oid === fx.stoppedOid);
+            globalStore.set(effortDetailAtom, (prev) => new Map(prev).set("effort:" + fx.stoppedOid, plan));
+            more("more");
+            const row = () => ${rowsExpr}.find((el) => flat(el).includes(fx.stopped));
+            await until(() => row() != null, 3000);
+            row()?.click();
+            const band = () => document.querySelector('[data-hub-initiative="' + fx.stoppedOid + '"] [data-jarvis-autonomy-band]');
+            await until(() => band() != null, 4000);
+            await nap(700);
+            const controls = [...(band()?.querySelectorAll("[data-jarvis-autonomy-control]") ?? [])];
+            const out = {
+                text: flat(band()?.querySelector("[data-jarvis-autonomy-band-text]")),
+                controls: controls.map((b) => flat(b)),
+                primary: controls.filter((b) => b.dataset.primary != null).map((b) => flat(b)),
+            };
+            more("less");
+            return out;
+        `);
+        await h.shot("cdp-shots/auto-hub-5-stopped.png");
+        const ENDED = "topped, 0 of 3 done clauses met";
+        const reportFirst = (c, acts) =>
+            JSON.stringify(acts) === JSON.stringify(["Report", "Merge"]) && JSON.stringify(c.primary) === JSON.stringify(["Report"]);
+        steps.push({
+            step: "5. a stopped initiative with no clause met: its waiting card and its band read Stopped, 0 of 3 done clauses met, with Report primary and Merge not",
+            ok:
+                waiting.stopped?.text.includes(`s${ENDED}`) &&
+                reportFirst(waiting.stopped, waiting.stopped.acts) &&
+                band.text.startsWith(`S${ENDED}`) &&
+                reportFirst(band, band.controls),
+            detail: JSON.stringify({ card: waiting.stopped, band }),
+        });
+        await lookEval(h, `
+            const fx = ${FIXTURE};
+            const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            (await mod("app/view/agents/workspacestore.ts")).closeWorkspaceTab("hub", "initiative:" + fx.stoppedOid);
+            globalStore.set(effortDetailAtom, (prev) => {
+                const next = new Map(prev);
+                next.delete("effort:" + fx.stoppedOid);
                 return next;
             });
         `);

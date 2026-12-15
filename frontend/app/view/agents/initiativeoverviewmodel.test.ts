@@ -321,7 +321,13 @@ describe("initiativeOverview: cards", () => {
         [
             "review: the report",
             { state: "review", summary: "All landed.", report: "C:/r/report.md" },
-            [{ kind: "review", summary: "All landed.", report: "C:/r/report.md" }],
+            [{ kind: "review", summary: "All landed.", report: "C:/r/report.md", mergePrimary: true }],
+            "Review",
+        ],
+        [
+            "review of a branch with no commits",
+            { state: "review", nocommits: true },
+            [{ kind: "review", summary: "", report: null, mergePrimary: false }],
             "Review",
         ],
     ])("%s", (_, autonomy, cards, word) => {

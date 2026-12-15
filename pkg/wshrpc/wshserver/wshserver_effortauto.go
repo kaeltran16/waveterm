@@ -401,9 +401,10 @@ func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*ws
 	if err != nil {
 		return nil, err
 	}
+	noCommits := branchOnMain(ctx, e) != ""
 	now := time.Now().UnixMilli()
 	return applyAutonomy(ctx, e.OID, effortauto.Action_Finish, facts, func(s *waveobj.Effort) error {
-		s.Autonomy.Report, s.Autonomy.Summary = path, strings.TrimSpace(data.Summary)
+		s.Autonomy.Report, s.Autonomy.Summary, s.Autonomy.NoCommits = path, strings.TrimSpace(data.Summary), noCommits
 		if s.Autonomy.State != waveobj.EffortAuto_Done {
 			return nil
 		}
@@ -494,7 +495,7 @@ func branchOnMain(ctx context.Context, e *waveobj.Effort) string {
 		}
 	}
 	if err != nil {
-		log.Printf("effort %s: reading whether main has the commits of %s, so it is recorded as kept: %v", e.OID, e.Autonomy.Branch, err)
+		log.Printf("effort %s: reading whether main has the commits of %s, so it is taken as lacking some: %v", e.OID, e.Autonomy.Branch, err)
 	}
 	return ""
 }

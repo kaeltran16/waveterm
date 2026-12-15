@@ -87,7 +87,11 @@ func initiativeItem(ini AttentionInitiative, nowMs int64) (wshrpc.AttentionItem,
 		item.Reason = "branch kept as it was"
 	case a.State == waveobj.EffortAuto_Review:
 		item.Kind, item.Action = AttentionInitiativeReview, "Review"
-		item.Text = "done line met. Review the branch and merge."
+		next := "Review the branch and merge."
+		if a.NoCommits {
+			next = "Nothing to merge."
+		}
+		item.Text = howItEnded(a) + ". " + next
 		item.Why = fmt.Sprintf("%s · %d chunks landed · +%d −%d in %d files · %d went to follow-ups",
 			a.Branch, countChunks(e, chunkStatusDone), ini.Git.Add, ini.Git.Del, ini.Git.Files, countChunks(e, chunkStatusDeferred))
 		synced := ini.Git.SyncedTs
@@ -97,14 +101,50 @@ func initiativeItem(ini AttentionInitiative, nowMs int64) (wshrpc.AttentionItem,
 		item.Reason = "synced with main " + ageText(nowMs-synced)
 	case a.State == waveobj.EffortAuto_Done && a.Landing == "main" && !a.Acked:
 		item.Kind, item.Action = AttentionInitiativeDone, "Acknowledge"
-		item.Text = fmt.Sprintf("done on main, %d chunks", countChunks(e, chunkStatusDone))
+		landed := countChunks(e, chunkStatusDone)
+		item.Text = fmt.Sprintf("%s, %d %s on main", howItEnded(a), landed, pluralOf(landed, "chunk"))
 		item.Why = a.Summary
-		item.Reason = "landed on main"
+		item.Reason = "lands on main"
 	default:
 		return wshrpc.AttentionItem{}, false
 	}
 	item.Key = item.Kind + ":" + e.OID
 	return item, true
+}
+
+// mirrored in the frontend's autonomymodel.ts (NOT_MET), which the report and the band count by
+const readingNotMet = "not met"
+
+// howItEnded is how a finished initiative stands against its done line. Only a stop or a filed report says more than
+// "finished".
+func howItEnded(a *waveobj.EffortAutonomy) string {
+	met, total := 0, 0
+	if a.ReportData != nil {
+		total = len(a.ReportData.Done)
+		for _, c := range a.ReportData.Done {
+			if !strings.HasPrefix(strings.ToLower(c.Reading), readingNotMet) {
+				met++
+			}
+		}
+	}
+	ended := "finished"
+	switch {
+	case a.StoppedTs > 0:
+		ended = "stopped"
+	case total > 0 && met == total:
+		return "done line met"
+	}
+	if total == 0 {
+		return ended
+	}
+	return fmt.Sprintf("%s, %d of %d done %s met", ended, met, total, pluralOf(total, "clause"))
+}
+
+func pluralOf(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
 }
 
 func countChunks(e *waveobj.Effort, status string) int {

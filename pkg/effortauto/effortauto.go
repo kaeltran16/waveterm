@@ -148,7 +148,7 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		a.State, a.Baseline, a.CheckInTs = waveobj.EffortAuto_Auto, f.Chunks, 0
 		return Line("check-in: " + checkInKeepGoing), nil
 	case Action_Stop:
-		a.State, a.GateWait = waveobj.EffortAuto_Stopped, nil
+		a.State, a.StoppedTs, a.GateWait = waveobj.EffortAuto_Stopped, f.Now, nil
 		return Line("check-in: " + checkInStop), nil
 	case Action_Finish:
 		if f.ReportData != nil {
