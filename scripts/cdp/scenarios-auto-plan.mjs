@@ -79,6 +79,19 @@ const menuItems = (h, title) =>
         return labels;
     `);
 
+// the items the index row's context menu offers
+const rowMenuItems = (h, title) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+        const row = [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((el) => flat(el).includes(${JSON.stringify(title)}));
+        row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+        await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+        const labels = globalStore.get(contextMenuAtom)?.items.map((i) => i.label).filter(Boolean) ?? [];
+        closeContextMenu();
+        return labels;
+    `);
+
 // closes the conductor of the initiative's fixture (or puts it back), with a wake on its last chunk, and redraws
 async function closeConductor(h, oid, closed) {
     await seedPlans(h, false);
@@ -293,10 +306,68 @@ export const autoPlan = {
                 same(manual.sent, [{ effortoid: fx.plan.oid, action: "leave" }]),
             detail: JSON.stringify(manual),
         });
+
+        // 9. the menu's Pause on the auto initiative, with both writes caught: the conductor is paused, not the status
+        await openPlan(h, fx.auto);
+        const menuPause = await lookEval(h, `
+            ${TAB_OF}
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            const sent = { auto: [], status: [] };
+            for (const [command, to] of [["EffortAutoCommand", sent.auto], ["EffortMutateCommand", sent.status]]) {
+                (window.__heldRpc ??= {})[command] ??= RpcApi[command];
+                RpcApi[command] = async (_client, data) => {
+                    to.push(data);
+                    return {};
+                };
+            }
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+            tabOf(${JSON.stringify(fx.auto)})?.querySelector("[data-hub-initiative-menu]")?.click();
+            await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+            globalStore.get(contextMenuAtom)?.items.find((i) => i.label === "Pause")?.click();
+            closeContextMenu();
+            const toasts = () => [...document.querySelectorAll("[data-jarvis-brief-toast]")].map(flat);
+            await until(() => toasts().some((t) => t.startsWith("Paused")), 3000);
+            return { ...sent, toasts: toasts() };
+        `);
+        await h.shot("cdp-shots/auto-plan-9-menu-pause.png");
+        await releaseRpc(h, "EffortAutoCommand");
+        await releaseRpc(h, "EffortMutateCommand");
+        const { workspaceid: menuWorkspace, ...menuRequest } = menuPause?.auto?.[0] ?? {};
+        steps.push({
+            step: "9. the auto initiative's menu Pause sends one pause with the initiative and the workspace, writes no status, and toasts Paused",
+            ok:
+                menuPause?.auto?.length === 1 &&
+                !!menuWorkspace &&
+                same(menuRequest, { effortoid: fx.plan.oid, action: "pause" }) &&
+                menuPause.status.length === 0 &&
+                menuPause.toasts.some((t) => t.startsWith("Paused")),
+            detail: JSON.stringify(menuPause),
+        });
+
+        // 10 and 11. the tab's menu and the row's follow the conductor, as the band does
+        const pauseItems = (labels) => labels.filter((l) => l === "Pause" || l === "Resume");
+        const menusOf = async (title) => {
+            await openPlan(h, title);
+            return { tab: await menuItems(h, title), row: await rowMenuItems(h, title) };
+        };
+        const pausedMenus = await menusOf(fx.paused);
+        steps.push({
+            step: "10. the paused initiative's tab menu and row menu offer Resume, not Pause",
+            ok: same(pauseItems(pausedMenus.tab), ["Resume"]) && same(pauseItems(pausedMenus.row), ["Resume"]),
+            detail: JSON.stringify(pausedMenus),
+        });
+        const checkinMenus = await menusOf(fx.checkin);
+        steps.push({
+            step: "11. at a check-in the tab menu and the row menu offer neither Pause nor Resume, and still offer Archive",
+            ok: [checkinMenus.tab, checkinMenus.row].every((m) => pauseItems(m).length === 0 && m.includes("Archive")),
+            detail: JSON.stringify(checkinMenus),
+        });
         return steps;
     },
     async teardown(h) {
         await releaseRpc(h, "EffortAutoCommand").catch(() => {});
+        await releaseRpc(h, "EffortMutateCommand").catch(() => {});
         // Hub's tabs outlive the surface, so the fixture's close before it goes
         await lookEval(
             h,

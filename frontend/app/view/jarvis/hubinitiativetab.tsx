@@ -208,7 +208,7 @@ function InitiativeHead({
             run(() => effortstore.renameEffort(oref, next));
         }
     };
-    const ops = effortOps(deps, oref, effort.title, effort.status);
+    const ops = effortOps(deps, oref, effort);
     const openMenu = (ev: React.MouseEvent) =>
         showInitiativeMenu({ oid: effort.oid, title: effort.title }, ev, {
             work:

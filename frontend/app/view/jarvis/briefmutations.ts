@@ -16,11 +16,18 @@ import type { ChunkRowModel } from "./effortstore";
 import type { TrackerEdits } from "./inlinetrackerview";
 import { appendInStageAt, canRemove, moveTarget, stageMoveTarget, stageRunLabels } from "./trackeredit";
 
-export type EffortOps = { togglePause: () => void; archive: () => void; unarchive: () => void; remove: () => void };
+export type EffortOps = {
+    // null where the initiative offers neither Pause nor Resume
+    pause: { label: PauseEntry["label"]; run: () => void } | null;
+    archive: () => void;
+    unarchive: () => void;
+    remove: () => void;
+};
 
 export type EffortWrites = Pick<
     typeof effortstore,
     | "setEffortStatus"
+    | "actOnAutonomy"
     | "setEffortProject"
     | "unarchiveEffort"
     | "deleteEffort"
@@ -97,17 +104,64 @@ export function moveToProjectItems(
     ];
 }
 
-// the plan footer and the row's context menu act through these, so the two cannot drift apart
-export function effortOps(deps: MutationDeps, oref: string, title: string, status: string): EffortOps {
-    const { store, undo } = deps;
+// what a press writes: the initiative's own status, then its conductor's
+export type PauseWrite = { status?: string; auto?: "pause" | "resume" };
+export type PauseEntry = { label: "Pause" | "Resume"; send: PauseWrite; undo: PauseWrite };
+export type PausableEffort = { status: string; autonomy?: EffortAutonomy };
+
+const PAUSED = "paused";
+const ACTIVE = "active";
+const AUTONOMY_DONE = "done";
+// the states the server takes a pause from (pkg/effortauto allowedFrom)
+const CONDUCTOR_RUNS = new Set(["kickoff", "auto", "usage"]);
+
+// What the menu's Pause or Resume sends, null where it offers neither. A driven initiative's own status is never set to
+// paused, by a press or by its undo: one left so never gets a replacement conductor (pkg/conductor replaceable).
+export function pauseEntry({ status, autonomy }: PausableEffort): PauseEntry | null {
+    if (autonomy == null || autonomy.state === AUTONOMY_DONE) {
+        return status === PAUSED
+            ? { label: "Resume", send: { status: ACTIVE }, undo: { status } }
+            : { label: "Pause", send: { status: PAUSED }, undo: { status } };
+    }
+    const runs = CONDUCTOR_RUNS.has(autonomy.state);
+    if (!runs && autonomy.state !== PAUSED) {
+        return null;
+    }
+    if (runs && status !== PAUSED) {
+        return { label: "Pause", send: { auto: "pause" }, undo: { auto: "resume" } };
+    }
     return {
-        togglePause: () => {
-            const next = status === "paused" ? "active" : "paused";
-            writeThenToast(undo, () => store.setEffortStatus(oref, next), {
-                text: next === "paused" ? "Paused" : "Resumed",
-                inverse: () => store.setEffortStatus(oref, status),
-            });
-        },
+        label: "Resume",
+        send: { ...(status === PAUSED ? { status: ACTIVE } : {}), ...(runs ? {} : { auto: "resume" as const }) },
+        undo: { auto: "pause" },
+    };
+}
+
+// the plan footer and the row's context menu act through these, so the two cannot drift apart
+export function effortOps(deps: MutationDeps, oref: string, effort: PausableEffort & { title: string }): EffortOps {
+    const { store, undo } = deps;
+    const { title } = effort;
+    const entry = pauseEntry(effort);
+    const write = async (w: PauseWrite) => {
+        if (w.status != null) {
+            await store.setEffortStatus(oref, w.status);
+        }
+        if (w.auto != null) {
+            await store.actOnAutonomy(oref, w.auto);
+        }
+    };
+    return {
+        pause:
+            entry == null
+                ? null
+                : {
+                      label: entry.label,
+                      run: () =>
+                          writeThenToast(undo, () => write(entry.send), {
+                              text: `${entry.label}d`,
+                              inverse: () => write(entry.undo),
+                          }),
+                  },
         archive: () =>
             writeThenToast(undo, () => store.setEffortStatus(oref, "archived"), {
                 text: `Archived “${title}”`,
@@ -127,7 +181,7 @@ export function trackerEdits(
     deps: MutationDeps,
     input: {
         oref: string;
-        effort: { title: string; status: string };
+        effort: PausableEffort & { title: string };
         chunks: ChunkRowModel[];
         pendingDeletes: Set<string>;
         ui: Pick<TrackerEdits, "onRename" | "onDetails" | "onActivity" | "onConnectJira">;
@@ -148,12 +202,11 @@ export function trackerEdits(
             () => store.removeChunks(oref, chunks, labels)
         );
     };
-    const status = input.effort.status;
-    const ops = effortOps(deps, oref, input.effort.title, status);
+    const ops = effortOps(deps, oref, input.effort);
     return {
         oid: oref.replace(/^effort:/, ""),
         title: input.effort.title,
-        effortStatus: status,
+        effortStatus: input.effort.status,
         total: chunks.length,
         stages: stageOptions(chunks),
         onSetStatus: (label, next) => {
@@ -197,7 +250,7 @@ export function trackerEdits(
         onDetails: input.ui.onDetails,
         onActivity: input.ui.onActivity,
         onConnectJira: input.ui.onConnectJira,
-        onTogglePause: ops.togglePause,
+        onTogglePause: ops.pause?.run,
         onArchive: ops.archive,
         onUnarchive: ops.unarchive,
         onDelete: ops.remove,

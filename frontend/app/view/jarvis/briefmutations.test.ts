@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
+import { autonomyBand } from "./autonomymodel";
 import {
     effortOps,
     moveToProjectItems,
     mutationRunner,
+    pauseEntry,
     revealChanges,
     trackerEdits,
     type EffortWrites,
     type MutationDeps,
+    type PauseEntry,
 } from "./briefmutations";
 import { chunkKey, effortKey } from "./briefundo";
 import { buildEffortCard } from "./effortmodel";
@@ -27,6 +30,12 @@ const chunk = (label: string, stage = "", status = "pending"): ChunkRowModel => 
     workrefs: [],
 });
 
+const effort = (status: string, state?: string) => ({
+    title: "Ship it",
+    status,
+    autonomy: state != null ? ({ state } as EffortAutonomy) : undefined,
+});
+
 // runs: 0 = A[a,b], 1 = B[c]
 const plan = [chunk("a", "A", "done"), chunk("b", "A"), chunk("c", "B")];
 
@@ -34,6 +43,7 @@ function fakeStore(): EffortWrites {
     const ok = () => vi.fn(() => Promise.resolve());
     return {
         setEffortStatus: ok(),
+        actOnAutonomy: ok(),
         setEffortProject: ok(),
         unarchiveEffort: ok(),
         deleteEffort: ok(),
@@ -174,10 +184,105 @@ describe("moveToProjectItems", () => {
     });
 });
 
+describe("pauseEntry", () => {
+    const pauseStatus = (undo: string): PauseEntry => ({
+        label: "Pause",
+        send: { status: "paused" },
+        undo: { status: undo },
+    });
+    const pauseConductor: PauseEntry = { label: "Pause", send: { auto: "pause" }, undo: { auto: "resume" } };
+    const resumeConductor: PauseEntry = { label: "Resume", send: { auto: "resume" }, undo: { auto: "pause" } };
+    // left paused by an earlier menu Pause while its autonomy ran; its undo pauses the conductor, not the status
+    const resumeStatus: PauseEntry = { label: "Resume", send: { status: "active" }, undo: { auto: "pause" } };
+
+    it.each<[string, string, string | undefined, PauseEntry | null]>([
+        ["manual", "active", undefined, pauseStatus("active")],
+        [
+            "manual, paused",
+            "paused",
+            undefined,
+            { label: "Resume", send: { status: "active" }, undo: { status: "paused" } },
+        ],
+        ["manual, done", "done", undefined, pauseStatus("done")],
+        ["kickoff", "active", "kickoff", pauseConductor],
+        ["auto", "active", "auto", pauseConductor],
+        ["usage", "active", "usage", pauseConductor],
+        ["paused", "active", "paused", resumeConductor],
+        ["check-in", "active", "checkin", null],
+        ["stopped", "active", "stopped", null],
+        ["review", "active", "review", null],
+        ["autonomy done", "done", "done", pauseStatus("done")],
+        ["autonomy done, still active", "active", "done", pauseStatus("active")],
+        ["kickoff left paused", "paused", "kickoff", resumeStatus],
+        ["auto left paused", "paused", "auto", resumeStatus],
+        ["usage left paused", "paused", "usage", resumeStatus],
+        [
+            "paused conductor, left paused too",
+            "paused",
+            "paused",
+            { label: "Resume", send: { status: "active", auto: "resume" }, undo: { auto: "pause" } },
+        ],
+        ["check-in left paused", "paused", "checkin", null],
+        ["a state this build does not know", "active", "later", null],
+    ])("%s", (_name, status, state, want) => {
+        expect(pauseEntry(effort(status, state))).toEqual(want);
+    });
+
+    it.each(["kickoff", "auto", "paused", "usage", "checkin", "stopped", "review"])(
+        "offers what the band offers in %s",
+        (state) => {
+            const band = autonomyBand({ state }, { finishing: [], wake: null, total: 1, spent: null, now: 0 });
+            const control = band.controls.find((c) => c.kind === "pause" || c.kind === "resume");
+            expect(pauseEntry(effort("active", state))?.label).toBe(control?.label);
+        }
+    );
+});
+
 describe("effortOps", () => {
+    it.each<[string, ReturnType<typeof effort>, string, [string, string][], [string, string][]]>([
+        ["pauses the conductor", effort("active", "auto"), "Paused", [["auto", "pause"]], [["auto", "resume"]]],
+        ["resumes the conductor", effort("active", "paused"), "Resumed", [["auto", "resume"]], [["auto", "pause"]]],
+        ["frees one left paused", effort("paused", "auto"), "Resumed", [["status", "active"]], [["auto", "pause"]]],
+        [
+            "frees and resumes one paused twice",
+            effort("paused", "paused"),
+            "Resumed",
+            [
+                ["status", "active"],
+                ["auto", "resume"],
+            ],
+            [["auto", "pause"]],
+        ],
+    ])("%s, and its undo does the opposite", async (_name, e, toast, sent, undone) => {
+        const deps = fakeDeps();
+        const calls: [string, string][] = [];
+        deps.store.setEffortStatus = vi.fn(async (_oref, status) => void calls.push(["status", status]));
+        deps.store.actOnAutonomy = vi.fn(async (_oref, action) => void calls.push(["auto", action]));
+        effortOps(deps, OREF, e).pause!.run();
+        await flush();
+        expect(calls.splice(0)).toEqual(sent);
+        expect(deps.undo.notify).toHaveBeenCalledWith(toast, expect.any(Function));
+        undoOf(deps)();
+        await flush();
+        expect(calls).toEqual(undone);
+    });
+
+    it("a refused conductor pause shows its reason and no Paused toast", async () => {
+        const deps = fakeDeps();
+        deps.store.actOnAutonomy = vi.fn(() => Promise.reject(new Error("cannot pause")));
+        effortOps(deps, OREF, effort("active", "auto")).pause!.run();
+        await flush();
+        expect(deps.undo.error).toHaveBeenCalledWith("cannot pause");
+        expect(deps.undo.notify).not.toHaveBeenCalled();
+    });
+
+    it("offers no pause at a check-in", () => {
+        expect(effortOps(fakeDeps(), OREF, effort("active", "checkin")).pause).toBeNull();
+    });
+
     it("pauses an active initiative, and its undo sets it back", async () => {
         const deps = fakeDeps();
-        effortOps(deps, OREF, "Ship it", "active").togglePause();
+        effortOps(deps, OREF, effort("active")).pause!.run();
         expect(deps.store.setEffortStatus).toHaveBeenCalledWith(OREF, "paused");
         await flush();
         expect(deps.undo.notify.mock.calls[0][0]).toBe("Paused");
@@ -185,11 +290,11 @@ describe("effortOps", () => {
         expect(deps.store.setEffortStatus).toHaveBeenLastCalledWith(OREF, "active");
     });
 
-    it("togglePause toasts only after the write resolves", async () => {
+    it("a pause toasts only after the write resolves", async () => {
         const held = deferred();
         const deps = fakeDeps();
         deps.store.setEffortStatus = vi.fn(() => held.promise);
-        effortOps(deps, OREF, "Ship it", "active").togglePause();
+        effortOps(deps, OREF, effort("active")).pause!.run();
         await flush();
         expect(deps.undo.notify).not.toHaveBeenCalled();
         held.resolve();
@@ -199,7 +304,7 @@ describe("effortOps", () => {
 
     it("resumes a paused initiative", async () => {
         const deps = fakeDeps();
-        effortOps(deps, OREF, "Ship it", "paused").togglePause();
+        effortOps(deps, OREF, effort("paused")).pause!.run();
         expect(deps.store.setEffortStatus).toHaveBeenCalledWith(OREF, "active");
         await flush();
         expect(deps.undo.notify.mock.calls[0][0]).toBe("Resumed");
@@ -207,7 +312,7 @@ describe("effortOps", () => {
 
     it("archives, and its undo unarchives", async () => {
         const deps = fakeDeps();
-        effortOps(deps, OREF, "Ship it", "active").archive();
+        effortOps(deps, OREF, effort("active")).archive();
         expect(deps.store.setEffortStatus).toHaveBeenCalledWith(OREF, "archived");
         await flush();
         expect(deps.undo.notify.mock.calls[0][0]).toBe("Archived “Ship it”");
@@ -218,7 +323,7 @@ describe("effortOps", () => {
     it("a rejected archive reports through undo.error and toasts nothing", async () => {
         const deps = fakeDeps();
         deps.store.setEffortStatus = vi.fn(() => Promise.reject(new Error("db locked")));
-        effortOps(deps, OREF, "Ship it", "active").archive();
+        effortOps(deps, OREF, effort("active")).archive();
         await flush();
         expect(deps.undo.error).toHaveBeenCalledWith("db locked");
         expect(deps.undo.notify).not.toHaveBeenCalled();
@@ -227,14 +332,14 @@ describe("effortOps", () => {
     it("a rejected unarchive reports through undo.error", async () => {
         const deps = fakeDeps();
         deps.store.unarchiveEffort = vi.fn(() => Promise.reject(new Error("db locked")));
-        effortOps(deps, OREF, "Ship it", "archived").unarchive();
+        effortOps(deps, OREF, effort("archived")).unarchive();
         await flush();
         expect(deps.undo.error).toHaveBeenCalledWith("db locked");
     });
 
     it("a failed undo reports through undo.error", async () => {
         const deps = fakeDeps();
-        effortOps(deps, OREF, "Ship it", "active").archive();
+        effortOps(deps, OREF, effort("active")).archive();
         await flush();
         deps.store.unarchiveEffort = vi.fn(() => Promise.reject("gone"));
         undoOf(deps)();
@@ -244,14 +349,14 @@ describe("effortOps", () => {
 
     it("writes through the store, not through run", async () => {
         const deps = fakeDeps();
-        effortOps(deps, OREF, "Ship it", "active").togglePause();
+        effortOps(deps, OREF, effort("active")).pause!.run();
         await flush();
         expect(deps.run).not.toHaveBeenCalled();
     });
 
     it("deletes through the undo window and collapses the row first", () => {
         const deps = fakeDeps();
-        effortOps(deps, OREF, "Ship it", "active").remove();
+        effortOps(deps, OREF, effort("active")).remove();
         expect(deps.closeInitiative).toHaveBeenCalledWith(LINE);
         const [keys, text, commit] = deps.undo.schedule.mock.calls[0];
         expect(keys).toEqual([effortKey(OREF)]);

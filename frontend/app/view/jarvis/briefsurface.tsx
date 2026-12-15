@@ -120,6 +120,7 @@ import type { TrayItem } from "./briefwaitingtray";
 import { mergeEffort } from "./effortmerge";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 import {
+    actOnAutonomy,
     addChunkAt,
     archivedEffortsAtom,
     deleteEffort,
@@ -191,6 +192,7 @@ const NO_HISTORY: BehindLineModel["history"] = { since: [], earlierToday: [], da
 // the effortstore writes the mutation layer goes through, and the RPCs Waiting's in-place buttons send
 const EFFORT_WRITES: EffortWrites = {
     setEffortStatus,
+    actOnAutonomy,
     setEffortProject,
     unarchiveEffort,
     deleteEffort,
@@ -806,10 +808,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             work: live != null ? () => void workOnInitiative(model, live) : undefined,
             rename: editInTab("rename"),
             details: editInTab("details"),
-            status:
-                card != null
-                    ? { value: card.status, ops: effortOps(mutationDeps, card.oref, card.title, card.status) }
-                    : undefined,
+            status: card != null ? { value: card.status, ops: effortOps(mutationDeps, card.oref, card) } : undefined,
             move:
                 card != null
                     ? moveToProjectItems(

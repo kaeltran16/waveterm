@@ -4,6 +4,7 @@
 // The effort store: an on-demand full-effort cache, and the mutate helpers that write through it. The
 // briefing refreshes from the effort:update event every write publishes (subscribeEffortUpdates).
 
+import { atoms } from "@/app/store/global-atoms";
 import { globalStore } from "@/app/store/jotaiStore";
 import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
@@ -214,6 +215,15 @@ export function appendChunkNote(oref: string, chunk: string | null, text: string
 }
 export async function setEffortStatus(oref: string, status: string): Promise<void> {
     await mutateEffort(oref, [{ op: "setStatus", status }]);
+}
+// the conductor's own pause and resume, as the band sends them; the views follow the effort:update it publishes
+export async function actOnAutonomy(oref: string, action: "pause" | "resume"): Promise<void> {
+    await RpcApi.EffortAutoCommand(
+        TabRpcClient,
+        // the workspace lets Resume start a new conductor when the last one's tab was closed
+        { effortoid: effortOid(oref), action, workspaceid: globalStore.get(atoms.workspaceId) },
+        { timeout: stateRpcTimeoutMs }
+    );
 }
 // "" clears the project
 export async function setEffortProject(oref: string, project: string): Promise<void> {
