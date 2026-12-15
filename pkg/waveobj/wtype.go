@@ -345,8 +345,19 @@ type Run struct {
 	ConsultSessions []ConsultSession `json:"consultsessions,omitempty"`
 	// BrainstormLead is "<harness>:<session id>" of the agent a brainstorm builder check or judge was started
 	// for, so the usage linker can place that run's tokens under the brainstorming session.
-	BrainstormLead string      `json:"brainstormlead,omitempty"`
-	Meta           MetaMapType `json:"meta"`
+	BrainstormLead string `json:"brainstormlead,omitempty"`
+	// LeadDown is set while the run's lead (or a quick run's worker) is not running: the waker writes it when
+	// the lead stops and clears it when the lead is back, so every surface and the attention list read one field.
+	LeadDown *RunLeadDown `json:"leaddown,omitempty"`
+	Meta     MetaMapType  `json:"meta"`
+}
+
+// RunLeadDown is a run's lead being down: when, why, and whether the engine is bringing it back.
+type RunLeadDown struct {
+	Ts        int64  `json:"ts"`
+	State     string `json:"state"` // exited | silent | notstarted
+	Reason    string `json:"reason,omitempty"`
+	Returning bool   `json:"returning,omitempty"` // the engine is bringing it back by itself
 }
 
 func (*Run) GetOType() string {

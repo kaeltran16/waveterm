@@ -239,6 +239,7 @@ declare global {
         chunklabel?: string;
         why?: string;
         cites?: string[];
+        leadhas?: boolean;
     };
 
     // wshrpc.BackgroundAgentData
@@ -4024,6 +4025,7 @@ declare global {
         workflowscan?: WorkflowScan;
         consultsessions?: ConsultSession[];
         brainstormlead?: string;
+        leaddown?: RunLeadDown;
     };
 
     // waveobj.RunDesign
@@ -4086,6 +4088,14 @@ declare global {
         dirty?: boolean;
         busy?: boolean;
         force?: boolean;
+    };
+
+    // waveobj.RunLeadDown
+    type RunLeadDown = {
+        ts: number;
+        state: string;
+        reason?: string;
+        returning?: boolean;
     };
 
     // waveobj.RunPhase

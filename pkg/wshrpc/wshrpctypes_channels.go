@@ -101,7 +101,7 @@ type CommandSetChannelProfileData struct {
 }
 
 // AttentionItem is one thing waiting on the human, anywhere in the cockpit. Kind is "dag-blocked" |
-// "run-land-held" | "run-unverified" | "escalation" | "ask" | "workflow-scan". ChannelId/ChannelName are EMPTY for a standalone agent (one launched from the
+// "run-land-held" | "run-unverified" | "escalation" | "ask" | "workflow-scan" | "run-stopped". ChannelId/ChannelName are EMPTY for a standalone agent (one launched from the
 // cockpit or Agent surface with no channel) — that is how the two nav-rail badges stay disjoint while
 // coming from one source.
 type AttentionItem struct {
@@ -113,8 +113,8 @@ type AttentionItem struct {
 	Source       string `json:"source"` // the run's goal, or the worker's name
 	Text         string `json:"text"`
 	Reason       string `json:"reason,omitempty"` // the bare hold reason, set only for run-land-held
-	Action       string `json:"action"`           // Review | Decide | Answer
-	PhaseIdx     int    `json:"phaseidx"`         // gate items only: the phase AdvanceRun must address to approve or send back
+	Action       string `json:"action"`           // Review | Decide | Answer; run-stopped: Relaunch lead | Resume | Open
+	PhaseIdx     int    `json:"phaseidx"`         // gate items only: the phase AdvanceRun must address to approve or send back; run-stopped: the phase Resume addresses
 	WaitingSince int64  `json:"waitingsince"`
 	// TaskId is the task a dag-blocked item names; Retry says retrying it is the
 	// right action (a circuit break), not a merge the human resolves by hand.
@@ -142,6 +142,9 @@ type AttentionItem struct {
 	// and a second control inside it is the affordance defect invariant 4 names. They share the item's
 	// WaitingSince (one phase produced them all), so they carry no per-citation timestamp.
 	Cites []string `json:"cites,omitempty"`
+	// LeadHas says the run's lead is on this item (it was woken for it and is not down), so the row gives no
+	// hand commands.
+	LeadHas bool `json:"leadhas,omitempty"`
 }
 
 type CommandGetAttentionRtnData struct {
