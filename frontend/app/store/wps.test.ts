@@ -3,7 +3,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcApi } from "@/app/store/wshclientapi";
-import { handleWaveEvent, setWpsRpcClient, waveEventSubscribeSingle, waveEventUnsubscribe } from "./wps";
+import {
+    getFileSubject,
+    handleWaveEvent,
+    publishFileEvent,
+    setWpsRpcClient,
+    waveEventSubscribeSingle,
+    waveEventUnsubscribe,
+} from "./wps";
 
 const win = vi.hoisted(() => ({ preview: false }));
 
@@ -124,5 +131,49 @@ describe("wps subscribe/unsubscribe", () => {
         expect(first).toHaveBeenCalledTimes(1);
         expect(second).toHaveBeenCalledTimes(1);
         expect(RpcApi.EventSubCommand).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("publishFileEvent", () => {
+    const appended = (zoneid: string, data64: string): WSFileEventData => ({
+        zoneid,
+        filename: "term",
+        fileop: "append",
+        data64,
+    });
+
+    it("creates no subject for a file no pane holds", () => {
+        publishFileEvent(appended("unheld", "YQ=="));
+        const subject = getFileSubject("unheld", "term");
+        expect(subject.refCount).toBe(1);
+        subject.release();
+    });
+
+    it("takes no reference, so one release completes the subject and the next pane gets a new one", () => {
+        const subject = getFileSubject("held", "term");
+        const complete = vi.fn();
+        subject.subscribe({ complete });
+        for (let i = 0; i < 3; i++) {
+            publishFileEvent(appended("held", "YQ=="));
+        }
+        expect(complete).not.toHaveBeenCalled();
+        subject.release();
+        expect(complete).toHaveBeenCalledOnce();
+        const next = getFileSubject("held", "term");
+        expect(next).not.toBe(subject);
+        next.release();
+    });
+
+    it("hands every event to a pane still subscribed after another pane's release, and to no other file", () => {
+        const first = getFileSubject("shared", "term");
+        const second = getFileSubject("shared", "term");
+        const seen: string[] = [];
+        second.subscribe((event) => seen.push(event.data64));
+        publishFileEvent(appended("shared", "YQ=="));
+        first.release();
+        publishFileEvent(appended("other", "Yg=="));
+        publishFileEvent(appended("shared", "Yw=="));
+        expect(seen).toEqual(["YQ==", "Yw=="]);
+        second.release();
     });
 });

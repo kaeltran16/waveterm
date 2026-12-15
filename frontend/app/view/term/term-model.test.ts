@@ -168,3 +168,13 @@ describe("TermViewModel.handleTerminalKeydown", () => {
         expect(off.sendDataToController).not.toHaveBeenCalled();
     });
 });
+
+describe("TermViewModel.dispose", () => {
+    it("lets go of its terminal", () => {
+        const model = { ...makeModel(), dispose: TermViewModel.prototype.dispose };
+
+        model.dispose();
+
+        expect(model.termRef.current).toBeNull();
+    });
+});
