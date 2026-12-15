@@ -30,5 +30,13 @@
         "specCommit": "f148bdb99dc0950e16094e4dab4525acd95363d3",
         "specPath": "docs/superpowers/specs/2026-11-20-workspace-surfaces-design.md",
         "prototype": ".superpowers/design/workspace-surfaces/project/Main.dc.html"
+    },
+    {
+        "id": "memory",
+        "originalRun": "e21dcb40",
+        "base": "645e095adee7f4aacbe42c2d23d73a039f732dd9",
+        "specCommit": "11fbbf930b3066554405b601e0c3c183a2d0d76b",
+        "specPath": "docs/superpowers/specs/2026-11-23-memory-tab-usability-design.md",
+        "prototype": ".superpowers/design/memory-tab-redesign/project/FlowAuto.dc.html"
     }
 ]

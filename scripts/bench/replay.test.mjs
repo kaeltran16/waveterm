@@ -102,7 +102,7 @@ describe("arcBuild", () => {
 
 describe("loadPicks", () => {
     it("loads the pinned picks", () => {
-        expect(loadPicks(PICKS_FILE).map((p) => p.id)).toEqual(["resource", "pwa", "rendered", "workspace"]);
+        expect(loadPicks(PICKS_FILE).map((p) => p.id)).toEqual(["resource", "pwa", "rendered", "workspace", "memory"]);
     });
 });
 
