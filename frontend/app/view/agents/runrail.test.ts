@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
+import { finalStageHold } from "./finalstage";
 import {
     endedLine,
     landingBranch,
@@ -34,6 +35,22 @@ describe("verifyingHeadline", () => {
         });
         expect(verifyingHeadline("running", false, "", "failed")?.text).toBe("Final failed");
         expect(verifyingHeadline("finalizing", true, "", "failed")).toBeUndefined();
+    });
+
+    const MUTED_HOLD = { text: "Waiting for CPU", tone: "text-muted", tail: "· next Final" };
+    const VERIFYING = { text: "Verifying", tone: "text-accent", tail: "· next Final" };
+    it.each<[string, FinalStage, boolean, ReturnType<typeof verifyingHeadline>]>([
+        ["held: names the hold", { state: "verifying", round: 1, held: "cpu" }, false, MUTED_HOLD],
+        ["at work", { state: "verifying", round: 1, verifierrunid: "v-run" }, false, VERIFYING],
+        [
+            "failed with a hold left on it",
+            { state: "failed", round: 1, held: "cpu" },
+            false,
+            { text: "Final failed", tone: "text-error", tail: "· waiting on the lead's fix round" },
+        ],
+        ["held and waiting on you", { state: "verifying", round: 1, held: "cpu" }, true, undefined],
+    ])("a stage %s", (_, final, onYou, want) => {
+        expect(verifyingHeadline("finalizing", onYou, "next Final", final.state, finalStageHold(final))).toEqual(want);
     });
 
     it("leaves every other status to the line it had", () => {

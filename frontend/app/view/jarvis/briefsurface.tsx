@@ -75,6 +75,7 @@ import {
     briefRestoreConsumedAtom,
     loadBriefing,
     refreshBriefing,
+    stateRpcTimeoutMs,
 } from "./briefingstore";
 import { initiativeGroups } from "./briefinitiativegroups";
 import { InitiativesRegion } from "./briefinitiatives";
@@ -225,7 +226,11 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
     landRun: (data) => RpcApi.LandRunCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
     // the workspace lets an answer start a new conductor when the last one's tab was closed
     effortAuto: (data) =>
-        RpcApi.EffortAutoCommand(TabRpcClient, { workspaceid: globalStore.get(atoms.workspaceId), ...data }),
+        RpcApi.EffortAutoCommand(
+            TabRpcClient,
+            { workspaceid: globalStore.get(atoms.workspaceId), ...data },
+            { timeout: stateRpcTimeoutMs }
+        ),
     effortMerge: (data) => mergeEffort(data.effortoid),
 };
 

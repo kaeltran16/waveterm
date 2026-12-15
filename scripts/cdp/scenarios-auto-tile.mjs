@@ -24,7 +24,8 @@
 // short counts, no stage or wake, long names cut on one line), selected (the footer unchanged), open-initiative (a
 // click on the chunk count zooms with the initiative tab and no Run tab), waits-on-you and flash (the run's wait turning yours, the
 // footer washing once), chunk-lands (the next chunk slides up into Now as the count rolls and the bar eases),
-// reduced-motion (the same changes land at once, and no wash).
+// reduced-motion (the same changes land at once, and no wash), yours-over-waits (a refused start gives way to a run that
+// waits on you).
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
@@ -912,6 +913,29 @@ export const AUTO_TILE_SCENARIOS = [
                     at(rEnd, CHUNK.history)?.y === 0 &&
                     rEnd.count === `${LONG_CHUNKS.done + 2}/${LONG_CHUNKS.total} chunks`,
                 JSON.stringify({ reduced, off, on, rFlash, end: rEnd, frames: rf.slice(0, 4) })
+            );
+
+            // yours-over-waits: a start of its was refused for CPU while its run waits on you: the tile says what you can
+            // act on, and the wait once the run no longer does
+            await setGateWait({ resource: "cpu", project: "waveterm", role: "worker", ts: Date.now() - MIN });
+            // the chip must not change here, so there is nothing to wait for; asCpu below shows the wait had arrived
+            await agentPage(h, `await nap(300); return true;`);
+            const asYoursHeld = (await read(h))[ID.work];
+            await h.shot(SHOT(16, "yours-over-waits"));
+            const runFree = await setWait(h, false);
+            const cpuShown = await workTile(`(t) => t?.chip === "Waiting for CPU"`);
+            const asCpu = (await read(h))[ID.work];
+            await h.shot(SHOT(17, "waits-cpu"));
+            await setGateWait(null);
+            await setWait(h, true);
+            rec(
+                "yours-over-waits: a conductor whose start was refused for CPU reads Your turn while its run waits on you, and Waiting for CPU once that run no longer does",
+                asYoursHeld.chip === "Your turn" &&
+                    asYoursHeld.state === "turn" &&
+                    runFree === null &&
+                    cpuShown &&
+                    asCpu.state !== "turn",
+                JSON.stringify({ asYoursHeld, runFree, asCpu })
             );
 
             // lead: idle at first sight, its run not autonomous: on the board, Watching while its workers run

@@ -718,6 +718,7 @@ async function fstShowEndReview(h, ctx, state) {
 // alone, with no memory event. finalizing, so the tree's run line reads the stage; t-1 is still at work, so a tick
 // puts the dag back to running and the nudge seeds it again
 const FST_HELD_WORD = "waiting for CPU";
+const FST_HELD_HEADLINE = "Waiting for CPU";
 const fstSeedHeldVerifier = (h, ctx, held) =>
     seedDag(
         h,
@@ -853,7 +854,7 @@ const FST_AGENT = `(() => {
     const pane = ${FST_PANE};
     const stage = rail?.querySelector("[data-final-rail]");
     const slot = tree?.querySelector("[data-final-slot]");
-    const status = [...(rail?.querySelectorAll("span.font-semibold") ?? [])].find((s) => flat(s) === "Verifying");
+    const status = [...(rail?.querySelectorAll("span.font-semibold") ?? [])].find((s) => ["Verifying", "${FST_HELD_HEADLINE}"].includes(flat(s)));
     const fold = ${FST_FOLD};
     return {
         rows: [...(tree?.querySelectorAll("[data-final-row]") ?? [])].map((r) => ({
@@ -1329,9 +1330,12 @@ export const finalStageScenario = {
 
         // the verifier's session held at the gate: the tree, the strip and the Tasks list read it from the stage
         const heldSeed = await fstSeedHeldVerifier(h, ctx, true);
+        // the lead's rail holds the Run section, which the stage's own row does not show
+        await h.goto("agent");
+        await fstFocusLead(h);
         const heldStage = await fstAgent(
             h,
-            (s) => s.rows[0].sub.includes(FST_HELD_WORD) && s.lead.includes(FST_HELD_WORD),
+            (s) => s.rows[0].sub.includes(FST_HELD_WORD) && s.lead.includes(FST_HELD_WORD) && s.status?.startsWith(FST_HELD_HEADLINE),
             { nudge: heldSeed }
         );
         await shot("b4b-held-verifier");
@@ -1350,26 +1354,30 @@ export const finalStageScenario = {
         const ranTask = await fstUntil(h, FST_STAGE_WORD, (w) => w === "Verifier", { nudge: runSeed });
         const ranStage = await fstAgent(
             h,
-            (s) => s.rows[0].sub.startsWith("verifier reviewing") && s.lead.includes("verifying"),
+            (s) => s.rows[0].sub.startsWith("verifier reviewing") && s.lead.includes("verifying") && s.status?.startsWith("Verifying"),
             { nudge: runSeed }
         );
+        await shot("b4b-run-headline");
+        await clickRow();
         rec(
-            "B4b. the verifier's session held at the gate, with no memory event: the tree's final row, its run line and the strip's label, and the run tab's Tasks list read waiting for CPU and none says reviewing or verifying, and the DAG's Final peek says Verifier waiting for CPU, not when it starts; once the session runs the row reads verifier reviewing, the run line verifying and the Tasks list Verifier",
+            "B4b. the verifier's session held at the gate, with no memory event: the tree's final row, its run line and the strip's label, the Run section's headline, and the run tab's Tasks list read waiting for CPU and none says reviewing or verifying, and the DAG's Final peek says Verifier waiting for CPU, not when it starts; once the session runs the row reads verifier reviewing, the run line verifying, the headline Verifying and the Tasks list Verifier",
             () =>
                 heldStage.rows[0].sub === `verifier ${FST_HELD_WORD}` &&
                 heldStage.lead.includes(`· ${FST_HELD_WORD}`) &&
                 !heldStage.lead.includes("verifying") &&
                 heldStage.strip.endsWith(`final verification ${FST_HELD_WORD}`) &&
+                heldStage.status === FST_HELD_HEADLINE &&
                 heldTask === FST_HELD_WORD &&
                 heldDag.peek.text.includes(`Verifier ${FST_HELD_WORD}`) &&
                 !heldDag.peek.text.includes("Verifier starts") &&
                 /^verifier reviewing · 4m \d\ds$/.test(ranStage.rows[0].sub) &&
                 ranStage.lead.includes("· verifying") &&
                 ranStage.strip.endsWith("final verification running") &&
+                ranStage.status === "Verifying" &&
                 ranTask === "Verifier",
             {
-                held: { row: heldStage?.rows, lead: heldStage?.lead, strip: heldStage?.strip, task: heldTask, peek: heldDag?.peek?.text },
-                ran: { row: ranStage?.rows, lead: ranStage?.lead, strip: ranStage?.strip, task: ranTask },
+                held: { row: heldStage?.rows, lead: heldStage?.lead, strip: heldStage?.strip, status: heldStage?.status, task: heldTask, peek: heldDag?.peek?.text },
+                ran: { row: ranStage?.rows, lead: ranStage?.lead, strip: ranStage?.strip, status: ranStage?.status, task: ranTask },
             }
         );
 

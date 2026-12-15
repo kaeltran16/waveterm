@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
+import type { SessionState } from "./cockpitsessionmodel";
 import { chunkParts, conductorsByTab, conductorTile, type ConductorTileModel } from "./conductortile";
 
 const NOW = new Date(2026, 11, 2, 15, 0, 0).getTime();
@@ -104,30 +105,45 @@ describe("conductorTile", () => {
         ["review: waits on the merge", { state: "review" }, [], { ...none, word: "Review" }],
         ["done", { state: "done" }, [], { ...none, word: "Done" }],
     ])("%s", (_, autonomy, runs, want) => {
-        const t = conductorTile(effort(autonomy), runs, { state: "idle" });
+        const t = conductorTile(effort(autonomy), runs, { state: "idle" }, "watching");
         expect({ word: t.word, since: t.since, control: t.control, card: t.card }).toEqual(want);
     });
 
     it("names the initiative and its project", () => {
-        const t = conductorTile(effort({}), [], { state: "idle" });
+        const t = conductorTile(effort({}), [], { state: "idle" }, "watching");
         expect([t.title, t.project]).toEqual(["Conductor mode", "waveterm"]);
     });
 
     const CPU: EffortGateWait = { resource: "cpu", project: "c:\\arc", role: "worker", ts: NOW };
-    it.each<[string, Partial<EffortAutonomy>, Pick<AgentVM, "state" | "booting">, string | null]>([
-        ["idle: waits for CPU", { gatewait: CPU }, { state: "idle" }, "Waiting for CPU"],
+    it.each<[string, Partial<EffortAutonomy>, Pick<AgentVM, "state" | "booting">, SessionState, string | null]>([
+        ["watching: waits for CPU", { gatewait: CPU }, { state: "idle" }, "watching", "Waiting for CPU"],
         [
-            "idle: waits for memory",
+            "watching: waits for memory",
             { gatewait: { ...CPU, resource: "memory" } },
             { state: "idle" },
+            "watching",
             "Waiting for memory",
         ],
-        ["working: the tile's own word", { gatewait: CPU }, { state: "working" }, null],
-        ["starting: the tile's own word", { gatewait: CPU }, { state: "idle", booting: true }, null],
-        ["asking: the tile's own word", { gatewait: CPU }, { state: "asking" }, null],
-        ["outside auto: the state's word", { state: "usage", gatewait: CPU }, { state: "idle" }, "Usage limit"],
-    ])("a refused start, %s", (_, autonomy, session, word) => {
-        const t = conductorTile(effort(autonomy), [], session);
+        [
+            "its run at work, its own turn over: waits",
+            { gatewait: CPU },
+            { state: "idle" },
+            "working",
+            "Waiting for CPU",
+        ],
+        ["on you: the tile's own word", { gatewait: CPU }, { state: "idle" }, "turn", null],
+        ["working: the tile's own word", { gatewait: CPU }, { state: "working" }, "working", null],
+        ["starting: the tile's own word", { gatewait: CPU }, { state: "idle", booting: true }, "working", null],
+        ["asking: the tile's own word", { gatewait: CPU }, { state: "asking" }, "asks", null],
+        [
+            "outside auto: the state's word",
+            { state: "usage", gatewait: CPU },
+            { state: "idle" },
+            "watching",
+            "Usage limit",
+        ],
+    ])("a refused start, %s", (_, autonomy, session, state, word) => {
+        const t = conductorTile(effort(autonomy), [], session, state);
         expect([t.word, t.control]).toEqual([word, "pause"]);
     });
 });

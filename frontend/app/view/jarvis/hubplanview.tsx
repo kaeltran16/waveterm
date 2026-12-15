@@ -21,6 +21,7 @@ import { useAtom, useAtomValue } from "jotai";
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, Infinity as ConductorMark } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addedChunks } from "./autonomymodel";
+import { stateRpcTimeoutMs } from "./briefingstore";
 import { mutationRunner, trackerEdits, type MutationDeps } from "./briefmutations";
 import { startAutonomy } from "./briefqueueactions";
 import { briefUndo, chunkKey, noteKey, pendingDeleteKeysAtom } from "./briefundo";
@@ -57,7 +58,7 @@ const NO_UI: Pick<TrackerEdits, "onRename" | "onDetails" | "onActivity"> = {
 };
 
 const AUTONOMY_DEPS: Parameters<typeof startAutonomy>[0] = {
-    rpc: { effortAuto: (data) => RpcApi.EffortAutoCommand(TabRpcClient, data) },
+    rpc: { effortAuto: (data) => RpcApi.EffortAutoCommand(TabRpcClient, data, { timeout: stateRpcTimeoutMs }) },
     undo: briefUndo,
     launch: () => ({ workspaceid: globalStore.get(atoms.workspaceId), runtime: briefLaunchCommand().runtime }),
 };

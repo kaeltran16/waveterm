@@ -8,6 +8,7 @@ import { pushToast } from "@/app/cockpit/notificationstore";
 import { atoms, globalStore } from "@/app/store/global";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { stateRpcTimeoutMs } from "@/app/view/jarvis/briefingstore";
 import { mergeEffort, mergeNotice } from "@/app/view/jarvis/effortmerge";
 import { LAND_STATE_LANDED } from "@/app/view/jarvis/petactrun";
 import { useRef, useState } from "react";
@@ -25,11 +26,11 @@ async function actOnInitiative(oid: string, title: string, action: string): Prom
             return;
         }
         // the workspace lets Resume start a new conductor when the last one's tab was closed
-        await RpcApi.EffortAutoCommand(TabRpcClient, {
-            effortoid: oid,
-            action,
-            workspaceid: globalStore.get(atoms.workspaceId),
-        });
+        await RpcApi.EffortAutoCommand(
+            TabRpcClient,
+            { effortoid: oid, action, workspaceid: globalStore.get(atoms.workspaceId) },
+            { timeout: stateRpcTimeoutMs }
+        );
     } catch (e) {
         pushToast({ title: `Couldn't ${action} ${title}`, message: String(e), level: "error" });
     }

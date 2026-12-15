@@ -9,7 +9,7 @@
 import { capitalize, gateWaitText } from "@/app/view/jarvis/autonomymodel";
 import type { AgentVM } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
-import { inTurn, isLiveRun } from "./cockpitsessionmodel";
+import { inTurn, isLiveRun, type SessionState } from "./cockpitsessionmodel";
 import { fmtClock } from "./runcompletion";
 import type { RowDot } from "./workspaceruntabmodel";
 
@@ -76,14 +76,16 @@ export function autonomyWord(state: string | undefined): string | null {
 }
 
 // session is the conductor's own: at rest with a start refused, its tile waits for room; at work or asking, the tile
-// reads as ever
+// reads as ever. state is the tile's: on your turn it keeps saying so, since what you can act on comes before a wait
+// nobody can end
 export function conductorTile(
     effort: EffortSummary,
     runs: Run[],
-    session: Pick<AgentVM, "state" | "booting">
+    session: Pick<AgentVM, "state" | "booting">,
+    state: SessionState
 ): ConductorTileModel {
     const a = effort.autonomy;
-    const gate = inTurn(session) || session.state === "asking" ? null : gateWaitText(a);
+    const gate = inTurn(session) || session.state === "asking" || state === "turn" ? null : gateWaitText(a);
     const base: ConductorTileModel = {
         title: effort.title,
         project: effort.project,
