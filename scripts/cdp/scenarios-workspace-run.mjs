@@ -59,6 +59,9 @@ const PLAN_REVIEW_TIME = "3m";
 // done-body's filed report and sealed evidence; the Done board's digest has 41m of worker time and no plan shape
 const DONE_REPORT_TITLE = "stats dedupe landed";
 const DONE_REPORT = `# Run report: ${DONE_REPORT_TITLE}\n\nDAG 1: 8/8 tasks done.\n\n## Landed\n- 4c1e9a2 t-1 per-host counters\n`;
+// a lead's report as its prompt asks for one: no headings, so no section holds its lines
+const PLAIN_REPORT_LAST = "Open issues: the stats page has no empty state.";
+const PLAIN_REPORT = `Tasks:\n- t-1: per-host counters\n- t-2: stats page\n- t-3: dedupe\n- t-4: docs\n- t-5: cleanup\n\nDecisions: skipped the retry of t-4.\n\n${PLAIN_REPORT_LAST}\n`;
 const DONE_EVIDENCE = {
     capturedts: 1,
     hash: "h",
@@ -622,6 +625,17 @@ export const workspaceRun = {
             return [ok, s];
         });
 
+        const putRun = (patch) => {
+            ctx.version += 1;
+            return page(
+                h,
+                `const run = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("run", ${JSON.stringify(RUN_ID)})));
+                const { report: _r, evidence: _e, ...rest } = run;
+                WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: run.oid, obj: { ...rest, ...${JSON.stringify(patch)}, version: ${ctx.version} } });
+                return true;`
+            );
+        };
+
         // the Done board's run has no report and no evidence yet: the body reads sealing. The run then gets a filed
         // report, then evidence in place of it, each a newer version of the run object; a live run shows neither
         await step("done-body: a done run shows Sealing, then its filed report's structured face, then its sealed evidence above the task rows; a live run shows neither", async () => {
@@ -640,16 +654,6 @@ export const workspaceRun = {
                         lines: [...(done?.querySelectorAll("[data-evidence-lines] > span") ?? [])].map((s) => s.innerText),
                     };
                 })()`);
-            const putRun = (patch) => {
-                ctx.version += 1;
-                return page(
-                    h,
-                    `const run = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("run", ${JSON.stringify(RUN_ID)})));
-                    const { report: _r, evidence: _e, ...rest } = run;
-                    WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: run.oid, obj: { ...rest, ...${JSON.stringify(patch)}, version: ${ctx.version} } });
-                    return true;`
-                );
-            };
             const sealing = await read();
             await putRun({ report: DONE_REPORT });
             await polishWaitFor(h, `document.querySelector('[data-workspace-run] [data-jarvis-run-report-face="structured"]') != null`, WAIT_MS);
@@ -675,6 +679,28 @@ export const workspaceRun = {
                 JSON.stringify(evidence.lines) === JSON.stringify(DONE_EVIDENCE_LINES) &&
                 live.body === null;
             return [ok, { sealing, report, evidence, live }];
+        });
+
+        await step("done-body: a report with no headings reads whole as markdown, its tasks as a list and its last line on the page", async () => {
+            await reseed(h, ctx, { finished: true });
+            await polishNap(SETTLE_MS);
+            await pickView(h, "tasks");
+            await putRun({ report: PLAIN_REPORT });
+            await polishWaitFor(h, `document.querySelector("[data-workspace-run] [data-jarvis-run-report-face]") != null`, WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const got = await h.ev(`(() => {
+                const report = document.querySelector("[data-workspace-run] [data-jarvis-run-report]");
+                const face = report?.querySelector("[data-jarvis-run-report-face]");
+                return {
+                    face: face?.dataset.jarvisRunReportFace ?? null,
+                    items: [...(face?.querySelectorAll("li") ?? [])].map((l) => l.innerText.trim()),
+                    last: report?.innerText.includes(${JSON.stringify(PLAIN_REPORT_LAST)}) ?? false,
+                    labels: report?.innerText.split("Tasks:").length - 1,
+                };
+            })()`);
+            await h.shot(SHOT(17, "done-plain-report"));
+            const ok = got.face === "markdown" && got.items.length === 5 && got.items[4] === "t-5: cleanup" && got.last && got.labels === 1;
+            return [ok, got];
         });
 
         return steps;

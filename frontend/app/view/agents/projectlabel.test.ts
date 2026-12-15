@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelProjectLabel, projectLabel, registeredProjectFor } from "./projectlabel";
+import { channelProjectLabel, projectLabel, registeredProjectFor, runProject } from "./projectlabel";
 
 describe("projectLabel", () => {
     const projects = { "Krypton API": { path: "C:\\Users\\k\\IdeaProjects\\krypton" } };
@@ -12,6 +12,7 @@ describe("projectLabel", () => {
     });
     it("handles posix paths", () => {
         expect(projectLabel("/home/k/code/foo", {})).toBe("foo");
+        expect(projectLabel("/home/k/code/foo//", null)).toBe("foo");
     });
     it("returns empty for empty cwd", () => {
         expect(projectLabel("", {})).toBe("");
@@ -68,6 +69,25 @@ describe("registeredProjectFor", () => {
         const noPaths = { a: {}, b: null, c: { path: "" } } as unknown as Record<string, { path?: string }>;
         expect(registeredProjectFor("/home/k/x", noPaths)).toBe("");
         expect(registeredProjectFor("/home/k/x", { ...noPaths, real: { path: "/home/k" } })).toBe("real");
+    });
+});
+
+describe("runProject", () => {
+    const projects = { tally: { path: "C:\\dev\\ux-scratch-1" }, waveterm: { path: "C:/dev/waveterm" } };
+    const runTree = "C:\\arc-wt\\5dc36f8e";
+    it.each([
+        ["a registered name that differs from the folder", "C:/dev/ux-scratch-1", "C:\\dev\\ux-scratch-1", "tally"],
+        ["a channel bound to a nested folder", "C:/dev/ux-scratch-1/api", "C:/dev/ux-scratch-1/api", "tally"],
+        ["an arc-wt run tree that is gone", "C:/dev/waveterm", runTree, "waveterm"],
+        ["an initiative tree", "C:/dev/ux-scratch-1", "C:/arc-wt/init-5b9a027d", "tally"],
+        ["a channel of an unregistered folder", "C:/dev/scratch", runTree, "scratch"],
+        ["a run whose channel is not loaded, by its own path", undefined, "C:/dev/ux-scratch-1/pkg", "tally"],
+        ["a tree outside the repo whose channel is not loaded", undefined, runTree, "5dc36f8e"],
+    ])("names %s", (_, channelPath, projectpath, want) => {
+        expect(runProject({ projectpath }, channelPath, projects)).toBe(want);
+    });
+    it("names nothing for a run that has not loaded", () => {
+        expect(runProject(undefined, undefined, projects)).toBe("");
     });
 });
 

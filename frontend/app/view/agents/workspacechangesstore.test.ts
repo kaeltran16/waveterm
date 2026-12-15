@@ -22,6 +22,8 @@ vi.mock("@/app/store/jotaiStore", () => ({
         return jotai.store;
     },
 }));
+// its channel list subscribes to globalStore as it loads, before a test has made one
+vi.mock("./projectsstore", () => ({ projectsAtom: {} }));
 beforeEach(() => {
     jotai.store = createStore();
 });

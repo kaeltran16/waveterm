@@ -3,7 +3,8 @@
 
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { addInitTreeRun, dropNamedProject, makeNamedProject } from "./named-project-fixture.mjs";
 import { archiveReads, holdArchiveRead, releaseArchiveRead, restoreArchiveRead, setPins } from "./sessions-page-fixtures.mjs";
 import { removeSessionsSearchFixtures, seedSessionsSearchRun, writeSessionsSearchFixtures } from "./sessions-search-fixtures.mjs";
 import { APP_MOD } from "./scenarios-shared.mjs";
@@ -11,7 +12,9 @@ import { APP_MOD } from "./scenarios-shared.mjs";
 const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
 const LIST_PAGE = 60;
 const FEED_PAGE = 200;
-const COMPLETE_WAIT_MS = 120_000;
+const FIRST_LOAD_WAIT_MS = 60_000;
+// a cold index on a machine at 100% CPU took 78 s once and over 120 s once
+const COMPLETE_WAIT_MS = 180_000;
 
 // an app module, imported from the URL the app loaded it from so the import is the app's instance
 const MOD = `
@@ -58,13 +61,56 @@ const remount = async (h) => {
     await nap(h, 600);
 };
 
+// picks a project in the app bar's switcher, as a click on its row does
+const pickProject = async (h, name) => {
+    await h.ev(`document.querySelector('[data-project-switcher="bar"]')?.click()`);
+    await nap(h, 400);
+    const picked = await h.ev(`(() => {
+        const row = document.querySelector('[data-project-option="' + CSS.escape(${JSON.stringify(name)}) + '"]');
+        row?.click();
+        return row != null;
+    })()`);
+    await nap(h, 400);
+    return picked;
+};
+
+// W1-34, W2-51: a project whose name is not its folder's name listed nothing while picked, and its runs in an
+// initiative's tree were filed under that tree's folder
+async function namedProjectStep(h, ctx) {
+    const fx = (ctx.fx = writeSessionsSearchFixtures());
+    const project = (ctx.project = { name: `verify-tally-${randomUUID().slice(0, 8)}`, cwd: fx.cwd });
+    await makeNamedProject(h, project);
+    ctx.runId = await addInitTreeRun(h, project, "verify sessions-list: a run of the project", (r) => ({ ...r, sessionid: fx.lead.id }));
+    const want = [...[fx.solo, fx.other, fx.worker, fx.check].map((s) => `claude:${s.id}`), `run:${ctx.runId}`].sort();
+    await remount(h);
+    const picked = await pickProject(h, project.name);
+    const read = () =>
+        h.ev(`({
+            cards: ${CARDS}.map((c) => ({ key: c.getAttribute('data-session-row'), text: c.textContent })),
+            empty: document.body.textContent.includes(${JSON.stringify(`No sessions in ${project.name}`)}),
+        })`);
+    const t0 = Date.now();
+    let s = await read();
+    while (s.cards.map((c) => c.key).sort().join() !== want.join() && Date.now() - t0 < SEARCH_WAIT_MS) {
+        await nap(h, 500);
+        s = await read();
+    }
+    await h.shot("cdp-shots/sessions-list-6-named-project.png");
+    const solos = s.cards.filter((c) => c.key.startsWith("claude:"));
+    return {
+        step: "6. a project named differently from its folder, picked in the switcher, lists its sessions and its run in an initiative's tree",
+        ok: picked && !s.empty && s.cards.map((c) => c.key).sort().join() === want.join() && solos.every((c) => c.text.includes(project.name)),
+        detail: JSON.stringify({ picked, folder: basename(fx.cwd), empty: s.empty, want, cards: s.cards }),
+    };
+}
+
 const sessionsList = {
     name: "sessions-list",
     surface: "sessions",
     async arrange() {
         return {};
     },
-    async assert(h) {
+    async assert(h, ctx) {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
         const skip = (step, detail) => steps.push({ step, skip: true, detail });
@@ -74,10 +120,13 @@ const sessionsList = {
         await h.ev(`document.querySelector('[role="group"][aria-label="Status filter"] button')?.click()`);
         await remount(h);
 
-        // 1. the loading line, while the archive reads as incomplete
+        // 1. the loading line, while the archive reads as incomplete. Before its first answer the list is a skeleton
         const loading = await modEval(
             h,
             `
+            for (const t0 = Date.now(); globalStore.get(store.sessionsArchiveAtom) == null && Date.now() - t0 < ${FIRST_LOAD_WAIT_MS}; ) {
+                await new Promise((r) => setTimeout(r, 250));
+            }
             window.__sessionsListPriorIncomplete = globalStore.get(store.sessionsIncompleteAtom);
             globalStore.set(store.sessionsIncompleteAtom, true);
             await new Promise((r) => setTimeout(r, 300));
@@ -175,10 +224,16 @@ const sessionsList = {
             rec(`5. All activity renders all its events when it holds ${FEED_PAGE} or fewer`, feedOk, feed);
             skip("5b. scrolling All activity to the end renders more", `this machine holds ${feed.total} events; seed more than ${FEED_PAGE} to page`);
         }
+        steps.push(await namedProjectStep(h, ctx));
         return steps;
     },
     // step 1 restores the atom; this covers an assert that threw between setting and restoring it
-    async teardown(h) {
+    async teardown(h, ctx) {
+        if (ctx.project) {
+            await pickProject(h, "all");
+            await dropNamedProject(h, ctx.project);
+        }
+        removeSessionsSearchFixtures(ctx.fx);
         if (await h.ev(`window.__sessionsListPriorIncomplete !== undefined`)) {
             await modEval(h, RESTORE_INCOMPLETE);
         }

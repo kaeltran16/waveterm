@@ -153,7 +153,7 @@ describe("waitingTray", () => {
                     goal: "Build C:\\Users\\dev\\waveterm\\docs\\plan.md. Then land it.\nMore.",
                     channelId: "c9",
                 }),
-                run("old", { statusTs: undefined, channelId: undefined }),
+                run("old", { statusTs: undefined, channelId: undefined, project: "C:/Users/dev/waveterm/pkg/api" }),
             ],
         });
         expect(t.groups.map((g) => g.label)).toEqual(["Blocked runs"]);
@@ -172,7 +172,11 @@ describe("waitingTray", () => {
             acts: [{ label: "Open", kind: "open" }],
         });
         // a run stored before the state time reads by its creation
-        expect(old).toMatchObject({ run: { oid: "old", channelId: "" }, age: "2d" });
+        expect(old).toMatchObject({
+            run: { oid: "old", channelId: "" },
+            where: "orchestrator · waveterm",
+            age: "2d",
+        });
     });
 
     it("titles an unverified run by its goal and drops the server's wrapping from the reason", () => {

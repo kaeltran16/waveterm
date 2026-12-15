@@ -99,9 +99,7 @@ func projectKey(p string) string {
 	return p
 }
 
-// repoRootOf is the repo path p belongs to. A path inside a linked git worktree folds to the same path in its main
-// checkout, which the worktree's .git file names, so every worktree layout folds; a path no longer on disk is cut
-// back by the known worktree roots instead. Any other path is returned as it is.
+// repoRootOf is mainRepoPath, looked up once per path.
 func (d *usageDir) repoRootOf(p string) string {
 	if p == "" {
 		return ""
@@ -109,12 +107,19 @@ func (d *usageDir) repoRootOf(p string) string {
 	if root, ok := d.roots[p]; ok {
 		return root
 	}
-	root, ok := mainCheckoutPath(p)
-	if !ok {
-		root = worktreeTailRe.ReplaceAllString(p, "")
-	}
+	root := mainRepoPath(p)
 	d.roots[p] = root
 	return root
+}
+
+// mainRepoPath is the repo path p belongs to. A path inside a linked git worktree folds to the same path in its main
+// checkout, which the worktree's .git file names, so every worktree layout folds; a path no longer on disk is cut
+// back by the known worktree roots instead. Any other path is returned as it is.
+func mainRepoPath(p string) string {
+	if root, ok := mainCheckoutPath(p); ok {
+		return root
+	}
+	return worktreeTailRe.ReplaceAllString(p, "")
 }
 
 // mainCheckoutPath is p's counterpart in the main checkout when p lies in a linked git worktree.
@@ -151,7 +156,7 @@ func mainCheckoutPath(p string) (string, bool) {
 func worktreeMain(gitFile string) (string, bool) {
 	raw, err := os.ReadFile(gitFile)
 	if err != nil {
-		log.Printf("usage: reading %s: %v", gitFile, err)
+		log.Printf("worktree: reading %s: %v", gitFile, err)
 		return "", false
 	}
 	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")

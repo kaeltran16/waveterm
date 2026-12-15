@@ -9,6 +9,7 @@
 // Pure: no React.
 
 import { formatAge, formatAgeShort } from "@/app/view/agents/agentsviewmodel";
+import { projectLabel } from "@/app/view/agents/projectlabel";
 import { parseAddress, type OpenTarget } from "./address";
 import { autonomyFace, type AutonomyFace } from "./autonomymodel";
 import {
@@ -337,17 +338,16 @@ const MD_INLINE = /\*\*|__|`/g;
 const MD_LINK = /\[([^\]]*)\]\([^)]*\)/g;
 
 // A run's summary is often its report's markdown ("# Run report: ... ## Tasks - t-1: ..."); a row's second
-// line takes its first line of prose instead: headings skipped, list markers, emphasis, code ticks and link
-// targets dropped.
+// line takes its first line of prose instead: headings and bare labels ("Tasks:") skipped, list markers, emphasis,
+// code ticks and link targets dropped.
 export function plainSummary(md: string): string {
     const line = md
         .split("\n")
         .map((l) => l.trim())
-        .find((l) => l !== "" && !l.startsWith("#") && !/^[-*_=|]{3,}/.test(l));
-    if (line == null) {
-        return "";
-    }
-    return headline(line.replace(MD_LIST, "").replace(MD_LINK, "$1").replace(MD_INLINE, "").trim());
+        .filter((l) => !l.startsWith("#") && !/^[-*_=|]{3,}/.test(l))
+        .map((l) => l.replace(MD_LIST, "").replace(MD_LINK, "$1").replace(MD_INLINE, "").trim())
+        .find((l) => l !== "" && !l.endsWith(":"));
+    return headline(line ?? "");
 }
 
 const DIGEST_KIND = "Initiative";
@@ -456,7 +456,7 @@ export function behindGroups(
     now: number,
     ctx: BehindContext = {}
 ): LineGroup[] {
-    const name = (path: string | undefined) => projectName(path ?? "", ctx.projects ?? null);
+    const name = (path: string | undefined) => projectLabel(path ?? "", ctx.projects);
     const out: LineGroup[] = groups.map((g) => {
         // an initiative's title: from its own events that day, else the index; a run whose initiative has
         // neither (archived, or another project's) stays its own row rather than a digest with no name
@@ -581,15 +581,6 @@ export function initiativeMatcher(query: string): ((card: EffortCardModel) => bo
 
 // a path as the registry compares it: forward slashes, no trailing slash, any case
 const normPath = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-
-// a project's registry name for its path; the path's last segment when the registry has no entry
-export function projectName(path: string, projects: Record<string, { path?: string }> | null): string {
-    if (path === "") {
-        return "";
-    }
-    const hit = Object.entries(projects ?? {}).find(([, v]) => v.path != null && normPath(v.path) === normPath(path));
-    return hit != null ? hit[0] : (path.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() ?? path);
-}
 
 // How many registered projects the work-state keys name. The server keys work by every item's raw path, so a
 // run worktree, a temp dir, "(none)" and one project as both its path and its name are all keys; only a key
