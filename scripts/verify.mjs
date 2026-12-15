@@ -21,11 +21,12 @@ const GO_DIRS = /^(pkg|cmd|db)\//;
 // a package with at least this many top-level tests is split across processes: here those take 2.6 to 110 s, and
 // below it all but one run in seconds
 export const SHARD_MIN_TESTS = 100;
-// pkg/orchestrate took ~100 s in one process, 37-52 s in 4, and 33 s in 6
-export const SHARDS = 4;
-// the sharded packages share this many test processes at once: two packages' shards overlap fully, and on this
-// 12-core machine the rest stays with the run's workers, which compete for the same cores
-export const MAX_TEST_PROCESSES = 2 * SHARDS;
+// a shard's work has to fit its 10-minute limit on a loaded machine: pkg/orchestrate's took 173-235 s in 4 shards at
+// 100% CPU, and passed 600 s under a heavier load with nothing hung
+export const SHARDS = 8;
+// the sharded packages share this many test processes at once, however many shards they are dealt: on this 12-core
+// machine the rest stays with the run's workers, which compete for the same cores
+export const MAX_TEST_PROCESSES = 8;
 const TOP_LEVEL_TEST = /^func (Test[A-Z0-9_]\w*)\s*\(/gm;
 const LISTED_TEST = /^(Test|Example|Fuzz)\w*$/;
 

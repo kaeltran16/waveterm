@@ -29,9 +29,9 @@ describe("Vitest worktree isolation", () => {
         expect(TEST_EXCLUDES).toContain("**/.superpowers/**");
     });
 
-    it("gives every test and hook 30 s, the margin a loaded full run needs for tests that spawn git or node", () => {
+    it("gives a test 30 s and a hook 120 s, the margins a loaded full run needs for those that spawn git or node", () => {
         expect(config.test?.testTimeout).toBe(30_000);
-        expect(config.test?.hookTimeout).toBe(30_000);
+        expect(config.test?.hookTimeout).toBe(120_000);
     });
 
     // run 61c4ae80's final Verify hung 10 min: a child another worker thread started inherited the pipe of a git

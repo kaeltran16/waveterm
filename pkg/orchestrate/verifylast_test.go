@@ -72,8 +72,12 @@ func lastMergeFixture(t *testing.T, run func(command string) error) (*mergeFixtu
 }
 
 func mergedRow(lead *fakeLead, taskID string) map[string]any {
+	return taskRow(lead, waveobj.RunEventKindTaskMerged, taskID)
+}
+
+func taskRow(lead *fakeLead, kind, taskID string) map[string]any {
 	for _, row := range lead.rows {
-		if row["eventkind"] == waveobj.RunEventKindTaskMerged && row["taskid"] == taskID {
+		if row["eventkind"] == kind && row["taskid"] == taskID {
 			return row
 		}
 	}
@@ -167,7 +171,7 @@ func TestChunksStayOpenUntilTheRunLands(t *testing.T) {
 func TestAFailingFinalVerifyAfterASkippedOneBlocksTheRun(t *testing.T) {
 	lead := newFakeLead(t)
 	var failing atomic.Bool
-	f, calls, effort := lastMergeFixture(t, func(string) error {
+	f, _, effort := lastMergeFixture(t, func(string) error {
 		// only the final stage's Verify: the last merge runs none of its own
 		if failing.Load() {
 			return &planCommandError{exitCode: 1, output: "--- FAIL: TestX"}
@@ -201,17 +205,17 @@ func TestAFailingFinalVerifyAfterASkippedOneBlocksTheRun(t *testing.T) {
 	}
 	fix := round.Tasks[2].ID
 	f.finish(t, fix)
-	before := len(calls.in(f.landPath(t)))
 	await := awaitVerify(t)
 	// the Verify's own tick may start round 2 before this test asks
 	finalDone := awaitFinal(t)
 	if err := Schedule(f.ctx, f.dagID); err != nil {
 		t.Fatal(err)
 	}
-	await()
-	if n := len(calls.in(f.landPath(t))) - before; n != 1 || mergedRow(lead, fix)["verify"] != nil {
-		t.Fatalf("a fix round's merge verifies, got %d runs and %v", n, mergedRow(lead, fix))
+	// the merge stamps these before the tick returns, so a skipped Verify fails here, not at await's limit
+	if task := taskByID(f.dag(t), fix); task.VerifyDeferred || task.VerifyStartedTs == 0 {
+		t.Fatalf("a fix round's merge starts its own Verify, got deferred=%v started=%d", task.VerifyDeferred, task.VerifyStartedTs)
 	}
+	await()
 
 	if err := Schedule(f.ctx, f.dagID); err != nil {
 		t.Fatal(err)
@@ -221,6 +225,13 @@ func TestAFailingFinalVerifyAfterASkippedOneBlocksTheRun(t *testing.T) {
 
 	if g.Final.Round != 2 || g.Final.State != FinalState_Passed {
 		t.Fatalf("round 2 passes, got %+v", g.Final)
+	}
+	// the merge's own rows, not a count of Verify runs: round 2's stage runs Verify in the same tree
+	if row := mergedRow(lead, fix); row == nil || row["verify"] != nil {
+		t.Fatalf("a fix round's merge leaves no Verify to the final stage, got %v", row)
+	}
+	if taskRow(lead, waveobj.RunEventKindTaskVerifyPassed, fix) == nil {
+		t.Fatal("a fix round's merge passes a Verify of its own")
 	}
 	assertChunkOpen(t, f.ctx, effort, "second's", "the fix round passed and the run has not landed")
 }
