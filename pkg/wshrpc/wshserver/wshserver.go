@@ -198,6 +198,7 @@ func publishEvent(ctx context.Context, data wps.WaveEvent) {
 		return
 	}
 	if data.Event == wps.Event_AgentStatus {
+		keepPermissionMode(&data)
 		PiTitleProviderInstance.NoteEvent(&data)
 		retireAskOnResume(&data)
 		noteTranscriptLineage(ctx, &data)
@@ -212,6 +213,28 @@ func publishEvent(ctx context.Context, data wps.WaveEvent) {
 		noteBoardForwardStatus(&data)
 		noteWorkerStatus(ctx, &data)
 		noteConductorStatus(ctx, &data)
+	}
+}
+
+// keepPermissionMode gives a state report that carries no permission mode (a Notification's, or the claude mod's
+// hookless idle after an interrupt) the one its block's session last reported, so a worker started while the parent
+// sits at its idle prompt launches in the parent's mode, not the default. Not from a report that ended its session or
+// another harness's. Arc's own start-of-process status never gets here: it goes to the broker directly.
+func keepPermissionMode(ev *wps.WaveEvent) {
+	var data baseds.AgentStatusData
+	if utilfn.ReUnmarshal(&data, ev.Data) != nil || data.State == "" || data.PermissionMode != "" {
+		return
+	}
+	for _, scope := range ev.Scopes {
+		for _, prev := range wps.Broker.ReadEventHistory(wps.Event_AgentStatus, scope, 1) {
+			var last baseds.AgentStatusData
+			if utilfn.ReUnmarshal(&last, prev.Data) != nil || last.Ended || last.Agent != data.Agent || last.PermissionMode == "" {
+				continue
+			}
+			data.PermissionMode = last.PermissionMode
+			ev.Data = data
+			return
+		}
 	}
 }
 
