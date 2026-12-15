@@ -1123,11 +1123,12 @@ lead yet gets no wake: its lead reads the setting when it starts.
 
   ![Adjust on a live run](images/orchestrator-guide/23-adjust.png)
 
-- **Cancel.** **Cancel run** is meant to confirm first ("Stop N running workers and cancel this run?
-  Completed phases, transcripts, and artifacts are kept.", with **Keep running** to back out). On an engine
-  run it does not: it cancels on the first click, kills the running workers and skips every task that had not
-  started. See [Rough edges](#rough-edges-found-while-writing-this) — treat the button as immediate. If a
-  worker survives the cancel, the sheet says so with **Take control** and **Stop** per worker.
+- **Cancel.** **Cancel run**, and the DAG header's **Cancel**, always confirm first, with **Keep running** to
+  back out. With workers live the dialog reads "Stop N running workers and cancel this run? Completed phases,
+  transcripts, and artifacts are kept."; with none live (every task merged, the lead wrapping up) it says the
+  run stops and work on its branch that has not landed stays there. Confirming kills the running workers and
+  skips every task that had not started. If a worker survives the cancel, the sheet says so with **Take
+  control** and **Stop** per worker.
 
 ---
 

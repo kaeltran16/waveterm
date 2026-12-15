@@ -14,9 +14,13 @@ import {
     commentStoreAtom,
     countsByPath,
     deleteComment,
+    disarmDraft,
     discardBatch,
+    draftFor,
+    escapeDraft,
     MAX_COMMENT_BATCHES,
     MAX_QUOTE_LINES,
+    openDraftAt,
     pairKey,
     parseStoredComments,
     pruneBatches,
@@ -25,6 +29,7 @@ import {
     relocateComments,
     removeComments,
     sentNoteAtom,
+    typeInDraft,
     type BatchSource,
     type CommentBatch,
     type CommentDraft,
@@ -56,6 +61,7 @@ const batch = (comments: PendingComment[], over: Partial<CommentBatch> = {}): Co
     ...over,
 });
 const draft = (over: Partial<CommentDraft> = {}): CommentDraft => ({
+    sourceKey: SOURCE.key,
     path: "src/a.go",
     side: "modified",
     start: 2,
@@ -587,5 +593,59 @@ describe("batchSourceFor", () => {
         const s = scope({ kind: "project", name: "p", path: "/p" }, "p");
         expect(batchSourceFor(s, null, undefined)?.cwd).toBe("");
         expect(batchSourceFor(s, undefined, undefined)?.cwd).toBe("");
+    });
+});
+
+describe("the open draft", () => {
+    const open = () => globalStore.get(commentDraftAtom);
+
+    it("shows only under the source it was opened on", () => {
+        const d = draft();
+        expect(draftFor(d, SOURCE.key)).toBe(d);
+        expect(draftFor(d, "agent:a2")).toBeNull();
+        expect(draftFor(d, undefined)).toBeNull();
+        expect(draftFor(null, SOURCE.key)).toBeNull();
+    });
+
+    it("keeps its text when the same lines are commented on again", () => {
+        openDraftAt(draft({ note: "" }));
+        typeInDraft("half a comment");
+        openDraftAt(draft({ note: "" }));
+        expect(open()?.note).toBe("half a comment");
+    });
+
+    it.each<[string, Partial<CommentDraft>]>([
+        ["other lines", { start: 5, end: 5 }],
+        ["the other side", { side: "original" }],
+        ["another file", { path: "src/b.go" }],
+        ["another pair", { refs: OTHER_REFS }],
+        ["another source", { sourceKey: "agent:a2" }],
+    ])("gives way to a new one on %s", (_name, over) => {
+        openDraftAt(draft({ note: "half a comment" }));
+        openDraftAt(draft({ note: "", ...over }));
+        expect(open()).toMatchObject({ note: "", ...over });
+    });
+
+    it.each<[string, Partial<CommentDraft>]>([
+        ["nothing typed", { note: "" }],
+        ["only spaces", { note: " \n" }],
+        ["an edited comment's own text", { note: "why", editingId: "c1" }],
+    ])("closes on one Escape over %s", (_name, over) => {
+        globalStore.set(commentStoreAtom, { [SOURCE.key]: batch([comment()]) });
+        openDraftAt(draft(over));
+        expect(escapeDraft()).toBe(true);
+        expect(open()).toBeNull();
+    });
+
+    it("keeps typed text on the first Escape and drops it on the second; typing or leaving takes the first back", () => {
+        openDraftAt(draft({ note: "half" }));
+        expect(escapeDraft()).toBe(false);
+        expect(open()).toMatchObject({ note: "half", escArmed: true });
+        typeInDraft("half a");
+        expect(escapeDraft()).toBe(false);
+        disarmDraft();
+        expect(escapeDraft()).toBe(false);
+        expect(escapeDraft()).toBe(true);
+        expect(open()).toBeNull();
     });
 });

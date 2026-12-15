@@ -3,6 +3,9 @@
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { waveEventSubscribeSingle } from "@/app/store/wps";
+import { RpcApi } from "@/app/store/wshclientapi";
+import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { fireAndForget } from "@/util/util";
 import { atom, type PrimitiveAtom } from "jotai";
 import { loadAttention } from "./attentionstore";
 
@@ -22,11 +25,42 @@ function forgetSentAsk(askId: string) {
     }
 }
 
+// orefs a live agent:ask has named. An empty atom does not say none came: a live clear leaves it empty too, and a
+// retained raise read before that clear must not bring the question back
+const liveAskOrefs = new Set<string>();
+
+// Set once the subscription is up: reads a block's retained agent:ask the first time its atom is created, since the
+// broker never sends it again and a reload would otherwise lose the open question. Unset before boot,
+// so creating an atom stays pure there.
+let seedAsk: ((oref: string, askAtom: PrimitiveAtom<AgentAskData>) => void) | null = null;
+
+function readRetainedAsk(oref: string, askAtom: PrimitiveAtom<AgentAskData>) {
+    fireAndForget(async () => {
+        try {
+            const events = await RpcApi.EventReadHistoryCommand(TabRpcClient, {
+                event: "agent:ask",
+                scope: oref,
+                maxitems: 1,
+            });
+            const retained = events?.[events.length - 1]?.data as AgentAskData | undefined;
+            if (retained == null || retained.cleared || liveAskOrefs.has(oref)) {
+                return;
+            }
+            globalStore.set(askAtom, retained);
+        } catch (err) {
+            console.warn(`reading the retained agent:ask of ${oref} failed`, err);
+        }
+    });
+}
+
 export function getAgentAskAtom(oref: string): PrimitiveAtom<AgentAskData> {
     let askAtom = agentAskAtoms.get(oref);
     if (!askAtom) {
         askAtom = atom(null) as PrimitiveAtom<AgentAskData>;
         agentAskAtoms.set(oref, askAtom);
+        if (!liveAskOrefs.has(oref)) {
+            seedAsk?.(oref, askAtom);
+        }
     }
     return askAtom;
 }
@@ -37,6 +71,11 @@ export function setupAgentAskSubscription() {
         return;
     }
     subscribed = true;
+    seedAsk = readRetainedAsk;
+    // atoms made before the subscription existed are seeded now
+    for (const [oref, askAtom] of agentAskAtoms) {
+        seedAsk(oref, askAtom);
+    }
     waveEventSubscribeSingle({
         eventType: "agent:ask",
         handler: (event) => {
@@ -44,6 +83,7 @@ export function setupAgentAskSubscription() {
             if (data?.oref == null) {
                 return;
             }
+            liveAskOrefs.add(data.oref);
             const askAtom = getAgentAskAtom(data.oref);
             if (!data.cleared) {
                 globalStore.set(askAtom, data);

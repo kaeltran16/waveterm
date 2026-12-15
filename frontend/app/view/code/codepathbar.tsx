@@ -22,12 +22,13 @@ import { joinRepoPath } from "@/util/paths";
 import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import { Check, Copy, Send, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AgentPicker } from "./codeagentpicker";
 import { codeBlameOnAtom, toggleBlame } from "./codeblamestore";
 import { isMarkdownPath } from "./codeclassify";
 import { handoffLine, handoffProjectName, liveAgentsForProject } from "./codehandoff";
 import { selectionLines } from "./codereview";
+import { codeReviewSendOpenAtom } from "./codereviewstore";
 import {
     codeDraftsAtom,
     codeFileAtom,
@@ -187,6 +188,13 @@ function SendToAgent({ model, path, projectName }: { model: AgentsViewModel; pat
     const targets = liveAgentsForProject(agents, projectName);
     const close = () => setOpen(false);
     useEscapeClose(open, close, triggerRef);
+    // Alt+Shift+M reaches the review list from inside this one
+    const reviewOpen = useAtomValue(codeReviewSendOpenAtom);
+    useEffect(() => {
+        if (reviewOpen) {
+            setOpen(false);
+        }
+    }, [reviewOpen]);
 
     const compose = () => {
         const sel = codeEditorSelection();

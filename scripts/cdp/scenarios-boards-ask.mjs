@@ -53,6 +53,8 @@ const fixtureAgent = (id, name, agent, cwd) => ({
 });
 
 const EMPTY_BOARD = "Scratch";
+const TYPED_NAME = "Half a name";
+const TYPED_QUESTION = "Where does a run wait, and for what?";
 const TALK_BOARD = "Run landing";
 const SLOW_BOARD = "Judge latency";
 const FAILED_BOARD = "Merge order";
@@ -439,6 +441,7 @@ async function makeSlides(h, ctx, name, slides) {
         h,
         `const C = await mod("app/view/boards/boardconvert.ts");
         let scene = { arc: {}, elements: [], appState: {}, files: {} };
+        // an id each: an answer whose id the board already holds is taken as landed
         for (const s of ${q(slides)}) {
             scene = C.landAnswer(scene, { id: crypto.randomUUID(), add: JSON.stringify(s.add), title: s.title }, Date.now()).scene;
         }
@@ -505,6 +508,45 @@ const pressEscapeOn = (h, focusExpr) =>
         (${focusExpr})?.focus?.();
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
     })()`);
+
+// Escape as the keyboard sends it, with focus on the given element: every listener on its way hears it
+async function typeEscapeOn(h, focusExpr) {
+    await h.ev(`(${focusExpr})?.focus()`);
+    const key = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+    await h.cdp("Input.dispatchKeyEvent", { type: "keyDown", ...key });
+    await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+    await polishNap(300);
+}
+
+// an ask form's name, question and hint line; null while it is not drawn
+const readAskForm = (h, formExpr) =>
+    h.ev(`(() => {
+        const f = ${formExpr};
+        return f && {
+            name: f.querySelector('input[type="text"]')?.value ?? null,
+            question: f.querySelector("textarea")?.value ?? null,
+            hint: (f.querySelector("[data-board-form-hint]")?.textContent ?? "").replace(/\\s+/g, " ").trim(),
+        };
+    })()`);
+
+async function fillAskForm(h, formExpr, name, question) {
+    await h.ev(setInputExpr(`${formExpr}?.querySelector('input[type="text"]')`, name));
+    await h.ev(setTextareaExpr(`${formExpr}?.querySelector("textarea")`, question));
+}
+
+// what the switcher's + Ask something new requests (the switcher itself is step 9)
+async function askSomethingNew(h) {
+    await page(h, `const F = await mod("app/view/boards/boardformrequest.ts");
+        globalStore.set(F.boardFormAtom, { kind: "new", channelId: fx.channelId });
+        return true;`);
+    await polishWaitFor(h, `!!${FORM}`, WAIT_MS);
+}
+
+async function openNewBoardDialog(h) {
+    await h.ev(`${NEW_BOARD}?.click()`);
+    await polishWaitFor(h, `!!${DIALOG}`, 5000);
+    await polishNap(300);
+}
 
 // the board's mode as drawn: Excalidraw's view mode, its drawing toolbar and style panel, the Edit switch, the ask hint
 const readMode = (h, boardId) =>
@@ -707,6 +749,82 @@ export const boardsAsk = {
             return { ok, detail: q({ form, nameFocused, waiting, header, refused, closed, surface }) };
         });
 
+        await run("2a. a filled new-board form keeps its text: one Esc, in a field or on a button, says a second drops it; a surface switch keeps it for the next opening; a second Esc drops it", async () => {
+            const ARMED = "Esc again discards your text";
+            await askSomethingNew(h);
+            await fillAskForm(h, FORM, TYPED_NAME, TYPED_QUESTION);
+            await typeEscapeOn(h, `${FORM}?.querySelector("textarea")`);
+            const field = await readAskForm(h, FORM);
+            await h.shot(SHOT("B3", "esc-armed"));
+            // typing takes the first press back, so the button's Escape is a first press again
+            await h.ev(setInputExpr(`${FORM}?.querySelector('input[type="text"]')`, `${TYPED_NAME}!`));
+            await polishNap(200);
+            const disarmed = await readAskForm(h, FORM);
+            await typeEscapeOn(h, `${FORM}?.querySelector("[data-board-form-cancel]")`);
+            const button = await readAskForm(h, FORM);
+            await h.goto("cockpit");
+            await h.goto("boards");
+            await polishWaitFor(h, `!!${NEW_BOARD}`, WAIT_MS);
+            const reopened = await h.ev(`!!${FORM}`);
+            await askSomethingNew(h);
+            const back = await readAskForm(h, FORM);
+            await typeEscapeOn(h, `${FORM}?.querySelector("textarea")`);
+            const again = await readAskForm(h, FORM);
+            await typeEscapeOn(h, `${FORM}?.querySelector("textarea")`);
+            const closed = await polishWaitFor(h, `!${FORM}`, 5000);
+            await askSomethingNew(h);
+            const emptied = await readAskForm(h, FORM);
+            await typeEscapeOn(h, `${FORM}?.querySelector("[data-board-form-cancel]")`);
+            const emptyClosed = await polishWaitFor(h, `!${FORM}`, 5000);
+            const kept = (f, name, hint) => f?.name === name && f.question === TYPED_QUESTION && f.hint === hint;
+            const ok =
+                kept(field, TYPED_NAME, ARMED) &&
+                kept(disarmed, `${TYPED_NAME}!`, "Ctrl Enter asks · Esc cancels") &&
+                kept(button, `${TYPED_NAME}!`, ARMED) &&
+                !reopened &&
+                kept(back, `${TYPED_NAME}!`, "Ctrl Enter asks · Esc cancels") &&
+                kept(again, `${TYPED_NAME}!`, ARMED) &&
+                closed &&
+                emptied?.name === "" &&
+                emptied.question === "" &&
+                emptyClosed;
+            return { ok, detail: q({ field, disarmed, button, reopened, back, again, closed, emptied, emptyClosed }) };
+        });
+
+        await run("2b. the New board dialog shares that draft: its X keeps the text and the column form shows it; one Esc keeps it, a second drops it", async () => {
+            await openNewBoardDialog(h);
+            await fillAskForm(h, DIALOG, TYPED_NAME, TYPED_QUESTION);
+            await h.ev(`${DIALOG}?.querySelector('button[aria-label="Close"]')?.click()`);
+            const xClosed = await polishWaitFor(h, `!${DIALOG}`, 5000);
+            await askSomethingNew(h);
+            const column = await readAskForm(h, FORM);
+            await h.goto("cockpit");
+            await h.goto("boards");
+            await polishWaitFor(h, `!!${NEW_BOARD}`, WAIT_MS);
+            await openNewBoardDialog(h);
+            const dialog = await readAskForm(h, DIALOG);
+            await typeEscapeOn(h, `${DIALOG}?.querySelector('input[type="text"]')`);
+            const armed = await readAskForm(h, DIALOG);
+            await h.shot(SHOT("B12", "dialog-esc-armed"));
+            await typeEscapeOn(h, `${DIALOG}?.querySelector('input[type="text"]')`);
+            const closed = await polishWaitFor(h, `!${DIALOG}`, 5000);
+            await openNewBoardDialog(h);
+            const emptied = await readAskForm(h, DIALOG);
+            await typeEscapeOn(h, `${DIALOG}?.querySelector('input[type="text"]')`);
+            const emptyClosed = await polishWaitFor(h, `!${DIALOG}`, 5000);
+            const kept = (f, hint) => f?.name === TYPED_NAME && f.question === TYPED_QUESTION && f.hint === hint;
+            const ok =
+                xClosed &&
+                kept(column, "Ctrl Enter asks · Esc cancels") &&
+                kept(dialog, `The drawer reads ${PROJECT}`) &&
+                kept(armed, "Esc again discards your text") &&
+                closed &&
+                emptied?.name === "" &&
+                emptied.question === "" &&
+                emptyClosed;
+            return { ok, detail: q({ xClosed, column, dialog, armed, closed, emptied, emptyClosed }) };
+        });
+
         await run("3. B11 empty board: Ask with a name and no question makes the board, with nothing asked and nothing drawn", async () => {
             await h.ev(`${NEW_BOARD}?.click()`);
             await polishWaitFor(h, `!!${DIALOG}`, 5000);
@@ -761,6 +879,10 @@ export const boardsAsk = {
             const about = await h.ev(text(`${TALK}?.querySelector("[data-board-about]")`));
             const questions = await h.ev(`${itemsOf("question")}.map((e) => e.textContent.replace(/\\s+/g, " ").trim())`);
             const cards = await h.ev(`[...(${TALK}?.querySelectorAll("[data-board-card]") ?? [])].map((e) => e.textContent.replace(/\\s+/g, " ").trim())`);
+            // its frameless shapes open as one drawing, Earlier drawings, and the facts count the row's drawings;
+            // the line is drawn only once the shapes have loaded
+            const factsWant = `1 drawing · ${START_SHAPES} shapes · drawn ${talkTimeText(drawn[1])}`;
+            await polishWaitFor(h, `${text(`${SURFACE}?.querySelector("[data-board-facts]")`)} === ${q(factsWant)}`, WAIT_MS);
             const facts = await h.ev(text(`${SURFACE}?.querySelector("[data-board-facts]")`));
             const ok =
                 about === `Aboutthe ${PROJECT} code` &&
@@ -768,9 +890,23 @@ export const boardsAsk = {
                 cards.length === 2 &&
                 cards[0] === `How a run landsdrew ${FIRST_DRAWING.length} shapes · ${talkTimeText(drawn[0])}Show` &&
                 cards[1] === `The merge queueadded ${SECOND_DRAWING.length} shapes · ${talkTimeText(drawn[1])}Show` &&
-                // its frameless shapes open as one drawing, Earlier drawings, and the facts count the row's drawings
-                facts === `1 drawing · ${START_SHAPES} shapes · drawn ${talkTimeText(drawn[1])}`;
+                facts === factsWant;
             return { ok, detail: q({ about, questions, cards, facts }) };
+        });
+
+        await run("4 kept. a question typed in the ask box is still there after a switch to the Cockpit and back", async () => {
+            const field = `${ASK_BOX}?.querySelector("textarea")`;
+            await h.ev(setTextareaExpr(field, TYPED_QUESTION));
+            await polishNap(200);
+            await h.goto("cockpit");
+            const left = await h.ev(`!${SURFACE}`);
+            await h.goto("boards");
+            await polishWaitFor(h, `!!${canvasOf(ctx.boards.talk.id)} && !!${field}`, 20_000);
+            await settle(h, 800);
+            const value = await h.ev(`${field}?.value ?? null`);
+            await h.shot(SHOT("B1", "question-kept"));
+            await h.ev(setTextareaExpr(field, ""));
+            return { ok: left && value === TYPED_QUESTION, detail: q({ left, value }) };
         });
 
         await run("4a. board opens in view mode: no drawing toolbar, Edit not pressed, the input says Press Edit to ask about shapes, and a drag across a shape pans without moving it", async () => {

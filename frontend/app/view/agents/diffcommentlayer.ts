@@ -20,6 +20,8 @@ import {
     commentDraftAtom,
     commentsOnPair,
     commentStoreAtom,
+    draftFor,
+    openDraftAt,
     pairKey,
     quoteLines,
     type CommentSide,
@@ -51,6 +53,8 @@ const HINT_ORDINAL = 10001;
 // the zone's height until the ResizeObserver reports the card's own
 const GUESS_PX: Record<CommentZone["kind"], number> = { card: 80, draft: 150, hint: 26 };
 
+export const DRAFT_FIELD_ID = "diff-comment-draft";
+
 // Monaco listens for these on the editor's DOM, in the bubble phase
 const STOPPED_EVENTS = ["keydown", "keyup", "keypress", "mousedown", "pointerdown"];
 
@@ -68,14 +72,12 @@ export function commentOnSelection(): boolean {
 
 function openDraft(side: CommentSide, start: number, end: number): boolean {
     const pair = globalStore.get(diffPairAtom);
-    if (
-        pair == null ||
-        globalStore.get(activeCommentSourceAtom) == null ||
-        !commentableSide(side, globalStore.get(commentSplitAtom))
-    ) {
+    const source = globalStore.get(activeCommentSourceAtom);
+    if (pair == null || source == null || !commentableSide(side, globalStore.get(commentSplitAtom))) {
         return false;
     }
-    globalStore.set(commentDraftAtom, {
+    openDraftAt({
+        sourceKey: source.key,
         path: pair.path,
         side,
         start,
@@ -84,6 +86,8 @@ function openDraft(side: CommentSide, start: number, end: number): boolean {
         refs: pair.refs,
         note: "",
     });
+    // a draft already open on these lines does not remount, so it takes no focus by itself
+    document.getElementById(DRAFT_FIELD_ID)?.focus({ preventScroll: true });
     return true;
 }
 
@@ -110,7 +114,7 @@ function wantedZones(diff: MonacoTypes.editor.IStandaloneDiffEditor): Map<string
         return want;
     }
     const split = globalStore.get(commentSplitAtom);
-    const draft = globalStore.get(commentDraftAtom);
+    const draft = draftFor(globalStore.get(commentDraftAtom), source?.key);
     const comments =
         source == null ? [] : commentsOnPair(globalStore.get(commentStoreAtom)[source.key], pair.path, pair.refs);
     for (const c of comments) {
@@ -122,7 +126,6 @@ function wantedZones(diff: MonacoTypes.editor.IStandaloneDiffEditor): Map<string
     const editingDrawn = draft?.editingId != null && want.has(`card:${draft.editingId}`);
     if (
         draft != null &&
-        source != null &&
         !editingDrawn &&
         draft.path === pair.path &&
         pairKey(draft.refs) === pairKey(pair.refs) &&
@@ -262,7 +265,7 @@ export function mountCommentLayer(diff: MonacoTypes.editor.IStandaloneDiffEditor
     const drawRanges = () => {
         const pair = globalStore.get(diffPairAtom);
         const source = globalStore.get(activeCommentSourceAtom);
-        const draft = globalStore.get(commentDraftAtom);
+        const draft = draftFor(globalStore.get(commentDraftAtom), source?.key);
         const split = globalStore.get(commentSplitAtom);
         const marked: Record<CommentSide, MonacoTypes.editor.IModelDeltaDecoration[]> = { modified: [], original: [] };
         const mark = (side: CommentSide, start: number, end: number) => {

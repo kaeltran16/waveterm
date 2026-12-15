@@ -25,6 +25,7 @@ import { projectListAtom, rowsWithChannel } from "../agents/projectsstore";
 import { SurfaceEmptyState, SurfaceError, SurfaceToolbar } from "../agents/surfacescaffold";
 import { BoardAgentChip } from "./boardagentpicker";
 import { BoardAskForm, NewBoardDialog, startsWithLines, type BoardAskFormProps } from "./boardaskform";
+import { clearFormDraft, escapeForm } from "./boarddrafts";
 import { boardFormAtom, type BoardFormRequest } from "./boardformrequest";
 import { copyElements } from "./boardmodel";
 import { boardsShownAtom } from "./boardplacement";
@@ -237,15 +238,20 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         }
     }, [request]);
 
-    // an open form's Cancel is what Escape means, even with focus on its buttons
-    const formOpen = form != null;
+    const escapeOpenForm = () => {
+        if (form != null && escapeForm(form.req)) {
+            closeForm();
+        }
+    };
+
+    // an open form takes Escape even with focus on its buttons, by the rule its fields follow
     useEffect(() => {
-        if (!formOpen) {
+        if (form == null) {
             return;
         }
-        setBoardFormEscape(closeForm);
+        setBoardFormEscape(escapeOpenForm);
         return () => setBoardFormEscape(null);
-    }, [formOpen]);
+    }, [form]);
 
     const reloadList = () => {
         if (channelId == null) {
@@ -355,7 +361,9 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
     } else if (channelId != null && listError != null && list == null) {
         body = <SurfaceError message={`Couldn't list the boards in ${project}: ${listError}`} onRetry={reloadList} />;
     } else if (noBoards && form == null) {
-        body = <NoBoards project={project} onAsk={startFirstBoard} />;
+        body = (
+            <NoBoards key={shown.path} draftId={channelId ?? shown.path} project={project} onAsk={startFirstBoard} />
+        );
     } else if (list != null) {
         const req = form?.req ?? null;
         const fromBoard = req?.kind === "handoff" ? boards.find((b) => b.id === req.fromBoardId) : undefined;
@@ -420,13 +428,18 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
                     key={form.key}
                     {...props.form}
                     onAsk={(name, question) => startBoard(req, props.about, name, question)}
-                    onCancel={closeForm}
+                    onEscape={escapeOpenForm}
+                    onCancel={() => {
+                        clearFormDraft(req);
+                        closeForm();
+                    }}
                 />
             );
         } else if (board != null && talk != null) {
             column = (
                 <BoardTalk
                     key={board.id}
+                    boardId={board.id}
                     about={aboutTitle(talk.about, project)}
                     items={talkItems(talk, now)}
                     ask={askBox(talk, view.selection.label, view.asking, !!loadError, view.editing)}
@@ -504,7 +517,7 @@ function formProps(
     fromBoard: BoardInfo | undefined,
     talk: BoardTalk | null,
     shapes: number
-): { form: Omit<BoardAskFormProps, "variant" | "onAsk" | "onCancel">; about: BoardSource } {
+): { form: Omit<BoardAskFormProps, "onAsk" | "onEscape" | "onCancel">; about: BoardSource } {
     const aboutOf = (about: BoardSource) => ({
         title: aboutTitle(about, project),
         line: aboutLine(about),
@@ -512,13 +525,14 @@ function formProps(
     });
     switch (req.kind) {
         case "about":
-            return { form: { title: "Ask a board about this", about: aboutOf(req.about) }, about: req.about };
+            return { form: { req, title: "Ask a board about this", about: aboutOf(req.about) }, about: req.about };
         case "handoff": {
             // the board handed over is the open one, so its talk is the one loaded
             const about = talk?.boardid === req.fromBoardId ? talk.about : PROJECT_ABOUT;
             const name = fromBoard?.name ?? "this board";
             return {
                 form: {
+                    req,
                     title: `New board from ${name}`,
                     about: aboutOf(about),
                     startsWith: startsWithLines(name, fromBoard?.questions ?? 0, shapes),
@@ -528,11 +542,11 @@ function formProps(
         }
         case "briefing":
             return {
-                form: { title: "Ask something new", about: aboutOf(req.about), initialQuestion: req.ask },
+                form: { req, title: "Ask something new", about: aboutOf(req.about) },
                 about: req.about,
             };
         default:
-            return { form: { title: "Ask something new", about: aboutOf(PROJECT_ABOUT) }, about: PROJECT_ABOUT };
+            return { form: { req, title: "Ask something new", about: aboutOf(PROJECT_ABOUT) }, about: PROJECT_ABOUT };
     }
 }
 
@@ -565,8 +579,18 @@ function Kbd({ children }: { children: string }) {
 }
 
 // the shared empty state, as Cockpit's "No agents running"; New board opens the dialog
-function NoBoards({ project, onAsk }: { project: string; onAsk: (name: string, question: string) => Promise<void> }) {
+function NoBoards({
+    draftId,
+    project,
+    onAsk,
+}: {
+    draftId: string; // the channel, or the project's path before it has one
+    project: string;
+    onAsk: (name: string, question: string) => Promise<void>;
+}) {
     const [open, setOpen] = useState(false);
+    // the first board makes the channel while its question is still in the dialog, which must not lose it
+    const [draftChannelId] = useState(draftId);
     return (
         <>
             <SurfaceEmptyState
@@ -585,7 +609,13 @@ function NoBoards({ project, onAsk }: { project: string; onAsk: (name: string, q
                     ),
                 }}
             />
-            <NewBoardDialog open={open} project={project} onAsk={onAsk} onClose={() => setOpen(false)} />
+            <NewBoardDialog
+                open={open}
+                channelId={draftChannelId}
+                project={project}
+                onAsk={onAsk}
+                onClose={() => setOpen(false)}
+            />
         </>
     );
 }

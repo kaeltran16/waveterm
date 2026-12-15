@@ -7,6 +7,7 @@
 // pane key: an agent's id, or HUB_PANE for Hub's pane, which has no agent).
 
 import { paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
+import { MessageErrorBoundary } from "@/app/element/errorboundary";
 import { useLastShown } from "@/app/element/motionhooks";
 import {
     easeFluidCss,
@@ -277,7 +278,14 @@ export function WorkspacePane({
                             />
                         ) : null}
                         <TabStrip paneKey={paneKey} ws={ws} waits={waits} runWaits={runWaits} keyed={marked} />
-                        <TabBody model={model} paneKey={paneKey} agent={agent} ws={ws} />
+                        {/* keyed on the tab object, which a switch changes and so does opening the same file again */}
+                        <MessageErrorBoundary
+                            title="This tab could not be shown"
+                            hint="Switch to another tab and back, or reopen it, to try again."
+                            resetKey={ws.tabs.find((t) => tabKey(t) === ws.active)}
+                        >
+                            <TabBody model={model} paneKey={paneKey} agent={agent} ws={ws} />
+                        </MessageErrorBoundary>
                     </motion.div>
                 )}
             </AnimatePresence>

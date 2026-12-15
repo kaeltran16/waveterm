@@ -1,7 +1,8 @@
 // Code surface review fixes: code-handoff. The path bar's and the review bar's popovers (F3), Blame outside the
 // source editor (F8), the review list and Copy review keeping the review (F13), and the absolute path a
 // reference hands over (F24). The repo is opened by path, outside the registry, so no agent matches it and both
-// senders take their clipboard path; sending to a live agent is pinned by codereviewstore.test.ts.
+// senders take their clipboard path, until the last steps give it two: both senders' agent list by key (W3-59).
+import { restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { codeEval, makeCodeRepo, openFileInCode, openFolderInCode, removeCodeRepo } from "./scenarios-code-kit.mjs";
 import { polishWaitFor } from "./scenarios-shared.mjs";
 
@@ -16,6 +17,82 @@ const REVIEW_LIST = `document.querySelector('[data-code-review-list]')`;
 const BLAME_TOGGLE = `document.querySelector('[data-code-blame-toggle]')`;
 const ESCAPE = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))`;
 const ALT_SHIFT_M = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'M', code: 'KeyM', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))`;
+
+const CARET_LINE = 5;
+const LIST_ROWS = `[data-code-agent-row], [data-code-agent-picker-empty]`;
+const ALT = 1; // CDP Input.dispatchKeyEvent modifier bitmask
+const SHIFT = 8;
+const KEYS = {
+    ArrowDown: { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 },
+    ArrowUp: { key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 },
+    Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
+    Escape: { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
+    Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
+    M: { key: "M", code: "KeyM", windowsVirtualKeyCode: 77 },
+};
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// a real key, so it goes where the focus is; `repeats` holds it down for that many auto-repeats
+async function press(h, name, { modifiers = 0, repeats = 0 } = {}) {
+    const { text, ...key } = KEYS[name];
+    for (let i = 0; i <= repeats; i++) {
+        await h.cdp("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...key, text, modifiers, autoRepeat: i > 0 });
+    }
+    await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers });
+    await nap(100);
+}
+
+async function clickOn(h, el) {
+    const pt = await h.ev(`(() => { const b = ${el}.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+        await h.cdp("Input.dispatchMouseEvent", { type, x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+    }
+    await nap(100);
+}
+
+// where the focus is, the word the editor's caret is on, whether the file has unsaved edits, and who was sent to
+function handoffState(h) {
+    return codeEval(
+        h,
+        `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { codeDraftsAtom } = await mod("app/view/code/codestore.ts");
+        const { codeEditorWordAtCursor } = await mod("app/view/code/codeviewer.tsx");
+        const el = document.activeElement;
+        const focusOf = () => {
+            if (el?.closest(".monaco-editor")) return "editor";
+            if (el?.matches("[data-code-agent-row]")) return el.getAttribute("data-code-agent-row");
+            if (el?.matches("[data-code-agent-picker-empty]")) return "empty";
+            if (el === ${SEND}) return "send";
+            if (el === ${REVIEW_SEND}) return "review-send";
+            return el?.tagName ?? null;
+        };
+        return {
+            focus: focusOf(),
+            caret: codeEditorWordAtCursor()?.word ?? null,
+            unsaved: globalStore.get(codeDraftsAtom).size > 0,
+            sentTo: (window.__handoffSent ?? []).join(),
+        };
+    `
+    );
+}
+
+async function caretInEditor(h) {
+    await codeEval(
+        h,
+        `
+        const { goToLine } = await mod("app/view/code/codestore.ts");
+        await until(() => document.querySelector(".monaco-editor .view-line") != null);
+        goToLine(${CARET_LINE});
+        await nap(200);
+        document.querySelector(".monaco-editor .native-edit-context, .monaco-editor textarea")?.focus();
+    `
+    );
+    return handoffState(h);
+}
+
+const inEditor = (s) => s?.focus === "editor" && s.caret === `value_${CARET_LINE}` && s.unsaved === false;
+const listClosed = async (h) => (await polishWaitFor(h, `document.querySelector("${LIST_ROWS}") == null`, 3000)) === true;
 
 // a real click at the top-left of the code surface: it lands on the backdrop when one is up
 async function clickOutside(h) {
@@ -209,9 +286,154 @@ export const codeHandoff = {
             typeof abs === "string" && reference?.wrote === `look at ${abs}` && reference?.composed === reference?.wrote,
             JSON.stringify({ abs, ...reference })
         );
+
+        await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+        await clickOn(h, SEND);
+        const noAgent = await handoffState(h);
+        await press(h, "Escape");
+        const noAgentClosed = await listClosed(h);
+        const noAgentBack = await handoffState(h);
+        rec(
+            "with no agent running the list's one button takes the focus, and Esc gives it back to the button that opened it",
+            noAgent?.focus === "empty" && noAgentClosed && noAgentBack?.focus === "send",
+            JSON.stringify({ noAgent, noAgentClosed, noAgentBack })
+        );
+
+        const project = await codeEval(
+            h,
+            `
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { codeProjectAtom } = await mod("app/view/code/codestore.ts");
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            window.__handoffSent = [];
+            window.__handoffRpc = { prompt: RpcApi.AgentPromptCommand, write: RpcApi.CodeReviewWriteCommand };
+            RpcApi.AgentPromptCommand = async (_c, data) => { window.__handoffSent.push(data.blockid); };
+            RpcApi.CodeReviewWriteCommand = async () => ({ path: "C:/handoff/review.md" });
+            return globalStore.get(codeProjectAtom).name;
+        `
+        );
+        const agent = (id) => ({ id, name: id, task: id, state: "idle", agent: "claude", project, blockId: `${id}-block` });
+        await setRoster(h, [agent("first"), agent("second")]);
+
+        const start = await caretInEditor(h);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        const byKey = await handoffState(h);
+        await h.shot("cdp-shots/code-handoff-menu-by-key.png");
+        await press(h, "Escape");
+        const escClosed = await listClosed(h);
+        const afterEsc = await handoffState(h);
+        rec(
+            "Alt+Shift+M puts the focus on the first agent, and Esc puts the caret back in the editor",
+            inEditor(start) && byKey?.focus === "first" && escClosed && inEditor(afterEsc),
+            JSON.stringify({ start, byKey, escClosed, afterEsc })
+        );
+
+        await caretInEditor(h);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        const reopened = await handoffState(h);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        const againClosed = await listClosed(h);
+        const afterAgain = await handoffState(h);
+        rec(
+            "Alt+Shift+M again closes the list and puts the caret back in the editor",
+            reopened?.focus === "first" && againClosed && inEditor(afterAgain),
+            JSON.stringify({ reopened, againClosed, afterAgain })
+        );
+        // before W3-59 the second press left it open
+        await h.ev(ESCAPE);
+
+        // the list opens over the editor's focus when nothing clicks its button, and over the button's when a click does
+        const oneList = async (openSendList) => {
+            await caretInEditor(h);
+            await openSendList();
+            const opened = (await polishWaitFor(h, `!!${SEND_LINE} && document.activeElement?.matches("${LIST_ROWS}")`, 3000)) === true;
+            await press(h, "M", { modifiers: ALT | SHIFT });
+            const alone = (await polishWaitFor(h, `!${SEND_LINE} && !!${REVIEW_SEND}?.parentElement?.querySelector("${LIST_ROWS}")`, 3000)) === true;
+            const inReview = await h.ev(`${REVIEW_SEND}?.parentElement?.contains(document.activeElement) === true`);
+            const on = (await handoffState(h))?.focus;
+            await h.shot("cdp-shots/code-handoff-one-list.png");
+            await press(h, "Escape");
+            const closed = await listClosed(h);
+            const back = await handoffState(h);
+            return { ok: opened && alone && inReview && on === "first" && closed, opened, alone, inReview, on, closed, back };
+        };
+        const overButton = await oneList(() => clickOn(h, SEND));
+        const overEditor = await oneList(() => h.ev(`${SEND}?.click()`));
+        rec(
+            "Alt+Shift+M over Send to agent's list leaves only the review list, on its first row, and Esc gives the focus back to where it started",
+            overButton.ok && overButton.back?.focus === "send" && overEditor.ok && inEditor(overEditor.back),
+            JSON.stringify({ overButton, overEditor })
+        );
+
+        await clickOn(h, SEND);
+        const walk = [(await handoffState(h))?.focus];
+        for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {
+            await press(h, key);
+            walk.push((await handoffState(h))?.focus);
+        }
+        await press(h, "Tab", { modifiers: SHIFT });
+        const note = [(await handoffState(h))?.focus];
+        await press(h, "ArrowDown");
+        note.push((await handoffState(h))?.focus);
+        await h.shot("cdp-shots/code-handoff-menu-note.png");
+        await clickOutside(h);
+        const outsideClosed = await listClosed(h);
+        const afterOutside = await handoffState(h);
+        rec(
+            "Send to agent: Up and Down wrap over the agents, Shift+Tab reaches the note, and a click outside returns to the button",
+            walk.join() === "first,second,first,second" && note.join() === "INPUT,INPUT" && outsideClosed && afterOutside?.focus === "send",
+            JSON.stringify({ walk, note, outsideClosed, afterOutside })
+        );
+
+        const comment = [{ id: "h3", path: SOURCE, startLine: 3, endLine: 3, anchor: "value_3 = 3", note: "three" }];
+        await seedComments(h, comment);
+        await caretInEditor(h);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        await press(h, "ArrowDown");
+        // held past the auto-repeat delay, so the repeats come after the focus is back in the editor
+        await press(h, "Enter", { repeats: 3 });
+        const keySent = (await polishWaitFor(h, `${REVIEW_COUNT} == null`, 3000)) === true;
+        const afterSend = await handoffState(h);
+        await h.shot("cdp-shots/code-handoff-menu-sent.png");
+        rec(
+            "Alt+Shift+M, Down, Enter sends the review to the second agent, with the file unchanged and the caret in the editor",
+            keySent && afterSend?.sentTo === "second-block" && inEditor(afterSend),
+            JSON.stringify({ keySent, afterSend })
+        );
+
+        await seedComments(h, comment);
+        await polishWaitFor(h, `!!${REVIEW_SEND}`, 3000);
+        await clickOn(h, REVIEW_SEND);
+        await press(h, "Enter");
+        const clickSent = (await polishWaitFor(h, `${REVIEW_COUNT} == null`, 3000)) === true;
+        const afterClickSend = await handoffState(h);
+        rec(
+            "a review sent from its button, which goes away with the bar, leaves the focus in the editor",
+            clickSent && afterClickSend?.sentTo === "second-block,first-block" && inEditor(afterClickSend),
+            JSON.stringify({ clickSent, afterClickSend })
+        );
         return steps;
     },
     async teardown(h, ctx) {
+        await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => {});
+        await restoreRoster(h).catch(() => {});
+        await codeEval(
+            h,
+            `
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            if (window.__handoffRpc) {
+                RpcApi.AgentPromptCommand = window.__handoffRpc.prompt;
+                RpcApi.CodeReviewWriteCommand = window.__handoffRpc.write;
+            }
+            delete window.__handoffRpc;
+            delete window.__handoffSent;
+            // a key that reached the editor leaves a draft, which persists as a review does
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { codeDraftsAtom } = await mod("app/view/code/codestore.ts");
+            const dir = ${JSON.stringify(ctx?.dir ?? "")}.replace(/\\\\/g, "/").toLowerCase();
+            globalStore.set(codeDraftsAtom, (d) => new Map([...d].filter(([k]) => dir === "" || !k.replace(/\\\\/g, "/").toLowerCase().startsWith(dir))));
+        `
+        ).catch(() => {});
         // reviews persist: a temp checkout's comments must not outlive it
         await codeEval(
             h,

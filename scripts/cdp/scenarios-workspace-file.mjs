@@ -3,7 +3,8 @@
 // fixture claude agent backed by a real tab with no controller, in the Rendered view, whose transcript's reply cites
 // files of a temp git repo by absolute path, three with a line and one image. A click on a cited path opens a File tab
 // holding the Code peek, landed on that line; Esc in the card closes its tab; Open in Code lands on the Code surface.
-// The default view and the viewport are put back in teardown.
+// The same session zoomed in the Cockpit draws the same tab beside Agent's mounted one, and a tab that throws shows its
+// error in its own place. The default view and the viewport are put back in teardown.
 
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +28,8 @@ import { git, polishNap, polishWaitFor } from "./scenarios-shared.mjs";
 const NAME = "workspace-file";
 const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
 const WAIT_MS = 10_000;
+// the first card also loads Monaco: with the machine at 100% CPU it landed 0.7 s past WAIT_MS
+const FIRST_LOAD_MS = 30_000;
 // longer than a tab's entrance and the card's view swap
 const SETTLE_MS = 700;
 const STATS_REL = "internal/stats/stats.go";
@@ -75,6 +78,9 @@ const ESC = { key: "Escape", code: "Escape", keyCode: 27 };
 
 const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
 const CARD = `${PANE}?.querySelector('[data-code-peek][data-peek-variant="tab"]')`;
+const ZOOM_PANE = `document.querySelector('[data-cockpit-zoom-body] aside[aria-label="Workspace"]')`;
+const TAB_ERROR = `${PANE}?.querySelector("[data-error-boundary]")`;
+const THROWN = "workspace-file: this tab throws";
 const tabSel = (key) => `[data-workspace-tab=${JSON.stringify(key)}]`;
 // page code: the theme tokens resolved to the computed form an element's colour reads back in
 const TOKEN_COLORS = `const probe = document.createElement("div");
@@ -194,11 +200,11 @@ export const workspaceFile = {
                 return true;
             })()`);
         // the card once its editor has drawn the cited line as the active one
-        const landedOn = (line) =>
+        const landedOn = (line, ms = WAIT_MS) =>
             polishWaitFor(
                 h,
                 `(${CARD})?.querySelector(".line-numbers.active-line-number")?.textContent.trim() === ${JSON.stringify(String(line))}`,
-                WAIT_MS
+                ms
             );
         const facts = () =>
             page(
@@ -237,7 +243,7 @@ export const workspaceFile = {
 
         await step("a click on path:line in a reply opens a File tab named by its base name, in Source, the cited line highlighted and in view (File board)", async () => {
             const clicked = await clickLink(ctx.stats);
-            const landed = await landedOn(STATS_LINE);
+            const landed = await landedOn(STATS_LINE, FIRST_LOAD_MS);
             await polishNap(SETTLE_MS);
             const f = await facts();
             const ok =
@@ -516,6 +522,100 @@ export const workspaceFile = {
             return [ok, { clicked, drawn, size, ...f }];
         });
 
+        await step("the File tab shown on Agent shows its file in the same session's Cockpit zoom, the app stays up, and back on Agent the tab still shows it", async () => {
+            await h.ev(`document.querySelector('${tabSel(groupsKey)} [role="tab"]')?.click()`);
+            const landed = await landedOn(GROUPS_LINE);
+            await h.goto("cockpit");
+            await page(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                C.undismissSession(${A});
+                globalStore.set(C.cockpitZoomAtom, ${A});
+                return true;`
+            );
+            const zoomed = await polishWaitFor(
+                h,
+                `${ZOOM_PANE}?.querySelector(".peek-cited-line-number")?.textContent.trim() === ${JSON.stringify(String(GROUPS_LINE))}`,
+                WAIT_MS
+            );
+            await polishNap(SETTLE_MS);
+            const zoom = await h.ev(`({
+                app: document.querySelector("nav") != null,
+                path: ${ZOOM_PANE}?.querySelector("[data-peek-path]")?.textContent.trim() ?? null,
+                editors: document.querySelectorAll('[data-peek-variant="tab"] .monaco-editor[role="code"]').length,
+            })`);
+            await h.shot("cdp-shots/workspace-file-zoom.png");
+            if (!zoom.app) return [false, { landed, zoomed, zoom }];
+            const left = await page(
+                h,
+                `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, null);
+                return until(() => ${ZOOM_PANE} == null, ${WAIT_MS});`
+            );
+            await focusAgent(h, ctx.aId);
+            await polishNap(SETTLE_MS);
+            const back = await landedOn(GROUPS_LINE);
+            const f = await facts();
+            const path = `${GROUPS_REL}:${GROUPS_LINE}`;
+            const ok = landed && zoomed && zoom.path === path && zoom.editors === 2 && left && back && f.active === groupsKey && f.path === path;
+            return [ok, { landed, zoomed, zoom, left, back, ...f }];
+        });
+
+        await step("a File tab that throws says so in its own place, another tab still works, and switching back once it can draw draws it", async () => {
+            const pick = (key) => h.ev(`document.querySelector('${tabSel(key)} [role="tab"]')?.click()`);
+            await page(
+                h,
+                // not enumerable: react's dev build lists a component's props for its profiler mid-commit, and a getter
+                // throwing there breaks react itself rather than the tab
+                `window.__workspaceFileThrows = true;
+                const tab = { kind: "file", path: ${JSON.stringify(ctx.stats)} };
+                Object.defineProperty(tab, "line", {
+                    enumerable: false,
+                    get() {
+                        if (window.__workspaceFileThrows) throw new Error(${JSON.stringify(THROWN)});
+                        return ${STATS_LINE};
+                    },
+                });
+                W.openWorkspaceTab(${A}, tab);
+                return true;`
+            );
+            const said = await polishWaitFor(h, `${TAB_ERROR} != null`, WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const broken = await h.ev(`(() => {
+                const pane = ${PANE};
+                const error = ${TAB_ERROR};
+                const b = error?.getBoundingClientRect();
+                const p = pane?.getBoundingClientRect();
+                return {
+                    app: document.querySelector("nav") != null,
+                    text: error?.textContent ?? null,
+                    inPane: !!b && b.height > 0 && b.left >= p.left && b.right <= p.right && b.top > p.top && b.bottom <= p.bottom,
+                    tabs: [...(pane?.querySelectorAll("[data-workspace-tab]") ?? [])].map((t) => t.dataset.workspaceTab),
+                };
+            })()`);
+            await h.shot("cdp-shots/workspace-file-tab-error.png");
+            // cleared before the switch: react's dev build compares the old tab's fields with the new one's as it commits
+            await h.ev("delete window.__workspaceFileThrows");
+            await pick(dedupeKey);
+            const other = await landedOn(DEDUPE_LINE);
+            const gone = await h.ev(`${TAB_ERROR} == null`);
+            await pick(statsKey);
+            const again = await landedOn(STATS_LINE);
+            const f = await facts();
+            const ok =
+                said &&
+                broken.app &&
+                (broken.text ?? "").includes(THROWN) &&
+                broken.inPane &&
+                broken.tabs.includes(statsKey) &&
+                broken.tabs.includes(dedupeKey) &&
+                other &&
+                gone &&
+                again &&
+                f.active === statsKey &&
+                f.path === `${STATS_REL}:${STATS_LINE}`;
+            return [ok, { said, broken, other, gone, again, ...f }];
+        });
+
         await step("Open in Code lands on the Code surface at the cited line", async () => {
             await h.ev(`document.querySelector('${tabSel(dedupeKey)} [role="tab"]')?.click()`);
             await landedOn(DEDUPE_LINE);
@@ -549,6 +649,14 @@ export const workspaceFile = {
                 console.error(`${NAME} teardown: ${what} failed: ${e?.message ?? e}`);
             }
         };
+        await step("unzoom and stop the tab throwing", () =>
+            page(
+                h,
+                `delete window.__workspaceFileThrows;
+                globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, null);
+                return true;`
+            )
+        );
         if (ctx.aId) {
             await step("close the workspace tabs", () =>
                 page(
