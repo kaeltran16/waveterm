@@ -203,6 +203,37 @@ func closeLead(ctx context.Context, run *waveobj.Run) (bool, error) {
 	return true, nil
 }
 
+// CloseCancelledQuickWorker deletes a cancelled quick run's tab, its worker stopped by the cancel or gone before it.
+func CloseCancelledQuickWorker(ctx context.Context, run *waveobj.Run) {
+	if run.Status == jarvis.RunStatus_Cancelled {
+		closeQuickTab(ctx, run)
+	}
+}
+
+// CloseFinishedQuickWorker deletes a done quick run's tab once its worker's process is gone. A live worker completed
+// its own run mid-turn and then sits at its prompt: its exit closes the tab (HandleRunWorkerExit).
+func CloseFinishedQuickWorker(ctx context.Context, run *waveobj.Run) {
+	if run.Status == jarvis.RunStatus_Done && !leadProcessAlive(RunTabID(run)) {
+		closeQuickTab(ctx, run)
+	}
+}
+
+// closeQuickTab deletes the tab a quick run's worker keeps past its exit (jarvis.KeepsTabOnExit). A dag's task run and
+// a stage session have tabs of their own kind, closed elsewhere. A tab already gone is no failure.
+func closeQuickTab(ctx context.Context, run *waveobj.Run) {
+	if run.Mode != jarvis.RunMode_Quick || run.DagORef != "" || !jarvis.KeepsTabOnExit(run) {
+		return
+	}
+	tabId := RunTabID(run)
+	if tabId == "" || run.WorkspaceId == "" || workerTabGone(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()) {
+		return
+	}
+	// a caller's short RPC budget must not leave the tab half deleted
+	if err := deleteLeadTab(context.WithoutCancel(ctx), run.WorkspaceId, tabId); err != nil {
+		log.Printf("closing the tab of quick run %s: %v", run.ID, err)
+	}
+}
+
 // ShouldCloseOrchestratorLead reports whether an orchestrator's lead can be
 // closed (closeLead). The lead's lifecycle is owned by Run/DAG, not by the shell exit:
 // it must stay (even idle) while DAG children are still active, and only be

@@ -2,7 +2,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type PrimitiveAtom } from "jotai";
 import { useWaveObjectValue } from "../../store/wos";
 import { capabilityFor } from "../agents/route";
-import { runFinished } from "../agents/runlineage";
+import { runFinished, workerEnded } from "../agents/runlineage";
 import { canEscalate } from "./escalate";
 import { cardModelTag, reviewerRouteOf, reviewStateText, taskRoute, type RouteSource } from "./taskroute";
 
@@ -88,6 +88,37 @@ export function mergeReadyIds(digest: DagStatusDigest | undefined, stale: boolea
     return new Set((digest.tasks ?? []).filter((row) => row.mergestate === "ready").map((row) => row.taskid));
 }
 
+// taskActions is what can be done to a task now. The engine refuses every task action on an ended dag, so a button
+// for one would only fail.
+function taskActions(group: TaskGroup, task: TaskNode, mergeReady: ReadonlySet<string>): string[] {
+    if (runFinished({ dag: group, status: group.status })) return [];
+    const actions = mergeReady.has(task.id) ? ["merge"] : (ACTION_BY_STATE[task.state] ?? []);
+    return canEscalate(task) ? [...new Set([...actions, "escalate"])] : actions;
+}
+
+// only a done task's lane merges, and a done task's page offers nothing
+const NO_MERGES: ReadonlySet<string> = new Set();
+
+const MOVED_LINE: Record<string, string> = {
+    done: "This task finished in another session.",
+    skipped: "This task was skipped.",
+    cancelled: "This task was cancelled.",
+};
+
+// moved says where the task is, on the page of a worker it is no longer with
+export type WorkerPageTask = { actions: string[]; moved: string | null };
+
+// workerPageTask is what the page of a task's dead worker, by its run, says and offers of the task. Null leaves the
+// page as any other agent's: the worker's own task is done or merged, or the dag does not name it.
+export function workerPageTask(group: TaskGroup | undefined, taskId: string, runId: string): WorkerPageTask | null {
+    const task = group?.tasks?.find((t) => t.id === taskId);
+    if (task == null) return null;
+    if (task.runid !== runId) {
+        return { actions: [], moved: MOVED_LINE[task.state] ?? "This task runs in another session." };
+    }
+    return workerEnded(task) ? null : { actions: taskActions(group, task, NO_MERGES), moved: null };
+}
+
 // buildViewData maps the persisted group onto graph nodes/edges plus the action set each
 // node offers. Pure: the view renders exactly this. mergeReady comes from mergeReadyIds.
 export function buildViewData(
@@ -99,13 +130,8 @@ export function buildViewData(
     const reviewer = reviewerRouteOf(group, owner);
     const reviewerModel = capabilityFor(reviewer.route, harnesses)?.resolvedmodel ?? "unavailable";
     const reviewerLabel = reviewer.custom ? "reviewer route" : "same as lead";
-    // the engine refuses every task action on an ended dag, so a button for one would only fail
     const ended = runFinished({ dag: group, status: group.status });
     const nodes: DagViewNode[] = group.tasks.map((t) => {
-        let actions = ACTION_BY_STATE[t.state] ?? [];
-        if (mergeReady.has(t.id)) actions = ["merge"];
-        if (canEscalate(t)) actions = [...new Set([...actions, "escalate"])];
-        if (ended) actions = [];
         const branchGone = ended || t.merged || t.state === "skipped" || t.state === "cancelled";
         const { route: effective, source } = taskRoute(t, owner, group);
         const capability = capabilityFor(effective, harnesses);
@@ -114,7 +140,7 @@ export function buildViewData(
             label: t.label ?? t.id,
             state: t.state,
             meta: t.runid && !branchGone ? `wave/${t.runid}` : "",
-            actions,
+            actions: taskActions(group, t, mergeReady),
             route: {
                 source,
                 runtime: effective.runtime,

@@ -448,20 +448,19 @@ export async function arrange(h, name, { finished = false, layer } = {}) {
         await seedRun(h, now, { version: ctx.version, finished, layer });
         ctx.seeded = true;
         await pinDefaultView(h, "rendered");
-        await setRoster(h, [
-            {
-                id: lead.tabId,
-                name: `${name}-${tag}`,
-                project: "linkshelf",
-                task: TITLE,
-                state: "idle",
-                agent: "claude",
-                model: "claude-opus-5-5",
-                blockId: lead.blockId,
-                runId: RUN_ID,
-                transcriptPath: transcript,
-            },
-        ]);
+        ctx.lead = {
+            id: lead.tabId,
+            name: `${name}-${tag}`,
+            project: "linkshelf",
+            task: TITLE,
+            state: "idle",
+            agent: "claude",
+            model: "claude-opus-5-5",
+            blockId: lead.blockId,
+            runId: RUN_ID,
+            transcriptPath: transcript,
+        };
+        await setRoster(h, [ctx.lead]);
         await focusAgent(h, lead.tabId);
         if (!(await polishWaitFor(h, `${RV} != null`, WAIT_MS))) throw new Error("the lead never showed the Rendered view");
         await openFolds(h);
@@ -492,6 +491,60 @@ export async function reseed(h, ctx, { finished = false, now = Date.now() } = {}
     ctx.version += 1;
     ctx.now = now;
     await seedRun(h, now, { version: ctx.version, finished, layer: ctx.layer });
+}
+
+// the run object with patch over it, at a newer version, as an update from the server would land
+export function patchRun(h, ctx, patch) {
+    ctx.version += 1;
+    return page(
+        h,
+        `const run = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("run", ${JSON.stringify(RUN_ID)})));
+        WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: run.oid, obj: { ...run, ...${JSON.stringify(patch)}, version: ${ctx.version} } });
+        return true;`
+    );
+}
+
+// DEV_ATTENTION_ITEMS_KEY in frontend/app/view/agents/attentionstore.ts
+const DEV_ITEMS_KEY = "wave:dev-attention-items";
+
+// makes items the run's whole attention list, as the next poll would bring it, and returns the wait the run then has.
+// The run joins the shell's loaded runs as it stands, since a wait on a run the shell has not loaded stays undecided
+export async function setWaits(h, ctx, items) {
+    if (!ctx.waits) {
+        ctx.waits = true;
+        ctx.cleanups.push((h) =>
+            page(
+                h,
+                `const S = await mod("app/view/agents/cockpitsessionstore.ts");
+                const A = await mod("app/view/agents/attentionstore.ts");
+                localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
+                await A.loadAttention();
+                globalStore.set(S.cockpitRunsAtom, (prev) => {
+                    const { [${JSON.stringify(CHANNEL)}]: _r, ...byChannel } = prev.byChannel;
+                    const { [${JSON.stringify(CHANNEL)}]: _f, ...fetchedAt } = prev.fetchedAt;
+                    return { ...prev, byChannel, fetchedAt };
+                });
+                S.stepCockpit(agentsModel());
+                return true;`
+            )
+        );
+    }
+    const full = items.map((i) => ({ source: TITLE, phaseidx: 0, waitingsince: Date.now() - 2 * MIN, channelid: CHANNEL, runid: RUN_ID, ...i }));
+    return page(
+        h,
+        `const S = await mod("app/view/agents/cockpitsessionstore.ts");
+        const A = await mod("app/view/agents/attentionstore.ts");
+        const run = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("run", ${JSON.stringify(RUN_ID)})));
+        globalStore.set(S.cockpitRunsAtom, (prev) => ({
+            byChannel: { ...prev.byChannel, ${JSON.stringify(CHANNEL)}: [run] },
+            fetchedAt: { ...prev.fetchedAt, ${JSON.stringify(CHANNEL)}: Date.now() },
+            loadedAt: prev.loadedAt ?? Date.now(),
+        }));
+        localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, ${JSON.stringify(JSON.stringify(full))});
+        await A.loadAttention();
+        S.stepCockpit(agentsModel());
+        return globalStore.get(S.runWaitAtom(${JSON.stringify(RUN_ID)}));`
+    );
 }
 
 // --- finished rows on the Done board: a done task's worker, the Final stage, an ended verifier or plan reviewer ---

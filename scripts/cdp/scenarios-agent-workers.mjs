@@ -4,11 +4,14 @@
 // roster is a page fixture over real tabs with no controller (a fake block id would fail its terminal's resync and
 // read "failed to start"), each worker tab carrying agent:parenttab as the backend stamps it. The stopped worker's
 // transcript lives in a temp dir teardown removes.
+// Then a run's dead task workers, on a held run no engine tick dispatches: one whose tab stays, one whose tab is gone
+// and one its task moved on from. Their two processes are one-line node scripts that exit by themselves.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+    agentPage,
     assistantText,
     closeTabs,
     focusAgent,
@@ -20,7 +23,7 @@ import {
     userText,
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
-import { polishWaitFor } from "./scenarios-shared.mjs";
+import { arrangeHeldRun, heldStandIn, polishWaitFor, seedHeldRun, teardownHeldRuns } from "./scenarios-shared.mjs";
 
 const NAME = "agent-workers";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -121,6 +124,232 @@ const focusedView = `(() => {
     };
 })()`;
 
+// --- a killed task worker's page -------------------------------------------------------------------------------
+const KILLED_TITLE = "Its process exited";
+const MOVED = "This task runs in another session.";
+const REFUSAL = "agent-workers refused this retry on the page";
+const CATALOG_WAIT_MS = 30_000;
+const DEAD_WORKER_JS = `console.log("dead worker: was editing average.py"); setTimeout(() => process.exit(1), 1500);`;
+const DEAD_TASKS = [
+    { id: "t-1", label: "add an average helper" },
+    { id: "t-2", label: "wire the parser" },
+    { id: "t-3", label: "port the retry loop" },
+];
+
+async function arrangeDeadWorkers(h, ctx) {
+    const run = await arrangeHeldRun(h, ctx, { key: "dead-workers", title: "verify dead task workers", tasks: DEAD_TASKS });
+    const c = {};
+    for (const name of ["t-1", "t-2", "t-3 first", "t-3 second"]) c[name] = await heldStandIn(h, run, name);
+    const failed = { state: "failed", lastfailurekind: "worker-exit-unreported", attempts: 1 };
+    await seedHeldRun(h, run, {
+        "t-1": { ...failed, runid: c["t-1"] },
+        "t-2": { ...failed, runid: c["t-2"] },
+        "t-3": { state: "running", runid: c["t-3 second"] },
+    });
+    const script = join(ctx.dir, "dead-worker.cjs");
+    writeFileSync(script, DEAD_WORKER_JS);
+    const deadTab = (label, taskId) =>
+        makeTab(h, ctx, {
+            label,
+            blockMeta: { view: "term", controller: "cmd", cmd: `node '${script}'`, "cmd:cwd": "~", "agent:taskid": taskId },
+        });
+    const killed = await deadTab("killed worker", "t-1");
+    const replaced = await deadTab("replaced worker", "t-3");
+    const lead = await makeTab(h, ctx, { label: "dead workers lead", blockMeta: { view: "term", controller: null } });
+    const agent = (made, name, runId) => ({
+        id: made.tabId,
+        blockId: made.blockId,
+        name,
+        project: PROJECT,
+        task: name,
+        agent: "claude",
+        model: "opus",
+        state: "idle",
+        idleSince: Date.now(),
+        runId,
+    });
+    ctx.dead = {
+        run,
+        killedId: killed.tabId,
+        replacedId: replaced.tabId,
+        leadId: lead.tabId,
+        endedId: `ended:${run.runId}:t-2`,
+        endedRunId: c["t-2"],
+        endedPath: writeTranscript(ctx.dir, "killed-worker", [
+            userText("wire the parser"),
+            assistantText("Reading parser.py before I wire it."),
+        ]),
+    };
+    ctx.deadRoster = [
+        agent(lead, "dead workers lead", run.runId),
+        agent(killed, DEAD_TASKS[0].label, c["t-1"]),
+        agent(replaced, DEAD_TASKS[2].label, c["t-3 first"]),
+    ];
+}
+
+// the app's own RpcApi answers a task's action on the page and keeps what it was sent, so no action reaches the
+// engine: refusal refuses each one, null accepts it
+const answerActions = (h, refusal) =>
+    agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const refusal = ${JSON.stringify(refusal)};
+        window.__deadWorkerCalls = [];
+        RpcApi.DagActionCommand = async (_client, data) => {
+            window.__deadWorkerCalls.push(data);
+            if (refusal) throw new Error(refusal);
+        };
+        return true;`
+    );
+// the stub is an own property over the class's method, so deleting it restores the method
+const restoreActions = (h) =>
+    agentPage(h, `const { RpcApi } = await mod("app/store/wshclientapi.ts"); delete RpcApi.DagActionCommand; return true;`);
+
+// the two views a dead worker's page is, with what each says and offers
+const NO_TRANSCRIPT = `document.querySelector('[data-agent-center] [data-rendered-empty="no-transcript"]')`;
+const VERBS = `document.querySelector("[data-agent-center] [data-task-verbs]")`;
+const VERB = (action) => `${VERBS}?.querySelector('[data-dag-peek-action="${action}"]')`;
+const deadPage = `(() => {
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const el = ${NO_TRANSCRIPT};
+    const verbs = ${VERBS};
+    return {
+        phase: el?.getAttribute("data-no-transcript-phase") ?? null,
+        title: flat(el?.querySelector("[data-no-transcript-title]")),
+        exit: flat(el?.querySelector("[data-no-transcript-exit]")),
+        after: flat(el?.querySelector("[data-no-transcript-after]")),
+        moved: flat(el?.querySelector("[data-no-transcript-moved]")),
+        restart: el?.querySelector("[data-no-transcript-restart]") != null,
+        center: flat(document.querySelector("[data-agent-center]")),
+        verbs: flat(verbs),
+        actions: [...(verbs?.querySelectorAll("[data-dag-peek-action]") ?? [])].map((b) => b.textContent.trim()),
+        alert: flat(verbs?.querySelector('[role="alert"]')),
+        calls: window.__deadWorkerCalls ?? null,
+    };
+})()`;
+const FAILED_ACTIONS = ["Retry", "Skip", "Escalate…"];
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+async function deadWorkerSteps(h, ctx, rec) {
+    const { run, killedId, replacedId, leadId, endedId, endedRunId, endedPath } = ctx.dead;
+    const sent = (taskid, action, extra = {}) => ({ channelid: run.channelId, runid: run.runId, taskid, action, ...extra });
+    await setRoster(h, ctx.deadRoster);
+    await agentPage(
+        h,
+        `const L = await mod("app/view/agents/runlineagestore.ts");
+        globalStore.set(L.runTranscriptPathsAtom, (p) => ({ ...p, ${JSON.stringify(endedRunId)}: ${JSON.stringify(endedPath)} }));
+        return true;`
+    );
+    await answerActions(h, null);
+
+    await focusAgent(h, killedId);
+    await polishWaitFor(h, `(${deadPage}).phase === "exited" && (${deadPage}).after !== ""`, LOAD_WAIT_MS);
+    await polishWaitFor(h, `${VERB("retry")} != null`, 3000);
+    const tab = await h.ev(deadPage);
+    await h.shot(SHOT(4, "killed-tab"));
+    await h.ev(`${VERB("retry")}?.click()`);
+    await polishWaitFor(h, `(window.__deadWorkerCalls ?? []).length > 0`, 3000);
+    const tabSent = await h.ev("window.__deadWorkerCalls");
+
+    await answerActions(h, null);
+    await focusAgent(h, endedId);
+    await polishWaitFor(h, `(${deadPage}).center.includes("Reading parser.py")`, LOAD_WAIT_MS);
+    const ended = await h.ev(deadPage);
+    await h.shot(SHOT(5, "killed-ended"));
+    await h.ev(`${VERB("retry")}?.click()`);
+    await polishWaitFor(h, `(window.__deadWorkerCalls ?? []).length > 0`, 3000);
+    const endedSent = await h.ev("window.__deadWorkerCalls");
+    rec(
+        "6. killed task worker: both its kept tab and its ended transcript offer Retry, Skip and Escalate and no Restart, say its process exited, and Retry sends the task's retry; the kept tab shows exit 1 and its run time",
+        tab.title === KILLED_TITLE &&
+            tab.exit === "exit 1" &&
+            /^after (<1s|\d+s)$/.test(tab.after) &&
+            same(tab.actions, FAILED_ACTIONS) &&
+            !tab.restart &&
+            !tab.center.includes("Restart Claude") &&
+            same(tabSent, [sent("t-1", "retry")]) &&
+            same(ended.actions, FAILED_ACTIONS) &&
+            ended.center.includes(KILLED_TITLE) &&
+            same(endedSent, [sent("t-2", "retry")]),
+        JSON.stringify({ tab, tabSent, ended, endedSent })
+    );
+
+    await answerActions(h, REFUSAL);
+    await h.ev(`${VERB("retry")}?.click()`);
+    await polishWaitFor(h, `(${deadPage}).alert !== ""`, 3000);
+    const refusedEnded = await h.ev(deadPage);
+    await focusAgent(h, killedId);
+    await polishWaitFor(h, `${VERB("retry")} != null && (${deadPage}).title !== ""`, 3000);
+    await h.ev(`${VERB("retry")}?.click()`);
+    await polishWaitFor(h, `(${deadPage}).alert !== ""`, 3000);
+    const refusedTab = await h.ev(deadPage);
+    await h.shot(SHOT(6, "refused"));
+    rec(
+        "7. refused action: a Retry the engine refuses shows its reason on either page, which keeps its actions",
+        refusedEnded.alert === `retry t-2 failed: ${REFUSAL}` &&
+            same(refusedEnded.actions, FAILED_ACTIONS) &&
+            refusedTab.alert === `retry t-1 failed: ${REFUSAL}` &&
+            same(refusedTab.actions, FAILED_ACTIONS),
+        JSON.stringify({ refusedEnded, refusedTab })
+    );
+
+    await answerActions(h, null);
+    const ESC = `${VERBS}?.querySelector("[data-dag-peek-escalate]")`;
+    const requeue = `[...(${ESC}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Re-queue on model")`;
+    const OPTION = `[...document.querySelectorAll('[data-testid^="route-option-"]')].find((o) => !/-(inherit|extra)$/.test(o.getAttribute("data-testid")) && !o.hasAttribute("data-refused"))`;
+    await h.ev(`${VERB("escalate")}?.click()`);
+    const panel = await polishWaitFor(h, `!!${ESC}`, 3000);
+    await h.ev(`${ESC}?.querySelector('[data-testid="route-picker"]')?.click()`);
+    // a fresh app loads the model catalog on the picker's first open
+    const listed = await polishWaitFor(h, `!!${OPTION}`, CATALOG_WAIT_MS);
+    const option = await h.ev(`(() => { const o = ${OPTION}; const id = o?.getAttribute("data-testid") ?? null; o?.click(); return id; })()`);
+    await polishWaitFor(h, `${requeue}?.disabled === false`, 3000);
+    await h.shot(SHOT(7, "escalate"));
+    await h.ev(`${requeue}?.click()`);
+    await polishWaitFor(h, `(window.__deadWorkerCalls ?? []).length > 0`, 3000);
+    const escalated = await h.ev("window.__deadWorkerCalls");
+    const closed = await polishWaitFor(h, `!${ESC}`, 3000);
+    const call = escalated?.[0] ?? {};
+    rec(
+        "8. escalate from the worker's page: Escalate opens the route picker, and Re-queue on model sends the picked route for the task",
+        panel &&
+            listed &&
+            escalated?.length === 1 &&
+            same(call, sent("t-1", "escalate", { runtime: call.runtime, model: call.model })) &&
+            option === `route-option-${call.runtime}-${call.model || "default"}` &&
+            closed,
+        JSON.stringify({ panel, listed, option, escalated, closed })
+    );
+
+    await focusAgent(h, replacedId);
+    await polishWaitFor(h, `(${deadPage}).phase === "exited" && (${deadPage}).after !== ""`, LOAD_WAIT_MS);
+    const replaced = await h.ev(deadPage);
+    await h.shot(SHOT(8, "replaced"));
+    // the retries land: t-1 waits for a new worker, and t-2 already has one
+    await focusAgent(h, killedId);
+    await polishWaitFor(h, `${VERB("retry")} != null`, 3000);
+    await seedHeldRun(h, run, { "t-1": { state: "pending", runid: "" } });
+    await polishWaitFor(h, `(${deadPage}).moved !== "" && ${VERBS} == null`, LOAD_WAIT_MS);
+    const requeued = await h.ev(deadPage);
+    await h.shot(SHOT(9, "requeued"));
+    await focusAgent(h, endedId);
+    await polishWaitFor(h, `${VERB("retry")} != null`, 3000);
+    await seedHeldRun(h, run, { "t-2": { state: "pending", runid: "" } });
+    await polishWaitFor(h, `${VERBS} == null`, LOAD_WAIT_MS);
+    const landedOn = await agentPage(
+        h,
+        `const model = agentsModel();
+        await until(() => globalStore.get(model.focusIdAtom) !== ${JSON.stringify(endedId)}, 3000);
+        return globalStore.get(model.focusIdAtom);`
+    );
+    const quiet = (p) => p.title === KILLED_TITLE && p.moved === MOVED && p.actions.length === 0 && !p.restart;
+    rec(
+        "9. replaced task worker: a worker its task moved on from, and one whose task is requeued while its page shows, offer no action and say the task runs in another session; a requeued task's ended page gives way to its run's lead",
+        quiet(replaced) && quiet(requeued) && landedOn === leadId,
+        JSON.stringify({ replaced, requeued, landedOn, leadId })
+    );
+}
+
 export default function (_kit) {
     return [
         {
@@ -202,6 +431,7 @@ export default function (_kit) {
                         agent(parent, PARENT, { state: "idle", idleSince: now - 10_000 }),
                     ]);
                     await focusAgent(h, parent.tabId);
+                    await arrangeDeadWorkers(h, ctx);
                 } catch (e) {
                     ctx.arrangeError = String(e?.message ?? e);
                 }
@@ -260,6 +490,7 @@ export default function (_kit) {
                     JSON.stringify({ inTree })
                 );
 
+                await deadWorkerSteps(h, ctx, rec);
                 return steps;
             },
             // best-effort, so one failed step does not strand the rest
@@ -271,9 +502,11 @@ export default function (_kit) {
                         console.error(`${NAME} teardown: ${what} failed: ${e?.message ?? e}`);
                     }
                 };
+                await step("restore the task actions", () => restoreActions(h));
                 await step("restore the default view", () => restoreDefaultView(h));
                 await step("restore the roster", () => restoreRoster(h));
                 await step("close the fixture tabs", () => closeTabs(h, ctx));
+                await step("end the held run", () => teardownHeldRuns(h, ctx, NAME));
                 await step("remove the fixture transcript", () => rmSync(ctx.dir, { recursive: true, force: true }));
                 await step("go home", () => h.goto("cockpit"));
             },

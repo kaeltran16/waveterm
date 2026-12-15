@@ -10,6 +10,7 @@ import { mergeGateLine, verifyFailLine } from "../agents/runlineage";
 import { detailOf } from "../agents/runtimeline";
 import { firstLine, formatElapsed, verifyHeading, waitingText, type TaskBrief } from "./dagdigest";
 import { dagActionRoute } from "./dagstore";
+import { failureWords, PROCESS_EXITED, processExited } from "./failurewords";
 
 // the click-opened card beside the selected node, as Main.dc.html places it
 export const PEEK_W_PX = 420;
@@ -91,7 +92,9 @@ export function taskFailureDetail(events: RunEvent[], taskId: string): string | 
 // sessionPendingText is the worker box of a task with no run: one that failed never got a worker
 export function sessionPendingText(task: TaskNode): string {
     if (task.state !== "failed") return "Not dispatched yet";
-    return task.lastfailurekind ? `Never dispatched · failed at ${task.lastfailurekind}` : "Never dispatched · failed";
+    const kind = task.lastfailurekind;
+    if (processExited(kind)) return `Never dispatched · ${PROCESS_EXITED}`;
+    return kind ? `Never dispatched · failed at ${kind}` : "Never dispatched · failed";
 }
 
 // what the peek reads beyond its task: the dag, for the merge gate's holder, and the run's events
@@ -124,7 +127,7 @@ export function taskPeek(
     if (task.lastfailurekind) {
         const attempt = (task.attempts ?? 0) > 1 ? ` · attempt ${task.attempts}` : "";
         const why = taskFailureDetail(events, task.id);
-        const text = `last failure: ${task.lastfailurekind}${attempt}`;
+        const text = `last failure: ${failureWords(task.lastfailurekind)}${attempt}`;
         rows.push(why ? { text: `${text} · ${why}`, tone: "warning", clamp: true } : { text, tone: "warning" });
     }
     if (task.state === "reviewing") {

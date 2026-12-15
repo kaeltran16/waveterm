@@ -10,6 +10,10 @@
 // leaving restores it), open-run (a click on the count zooms with the Run tab showing), merge (a merged task's segment
 // eases to its new color and the count rolls), reduced-motion (both at once), long-plan (one plain bar, the footer as
 // tall), narrow (board Narrow: eight sessions at 1440px take the narrow texts, cut, never wrapped).
+//
+// Then, over a roster of their own (docs/superpowers/specs/2026-12-15-answers-and-stopped-agents-design.md): stopped
+// lead (an autonomous one given up on, beside one Arc is restarting), stopped quick worker (its tile comes and goes
+// with the stop) and plan review title.
 
 import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
 import { VIEW_WIDE } from "./scenarios-cockpit-thumbs.mjs";
@@ -32,6 +36,18 @@ const PLAIN = ["lead-tile-a", "lead-tile-b", "lead-tile-c", "lead-tile-d"];
 // the board's first five tiles; the other three plain sessions join for the narrow step
 const WIDE_IDS = [...Object.values(LEAD).map((l) => l.id), PLAIN[0]];
 const ALL_IDS = [...WIDE_IDS, ...PLAIN.slice(1)];
+const STOP = {
+    lead: { id: "lead-tile-stopped", name: "Importer rewrite", run: uuid(9), dag: uuid(10) },
+    returning: { id: "lead-tile-returning", name: "Docs pass", run: uuid(11) },
+    worker: { id: "lead-tile-worker", name: "Rename a flag", run: uuid(12) },
+    review: { id: "lead-tile-review", name: "Bench harness", run: uuid(13) },
+};
+// the tiles drawn while the worker's run is live, which has none
+const STOP_IDS = [STOP.lead.id, STOP.returning.id, STOP.review.id, PLAIN[0]];
+const READ_IDS = [...ALL_IDS, ...Object.values(STOP).map((l) => l.id)];
+const STOP_WAITS = [`${NAME}:lead-stopped`, `${NAME}:worker-stopped`];
+// DOC_REVIEW_COPY in frontend/app/view/agents/docreview.ts
+const REVIEW_TITLE = "The plan review failed twice. Proceed as the lead proposes?";
 // DEV_ATTENTION_ITEMS_KEY in frontend/app/view/agents/attentionstore.ts
 const DEV_ITEMS_KEY = "wave:dev-attention-items";
 const WAIT_KEY = `${NAME}:turn-wait`;
@@ -172,6 +188,63 @@ function fixture(now) {
     };
 }
 
+// a quick run, its one worker live or exited
+const workerRun = (now, stopped, version) =>
+    runOf(STOP.worker, now, {
+        version,
+        mode: "quick",
+        sessionid: "lead-tile-session",
+        status: stopped ? "blocked" : "executing",
+        phases: [
+            { workerorefs: [`tab:${STOP.worker.id}`], state: stopped ? "failed" : "running", ...(stopped ? { donets: now - MIN } : {}) },
+        ],
+    });
+
+function stoppedFixture(now) {
+    const session = (lead, over) => ({
+        id: lead.id,
+        name: lead.name,
+        project: "waveterm",
+        task: "",
+        state: "idle",
+        idleSince: now - MIN,
+        agent: "claude",
+        blockId: `${lead.id}-blk`,
+        transcriptPath: `C:\\arc-verify-lead-tile\\${lead.id}.jsonl`,
+        runId: lead.run,
+        ...over,
+    });
+    return {
+        agents: [
+            session(STOP.lead),
+            session(STOP.returning),
+            session(STOP.worker),
+            session(STOP.review, {
+                state: "asking",
+                blockedMs: MIN,
+                ask: {
+                    askId: `${NAME}-review`,
+                    oref: `block:${STOP.review.id}-blk`,
+                    questions: [
+                        {
+                            header: "Plan review",
+                            question: "C:\\code\\waveterm\\docs\\plan.md\n- Task 2 names no test.",
+                            options: [{ label: "Accept all and proceed" }, { label: "Request changes" }],
+                        },
+                    ],
+                },
+            }),
+        ],
+        objects: [
+            { ...dagOf(STOP.lead, watchTasks(WATCH_MERGED, now), now), autonomous: true },
+            runOf(STOP.lead, now, { autonomous: true, leaddown: { ts: now - MIN, state: "exited" } }),
+            runOf(STOP.returning, now, { status: "planning", leaddown: { ts: now - MIN, state: "exited", returning: true } }),
+            workerRun(now, false, 1),
+            runOf(STOP.review, now, { status: "planning" }),
+        ],
+    };
+}
+
 // each fixture tile as the DOM draws it: its visible lead line (one of the two widths shows), the bar and the footer
 const READ = `(() => {
     const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
@@ -193,7 +266,7 @@ const READ = `(() => {
     document.body.append(probe);
     const warning = getComputedStyle(probe).color;
     probe.remove();
-    const ids = ${JSON.stringify(ALL_IDS)};
+    const ids = ${JSON.stringify(READ_IDS)};
     return Object.fromEntries(ids.map((id) => {
         const t = document.querySelector('[data-cockpit-thumb="' + id + '"]');
         if (t == null) return [id, null];
@@ -214,6 +287,9 @@ const READ = `(() => {
             count: flat(line?.querySelector("[data-lead-count]")),
             countWhole: whole(line?.querySelector("[data-lead-count]")),
             yours: line?.dataset.leadYours != null,
+            ways: [...(f?.querySelectorAll("[data-way-back]") ?? [])].map((b) => flat(b)),
+            waysInside: [...(f?.querySelectorAll("[data-way-back]") ?? [])].every((b) => b.getBoundingClientRect().right <= f.getBoundingClientRect().right),
+            ask: flat(t.querySelector("[data-thumb-ask]")),
             warning: text != null && getComputedStyle(text).color === warning,
             bar: bar ? { kind: bar.dataset.tileBar, parts: [...bar.querySelectorAll("[data-bar-part]")].map((p) => p.dataset.barPart),
                 heights: [...bar.querySelectorAll("[data-bar-part] > span")].map((s) => Math.round(s.getBoundingClientRect().height)) } : null,
@@ -528,6 +604,117 @@ export const LEAD_TILE_SCENARIOS = [
                     leads.every((t) => t.footerH === plainH(b4) && t.countWhole && (t.lineH === 18 || t.lineH === 0)),
                 JSON.stringify({ narrowed, leads, plain: b4[PLAIN[0]] })
             );
+
+            // the stopped agents: a roster of their own, the worker's run still live
+            const f = stoppedFixture(ctx.now);
+            await putObjects(h, f.objects);
+            await setRoster(h, [...f.agents, ...ctx.f.agents.filter((a) => a.id === PLAIN[0])]);
+            // the server's list names each stopped run; the shell decides whose it is from the runs it has loaded
+            const stopWaits = (runs, items) =>
+                agentPage(
+                    h,
+                    `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                    const A = await mod("app/view/agents/attentionstore.ts");
+                    globalStore.set(C.cockpitRunsAtom, (prev) => ({ ...prev, byChannel: { ...prev.byChannel, ${JSON.stringify(CHANNEL)}: ${JSON.stringify(runs)} },
+                        fetchedAt: { ...prev.fetchedAt, ${JSON.stringify(CHANNEL)}: Date.now() } }));
+                    localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, ${JSON.stringify(JSON.stringify(items))});
+                    await A.loadAttention();
+                    C.stepCockpit(agentsModel());
+                    return true;`
+                );
+            const stopItem = (key, lead, text, action) => ({ key, kind: "run-stopped", channelid: CHANNEL, runid: lead.run, source: lead.name, text, action, phaseidx: 0, waitingsince: ctx.now - MIN });
+            const runs = f.objects.filter((o) => o.otype === "run");
+            const leadItem = stopItem(STOP_WAITS[0], STOP.lead, "lead exited", "Relaunch lead");
+            await stopWaits(runs, [leadItem]);
+            const stopShown = await waitTiles(
+                h,
+                `(b) => ${JSON.stringify(STOP_IDS)}.every((id) => b[id] != null) && b[${JSON.stringify(STOP.lead.id)}].chip === "Your turn"`
+            );
+            await h.ev(`new Promise((r) => setTimeout(r, ${SETTLE_MS}))`);
+            const b5 = await read(h);
+            await h.shot(SHOT(8, "stopped-lead"));
+            const dead = b5[STOP.lead.id];
+            const back = b5[STOP.returning.id];
+            // Relaunch sends for its run and leaves the tile as it is
+            await agentPage(
+                h,
+                `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                window.__ltSent = [];
+                RpcApi.DagActionCommand = async (_client, data) => void window.__ltSent.push(data);
+                globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(PLAIN[0])});
+                return true;`
+            );
+            const at = await centerOf(h, `[data-cockpit-thumb="${STOP.lead.id}"] [data-way-back="relaunch-lead"]`);
+            if (at != null) await mouse(h, at.x, at.y, true);
+            const sent = await agentPage(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                await nap(${SETTLE_MS});
+                delete RpcApi.DagActionCommand;
+                const out = { sent: window.__ltSent, cursor: globalStore.get(agentsModel().cursorIdAtom), zoom: globalStore.get(C.cockpitZoomAtom) };
+                delete window.__ltSent;
+                return out;`
+            );
+            rec(
+                "stopped lead: an autonomous run's lead nothing brings back has a tile on Your turn, its footer reading 'Lead exited' in the waiting color with Relaunch lead beside it, which sends for that run without selecting the tile; one Arc is restarting reads 'Lead exited · restarting', with no button, and is not on your turn",
+                stopShown &&
+                    dead.text === "Lead exited" &&
+                    !dead.textCut &&
+                    dead.warning &&
+                    JSON.stringify(dead.ways) === JSON.stringify(["Relaunch lead"]) &&
+                    dead.waysInside &&
+                    back.chip === "Watching" &&
+                    back.text === "Lead exited · restarting" &&
+                    !back.warning &&
+                    back.ways.length === 0 &&
+                    back.footerH === plainH(b5) &&
+                    sent.sent.length === 1 &&
+                    sent.sent[0].action === "relaunch-lead" &&
+                    sent.sent[0].runid === STOP.lead.run &&
+                    sent.cursor === PLAIN[0] &&
+                    sent.zoom == null,
+                JSON.stringify({ stopShown, dead, back, at, sent })
+            );
+
+            // the quick run: no tile while its worker lives, one once it stopped, none again once it is back
+            const liveTile = b5[STOP.worker.id];
+            const stoppedRun = workerRun(ctx.now, true, 2);
+            await putObjects(h, [stoppedRun]);
+            await stopWaits(
+                runs.map((r) => (r.oid === stoppedRun.oid ? stoppedRun : r)),
+                [leadItem, stopItem(STOP_WAITS[1], STOP.worker, "worker exited", "Resume")]
+            );
+            const workerShown = await tileOf(h, STOP.worker.id, `(t) => t?.chip === "Your turn"`);
+            await h.ev(`new Promise((r) => setTimeout(r, ${SETTLE_MS}))`);
+            const worker = (await read(h))[STOP.worker.id];
+            await h.shot(SHOT(9, "stopped-worker"));
+            const backRun = workerRun(ctx.now, false, 3);
+            await putObjects(h, [backRun]);
+            await stopWaits(
+                runs.map((r) => (r.oid === backRun.oid ? backRun : r)),
+                [leadItem]
+            );
+            const workerGone = await tileOf(h, STOP.worker.id, `(t) => t == null`);
+            rec(
+                "stopped quick worker: a live quick worker has no tile; one that exited has a tile on Your turn whose footer reads 'Worker exited' with Resume beside it; running again, its tile goes",
+                liveTile == null &&
+                    workerShown &&
+                    worker.text === "Worker exited" &&
+                    !worker.textCut &&
+                    worker.warning &&
+                    JSON.stringify(worker.ways) === JSON.stringify(["Resume"]) &&
+                    worker.waysInside &&
+                    workerGone,
+                JSON.stringify({ liveTile, workerShown, worker, workerGone })
+            );
+
+            const reviewAsk = b5[STOP.review.id];
+            rec(
+                "plan review title: the box under a lead asking about its plan review reads the review dialog's title, not the plan's path",
+                reviewAsk?.ask === `${REVIEW_TITLE}2 options · Space to answer`,
+                JSON.stringify(reviewAsk)
+            );
             return steps;
         },
         async teardown(h) {
@@ -542,15 +729,15 @@ export const LEAD_TILE_SCENARIOS = [
                         const { [${JSON.stringify(CHANNEL)}]: _f, ...fetchedAt } = prev.fetchedAt;
                         return { ...prev, byChannel, fetchedAt };
                     });
-                    const ids = ${JSON.stringify(ALL_IDS)};
+                    const ids = ${JSON.stringify(READ_IDS)};
                     globalStore.set(C.sessionSightAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !ids.includes(k))));
                     globalStore.set(C.cockpitZoomAtom, null);
-                    const key = ${JSON.stringify(WAIT_KEY)};
-                    globalStore.set(C.escalationStateAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)));
+                    const keys = ${JSON.stringify([WAIT_KEY, ...STOP_WAITS])};
+                    globalStore.set(C.escalationStateAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !keys.includes(k))));
                     localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
                     const A = await mod("app/view/agents/attentionstore.ts");
                     await A.loadAttention();
-                    const objs = ${JSON.stringify(Object.values(LEAD).flatMap((l) => [["run", l.run], ...(l.dag ? [["dag", l.dag]] : [])]))};
+                    const objs = ${JSON.stringify([...Object.values(LEAD), ...Object.values(STOP)].flatMap((l) => [["run", l.run], ...(l.dag ? [["dag", l.dag]] : [])]))};
                     for (const [otype, oid] of objs) WOS.updateWaveObject({ updatetype: "delete", otype, oid });
                     return true;`
                 );

@@ -5,24 +5,18 @@
 // node. The shell mounts it per task (keyed on the task id), so its open panels never follow the selection.
 
 import { AutoHeight } from "@/app/element/autoheight";
-import { CrossFade } from "@/app/element/crossfade";
 import { Markdown } from "@/app/element/markdown";
-import { useLastShown } from "@/app/element/motionhooks";
-import { composerReveal, errorNudge, microFade } from "@/app/element/motiontokens";
+import { microFade } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { globalStore } from "@/app/store/jotaiStore";
 import * as WOS from "@/app/store/wos";
-import { RpcApi } from "@/app/store/wshclientapi";
-import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn } from "@/util/util";
 import { atom, useAtomValue, type Atom } from "jotai";
-import { CircleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { AgentsViewModel } from "../agents/agents";
 import { runAtom } from "../agents/channelsstore";
 import { InlineMarkdown } from "../agents/inlinemarkdown";
-import { RoutePicker } from "../agents/routepicker";
 import { useRunEventsState } from "../agents/runeventstore";
 import { useRunUsage } from "../agents/runtokenstore";
 import { modelsText, summarizeUsage, usageText } from "../agents/runusage";
@@ -32,22 +26,14 @@ import { descriptionLead } from "./dagdescription";
 import type { TaskBrief } from "./dagdigest";
 import { closeDagModal, dagModalAgentsContextAtom } from "./dagmodalstate";
 import { wordTone } from "./dagnodes";
-import { peekActions, sessionPendingText, taskPeek, type PeekAction, type PeekRow } from "./dagpeek";
-import {
-    DagPeekCard,
-    PEEK_BTN,
-    PEEK_BTN_ACCENT,
-    PEEK_BTN_ACCENT_OPEN,
-    PEEK_BTN_PRIMARY,
-    PeekLifecycle,
-    type PeekPlace,
-} from "./dagpeekcard";
-import { dagActionError, dagActionRoute, routeSourceLabel, type DagViewNode } from "./dagstore";
+import { sessionPendingText, taskPeek, type PeekRow } from "./dagpeek";
+import { DagPeekCard, PeekLifecycle, type PeekPlace } from "./dagpeekcard";
+import { routeSourceLabel, type DagViewNode } from "./dagstore";
 import { PEEK_DD, PEEK_DD_SUB, PEEK_DL, PEEK_DT } from "./dagtext";
-import { escalatePayload } from "./escalate";
 import { TaskModelPick } from "./modelpicksview";
 import { taskLifecycle } from "./peeklifecycle";
 import { openTaskWorker, resolveTaskWorker, type TaskWorkerView } from "./taskcorrelate";
+import { useTaskVerbs } from "./taskverbs";
 
 // the footer holds up to three actions beside it; a double-click on the node still opens the worker
 const HINT = "Esc closes";
@@ -69,10 +55,6 @@ export function DagTaskPeek({
     briefs: Map<string, TaskBrief>;
     place: PeekPlace;
 }) {
-    const [escalating, setEscalating] = useState(false);
-    const [escalateRoute, setEscalateRoute] = useState<RoutePin | null>(null);
-    const [actionError, setActionError] = useState<string | null>(null);
-    const shownActionError = useLastShown(actionError);
     const agentsCtx = useAtomValue(dagModalAgentsContextAtom);
     const childRun = useAtomValue<Run | undefined>(
         (task.runid ? runAtom(task.runid) : NO_RUN_ATOM) as Atom<Run | undefined>
@@ -90,24 +72,7 @@ export function DagTaskPeek({
     const { events, status } = useRunEventsState(group.runid, group.channelid);
     const peek = taskPeek(task, digestTask, briefs, tick || Date.now(), { group, events });
 
-    // escalate opens the route picker; every other action is sent, and a refusal is shown on the card instead
-    // of vanishing into an unhandled rejection
-    const onAction = (a: PeekAction) => {
-        if (a.picker) {
-            setEscalating(!escalating);
-            setEscalateRoute(null);
-            return;
-        }
-        setActionError(null);
-        runAction(group, view, a.action).catch((e) => setActionError(dagActionError(a.action, view.id, e)));
-    };
-    const onRequeue = () => {
-        if (escalateRoute == null) return;
-        setActionError(null);
-        runEscalate(group, view, escalateRoute).catch((e) => setActionError(dagActionError("escalate", view.id, e)));
-        setEscalating(false);
-        setEscalateRoute(null);
-    };
+    const verbs = useTaskVerbs({ channelid: group.channelid, runid: group.runid, taskid: view.id }, view.actions);
 
     return (
         <DagPeekCard
@@ -130,47 +95,8 @@ export function DagTaskPeek({
                     ) : null}
                 </>
             }
-            panel={
-                <CrossFade swapKey={escalating ? "escalate" : "error"} className="flex w-full flex-col items-stretch">
-                    {escalating ? (
-                        <EscalatePanel
-                            taskId={task.id}
-                            route={escalateRoute}
-                            onRoute={setEscalateRoute}
-                            onCancel={() => {
-                                setEscalating(false);
-                                setEscalateRoute(null);
-                            }}
-                            onRequeue={onRequeue}
-                        />
-                    ) : (
-                        <PaneReveal open={actionError != null} variants={composerReveal}>
-                            <motion.div
-                                role="alert"
-                                variants={errorNudge}
-                                initial="initial"
-                                animate="animate"
-                                className="flex items-center gap-1.5 border-t border-border px-[13px] py-[7px] text-[12px] text-error"
-                            >
-                                <CircleAlert size={12} aria-hidden className="flex-none" />
-                                {shownActionError}
-                            </motion.div>
-                        </PaneReveal>
-                    )}
-                </CrossFade>
-            }
-            actions={peekActions(view.actions).map((a) => (
-                <button
-                    key={a.action}
-                    type="button"
-                    data-dag-peek-action={a.action}
-                    aria-expanded={a.picker ? escalating : undefined}
-                    onClick={() => onAction(a)}
-                    className={actionClass(a, escalating)}
-                >
-                    {a.label}
-                </button>
-            ))}
+            panel={verbs.panel}
+            actions={verbs.buttons}
             hint={HINT}
         >
             {worker.agent && agentsCtx ? <ActivityLine agent={worker.agent} nowAtom={agentsCtx.model.nowAtom} /> : null}
@@ -316,12 +242,6 @@ function ClampedRow({ row }: { row: PeekRow }) {
     );
 }
 
-function actionClass(a: PeekAction, escalating: boolean): string {
-    if (a.primary) return PEEK_BTN_PRIMARY;
-    if (a.picker) return escalating ? PEEK_BTN_ACCENT_OPEN : PEEK_BTN_ACCENT;
-    return PEEK_BTN;
-}
-
 function reviewTone(state: string): string {
     if (state.startsWith("passed")) return "text-success";
     if (state === "failed") return "text-warning";
@@ -364,46 +284,6 @@ function Description({ text }: { text: string | undefined }) {
                     {open ? "Show less" : "Read the full description"}
                 </button>
             ) : null}
-        </div>
-    );
-}
-
-function EscalatePanel({
-    taskId,
-    route,
-    onRoute,
-    onCancel,
-    onRequeue,
-}: {
-    taskId: string;
-    route: RoutePin | null;
-    onRoute: (r: RoutePin | null) => void;
-    onCancel: () => void;
-    onRequeue: () => void;
-}) {
-    return (
-        <div
-            data-dag-peek-escalate
-            className="flex flex-col gap-2 border-t border-accent/35 bg-accent/6 px-[13px] py-2.5"
-        >
-            <div className="flex items-center gap-2">
-                <span className="text-[13px] font-semibold text-ink-hi">Re-queue {taskId} on</span>
-                <RoutePicker value={route} canInherit={false} onChange={onRoute} placement="top-start" />
-            </div>
-            <span className="text-[12px] text-ink-mid">One judged hop: a second failure blocks this task for you.</span>
-            <div className="flex justify-end gap-1.5">
-                <button type="button" onClick={onCancel} className={cn(PEEK_BTN, "font-normal")}>
-                    Cancel
-                </button>
-                <button
-                    type="button"
-                    disabled={route == null}
-                    onClick={onRequeue}
-                    className={cn(PEEK_BTN_PRIMARY, "disabled:cursor-not-allowed disabled:opacity-50")}
-                >
-                    Re-queue on model
-                </button>
-            </div>
         </div>
     );
 }
@@ -478,28 +358,6 @@ function SessionBox({ role, children }: { role: string; children: ReactNode }) {
 // identity across renders; a static Atom is needed for the no-run slot so the hook count never varies)
 const NO_RUN_ATOM = atom<Run | undefined>(undefined);
 const NO_TICK_ATOM = atom(0);
-
-// runEscalate re-queues a failed/stalled task on the exact model the human picked; one judged hop.
-function runEscalate(group: TaskGroup, view: DagViewNode, route: RoutePin) {
-    return RpcApi.DagActionCommand(TabRpcClient, escalatePayload(group.channelid, group.runid, view.id, route));
-}
-
-// runAction dispatches the task's action to the dag commands; the resulting waveobj update re-derives the
-// graph. "resolve" is merge --continue: it finishes a squash merge the human resolved in the project tree, or
-// re-runs a failed Verify after their fix; the remaining actions go through the engine's dag action RPC.
-// escalate is never sent from here: it opens the picker before this is called.
-function runAction(group: TaskGroup, view: DagViewNode, action: string) {
-    const data = { channelid: group.channelid, runid: group.runid, taskid: view.id, action };
-    const mergeData = { channelid: group.channelid, runid: group.runid, taskid: view.id };
-    switch (dagActionRoute(action)) {
-        case "merge":
-            return RpcApi.DagMergeCommand(TabRpcClient, mergeData);
-        case "continue":
-            return RpcApi.DagMergeContinueCommand(TabRpcClient, mergeData);
-        default:
-            return RpcApi.DagActionCommand(TabRpcClient, data);
-    }
-}
 
 // openTaskFromGraph opens a task's worker from a double-click or Enter, to the same place the peek's button
 // goes. It loads the child run first rather than reading its atom: only the selected task's run is

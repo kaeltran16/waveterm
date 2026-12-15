@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Rendered view of an agent with no transcript yet: starting (its elapsed time and a peek at its terminal) or
-// exited before it started a session (why, and a restart of the same launch). What it shows is noTranscriptView's.
+// exited before it started a session (why, and a restart of the same launch, or for a run's task worker its task's
+// actions). What it shows is noTranscriptView's.
 
-import { errorNudge } from "@/app/element/motiontokens";
+import { errorNudge, microFade } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { ViewSwap } from "@/app/element/viewswap";
 import { screenRows } from "@/app/view/term/termscreen";
 import { cn, fireAndForget } from "@/util/util";
-import { useAtomValue } from "jotai";
+import { atom, useAtomValue, type Atom } from "jotai";
 import { RotateCcw, SquareTerminal, X } from "lucide-react";
-import { motion, useAnimationControls } from "motion/react";
+import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { wordOf } from "../orchestrate/dagcanvas";
+import { workerPageTask, type WorkerPageTask } from "../orchestrate/dagstore";
+import { TaskVerbs, type TaskRef } from "../orchestrate/taskverbs";
 import {
     getControllerStatusAtom,
     getLastOutputAtom,
@@ -22,6 +26,7 @@ import {
 } from "./agentcontrollerstore";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
+import { runAtom } from "./channelsstore";
 import { noTranscriptView, type NoTranscriptView } from "./notranscriptmodel";
 import { PI_HARNESS } from "./picommands";
 import { toggleViewMode } from "./renderedmode";
@@ -176,6 +181,56 @@ function RestartButton({ label, onRestart }: { label: string; onRestart: () => P
     );
 }
 
+const NO_RUN_ATOM = atom<Run | undefined>(undefined) as Atom<Run | undefined>;
+
+type WorkerTask = { page: WorkerPageTask; task: TaskRef; note: string };
+
+// the task a run's worker tab was started for; null for any other agent. A task's reviewer has the same role, but the
+// engine replaces a dead one itself, so its page is any agent's
+function useWorkerTask(model: AgentsViewModel, agent: AgentVM): WorkerTask | null {
+    const lineage = useAtomValue(model.lineageAtom);
+    const own = useAtomValue(agent.runId ? (runAtom(agent.runId) as Atom<Run | undefined>) : NO_RUN_ATOM);
+    const role = lineage.roles[agent.id];
+    if (role?.kind !== "worker" || own?.review) {
+        return null;
+    }
+    const run = lineage.runs[role.leadRunId];
+    const page = workerPageTask(run?.dag, role.taskId, agent.runId);
+    if (page == null) {
+        return null;
+    }
+    const task = run.dag.tasks.find((t) => t.id === role.taskId);
+    return {
+        page,
+        task: { channelid: run.channelId, runid: run.runId, taskid: role.taskId },
+        note: `${role.taskId} · ${wordOf(task)}`,
+    };
+}
+
+// what a dead worker's page has in place of a restart: its task's actions, or where the task is now
+function WorkerTaskFoot({ page, task, note }: WorkerTask) {
+    return (
+        <>
+            <AnimatePresence initial={false}>
+                {page.moved ? (
+                    <motion.p
+                        key="moved"
+                        data-no-transcript-moved
+                        variants={microFade}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        className="m-0 mt-3 text-[13px] leading-[1.6] text-muted"
+                    >
+                        {page.moved}
+                    </motion.p>
+                ) : null}
+            </AnimatePresence>
+            <TaskVerbs task={task} actions={page.actions} note={note} className="pt-4" />
+        </>
+    );
+}
+
 export function NoTranscript({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const blockId = agent.blockId ?? "";
     useEffect(() => {
@@ -190,7 +245,15 @@ export function NoTranscript({ model, agent }: { model: AgentsViewModel; agent: 
     const project = agentProject(useAtomValue(model.lineageAtom), useAtomValue(model.agentsAtom), agent);
     // the terminal writes without telling React: re-read it on each output stamp and each clock tick
     const screen = useMemo(() => (blockId ? screenRows(blockId) : null), [blockId, lastOutput, now]);
-    const view = noTranscriptView({ runtime: agent.agent, status, startError, now, screen });
+    const worker = useWorkerTask(model, agent);
+    const view = noTranscriptView({
+        runtime: agent.agent,
+        taskWorker: worker != null,
+        status,
+        startError,
+        now,
+        screen,
+    });
     const exited = view.phase === "exited";
     const showTerminal = () => toggleViewMode(agent.id);
     const hasPeek = view.peek.length > 0;
@@ -220,7 +283,9 @@ export function NoTranscript({ model, agent }: { model: AgentsViewModel; agent: 
                 >
                     {metaFacts(view, project).flatMap((fact, i) => (i === 0 ? [fact] : [sep(i), fact]))}
                 </div>
-                {exited ? (
+                {exited && worker != null ? (
+                    <WorkerTaskFoot {...worker} />
+                ) : exited ? (
                     <RestartButton label={view.restartLabel} onRestart={() => restartController(agent.id, blockId)} />
                 ) : (
                     <>

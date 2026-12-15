@@ -8,6 +8,7 @@
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { projectLabel } from "@/app/view/agents/projectlabel";
+import { runStopped, type StoppedAgent } from "@/app/view/agents/runstopped";
 import {
     ACTIVE_CAP,
     mergeActiveWork,
@@ -79,9 +80,13 @@ export type RunRowFace = {
     chunkTip: string;
     effortOref: string;
     chunk: string;
-    // what Answer does: a run answers in its sheet, loaded or not; a direct agent's is on the Agent surface
-    answer: "sheet" | "agent" | null;
+    // the run's lead or worker that stopped, and the words that say so on the second line, "" with none
+    down: StoppedAgent | null;
+    downWords: string;
 };
+
+// the state column fits one short word; downWords carries the whole of it
+const DOWN_STATE: Record<string, string> = { exited: "exited", silent: "silent", notstarted: "failed" };
 
 // A Runs row (design L266-278, model L1615-1627) from the live Run object and the roster.
 export function runRowFace(i: {
@@ -90,8 +95,9 @@ export function runRowFace(i: {
     asking: boolean;
     project: string;
     effort?: EffortRef;
+    now?: number;
 }): RunRowFace {
-    const { line, run } = i;
+    const { line, run, now = Date.now() } = i;
     if (run == null) {
         const asking = i.asking || line.state === "asking";
         const waiting = asking || line.stateTone === "asking";
@@ -113,42 +119,52 @@ export function runRowFace(i: {
             chunkTip: "",
             effortOref: "",
             chunk: "",
-            answer: isRun ? "sheet" : line.agentId != null ? "agent" : null,
+            down: null,
+            downWords: "",
         };
     }
     const orch = run.mode === "orchestrator";
     const status = run.status ?? "";
-    const [state, stateTone]: [string, LineTone] = i.asking
-        ? ["asking", "asking"]
-        : status === "blocked"
-          ? ["blocked", "asking"]
-          : status === "awaiting-review"
-            ? ["review", "asking"]
-            : status === "cancelled"
-              ? ["stopped", "faint"]
-              : status === "done"
-                ? ["done", "ok"]
-                : status === "planning"
-                  ? ["planning", "active"]
-                  : ["running", "active"];
+    const down = runStopped(run);
+    // a question its asker stopped on has nobody to take the answer, so the way back comes first
+    const asking = i.asking && down == null;
+    const [state, stateTone]: [string, LineTone] =
+        down != null
+            ? [DOWN_STATE[run.leaddown?.state] ?? DOWN_STATE.exited, down.returning ? "muted" : "asking"]
+            : asking
+              ? ["asking", "asking"]
+              : status === "blocked"
+                ? ["blocked", "asking"]
+                : status === "awaiting-review"
+                  ? ["review", "asking"]
+                  : status === "cancelled"
+                    ? ["stopped", "faint"]
+                    : status === "done"
+                      ? ["done", "ok"]
+                      : status === "planning"
+                        ? ["planning", "active"]
+                        : ["running", "active"];
     const terminal = status === "done" || status === "cancelled";
     const ref = run.effortref;
     const linked = ref != null && i.effort != null;
     return {
         type: runType(run.mode),
         meta: orch ? `lead · ${i.project}` : `${run.runtime || "claude"} · ${i.project}`,
-        elapsed: line.age,
+        // how long it has been down, not how long the run has been in its status
+        elapsed: down != null && down.since > 0 ? age(down.since, now) : line.age,
         state,
         stateTone,
-        dot: stateTone === "asking" ? "asking" : terminal ? (status === "done" ? "done" : "idle") : "live",
-        asking: i.asking,
+        dot:
+            stateTone === "asking" ? "asking" : status === "done" ? "done" : terminal || down != null ? "idle" : "live",
+        asking,
         canStop: !terminal,
         stopped: status === "cancelled",
         chunkLabel: linked ? ref.chunklabel : "",
         chunkTip: linked ? i.effort.title : "",
         effortOref: linked ? i.effort.oref : "",
         chunk: ref?.chunklabel ?? "",
-        answer: "sheet",
+        down,
+        downWords: down == null ? "" : down.returning ? down.word + " · restarting" : down.word,
     };
 }
 

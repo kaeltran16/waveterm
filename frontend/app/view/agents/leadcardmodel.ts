@@ -1,10 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A run lead's mark on its agent tree row, a task row's cursor key, and the run palette's conditions on a run's
-// dials and its lead. Pure: no React, no Wave runtime.
+// A run lead's mark on its agent tree row, a task row's cursor key, and the run palette's condition on a run's
+// dials. Pure: no React, no Wave runtime.
 
-import { relaunchLeadAction } from "../orchestrate/relaunchlead";
 import type { AgentVM } from "./agentsviewmodel";
 import { leadStandingBy, runEngineBusy, runFinished, type RunInfo } from "./runlineage";
 import { runComplete } from "./runmodel";
@@ -27,15 +26,16 @@ export const LEAD_MARK_CLASS: Record<LeadMarkTone, string> = {
 
 /** Pure: a run's Workflow mark on its agent tree row: green only when the run is complete. The
  *  pulse is the lead's own work; a lead that is down or standing by while the engine works leaves the mark accent
- *  and still, so the run does not read as stopped. A lead that failed to start keeps the mark, in the error tone. */
+ *  and still, so the run does not read as stopped. A lead that failed to start, or stopped with nothing bringing it
+ *  back, keeps the mark in the error tone, whatever state the roster last had for it. */
 export function leadMark(run: RunInfo, lead: AgentVM | undefined): { tone: LeadMarkTone; pulse: boolean } {
     if (runComplete(run)) {
         return { tone: "success", pulse: false };
     }
-    if (lead?.startError != null) {
+    if (lead?.startError != null || run.stopped?.returning === false) {
         return { tone: "error", pulse: false };
     }
-    if (lead == null || leadStandingBy(lead, run)) {
+    if (lead == null || run.stopped != null || leadStandingBy(lead, run)) {
         return { tone: runEngineBusy(run) ? "accent" : "muted", pulse: false };
     }
     if (lead.state === "working") {
@@ -50,10 +50,4 @@ export function leadMark(run: RunInfo, lead: AgentVM | undefined): { tone: LeadM
 /** Pure: an engine run's dials (worker parallelism) can change until it finishes. */
 export function runAdjustable(run: Pick<RunInfo, "dag" | "status">): boolean {
     return run.dag != null && !runFinished(run);
-}
-
-/** Pure: the lead cannot take wakes. The newest wake failure stands until a lead is launched after it. */
-export function isLeadDown(events: RunEvent[]): boolean {
-    const failed = events.filter((e) => e.kind === "lead-wake-failed").sort((a, b) => b.ts - a.ts)[0];
-    return failed != null && relaunchLeadAction(failed, events, false) != null;
 }

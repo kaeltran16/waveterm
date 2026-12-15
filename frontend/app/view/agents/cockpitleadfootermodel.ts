@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Pure: the one line a run lead's Cockpit footer draws under its bar (cockpitleadfooter.tsx): the running tasks and
-// where the run stands, what waits on you, or the task a pointer is on.
+// where the run stands, what waits on you, that the lead (or a quick run's worker) stopped, or the task a pointer is on.
 
 import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
-import { runLineFace, runStage, runWorkers, type RunWait } from "./cockpitsessionmodel";
+import { runLineFace, runStage, runWorkers, stoppedTitle, type RunWait } from "./cockpitsessionmodel";
 import { plural } from "./cockpitsurfacemodel";
+import { runStopped } from "./runstopped";
 import { taskRows, taskRunMs } from "./workspaceruntabmodel";
 
 export interface LeadLineInput {
@@ -29,7 +30,7 @@ export interface LeadLine {
     detail: string;
     // the text is a wait on you, drawn in the waiting color
     yours: boolean;
-    // none before a plan
+    // none before a plan, or where the way back needs its room
     count: LeadCount | null;
 }
 
@@ -89,6 +90,17 @@ export function leadLine(
     const point = pointed != null ? pointedLine(lead, pointed, now) : null;
     if (point != null) {
         return { ...point, yours: false, count };
+    }
+    const stopped = runStopped(lead.run);
+    if (stopped != null) {
+        const held = lead.wait?.owner === "conductor" && !stopped.returning;
+        return {
+            text: stoppedTitle(stopped) + (held ? " · conductor has it" : ""),
+            detail: "",
+            yours: lead.wait?.owner === "you" && !stopped.returning,
+            // the way back sits beside the line, so the count takes its short form there, and none in a narrow tile
+            count: stopped.returning || dag == null ? count : narrow ? null : leadCount(dag, true),
+        };
     }
     if (lead.wait?.owner === "you") {
         return { text: runLineFace(lead.run, "", lead.wait).text, detail: "", yours: true, count };

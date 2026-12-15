@@ -49,9 +49,6 @@ function info(over: Partial<RunInfo> = {}): RunInfo {
 function lineage(runInfo?: RunInfo, roles: Lineage["roles"] = {}): Lineage {
     return { roles, runs: runInfo ? { [runInfo.runId]: runInfo } : {} };
 }
-function ev(kind: string, ts: number): RunEvent {
-    return { id: `${kind}-${ts}`, runid: "r1", channelid: "c1", ts, kind } as RunEvent;
-}
 
 const orchestrator = (over: Partial<Run> = {}) => run({ mode: "orchestrator", dagoref: "D", ...over });
 const lead = agent("lead", { runId: "r1" });
@@ -244,12 +241,25 @@ describe("run actions", () => {
         });
     });
 
-    it("relaunch applies only while the lead is down", () => {
-        const down = { events: [ev("lead-wake-failed", 10)] };
-        expect(applies("run:relaunch", thing(orchestrator(), [lead], lineage(), down))).toBe(true);
-        const back = { events: [ev("lead-wake-failed", 10), ev("lead-launched", 20)] };
-        expect(applies("run:relaunch", thing(orchestrator(), [lead], lineage(), back))).toBe(false);
+    it("relaunch applies exactly when it is the stopped lead's way back", () => {
+        const leaddown = { ts: 10, state: "exited" };
+        expect(applies("run:relaunch", thing(orchestrator({ leaddown })))).toBe(true);
+        expect(applies("run:relaunch", thing(orchestrator({ leaddown: { ...leaddown, returning: true } })))).toBe(
+            false
+        );
+        expect(applies("run:relaunch", thing(orchestrator({ leaddown, status: "done" })))).toBe(false);
         expect(applies("run:relaunch", thing(orchestrator()))).toBe(false);
+    });
+
+    // the command spawns a process, which outlasts the default 5 s RPC budget
+    it("relaunch addresses the run's lead and waits up to a minute", async () => {
+        const send = vi.spyOn(RpcApi, "DagActionCommand").mockResolvedValueOnce(undefined);
+        await RUN_KIND.actions.find((a) => a.id === "run:relaunch").run(thing(orchestrator()), { model: null });
+        expect(send.mock.lastCall.slice(1)).toEqual([
+            { channelid: "c1", runid: "r1", taskid: "", action: "relaunch-lead" },
+            { timeout: 60_000 },
+        ]);
+        send.mockRestore();
     });
 
     it("a refused relaunch or workers change rejects, so the palette shows it for runs off the grid", async () => {

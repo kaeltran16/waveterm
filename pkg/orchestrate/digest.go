@@ -73,7 +73,7 @@ func BuildDigest(sn DagDigestSnapshot) wshrpc.DagStatusDigest {
 	}
 	for i := range g.Tasks {
 		td := buildTaskDigest(g, &g.Tasks[i], askByTask, retried, gateClock, sn.Now.UnixMilli())
-		td.ForwardedTs = forwardedFailureTs(&g.Tasks[i], sn.Retained)
+		td.ForwardedTs = jarvis.ForwardedFailureTs(&g.Tasks[i], sn.Retained)
 		td.Memory = taskMemoryState(&g.Tasks[i], sn.Retained)
 		withReview(&td, &g.Tasks[i], runByID[g.Tasks[i].RunID])
 		d.Tasks = append(d.Tasks, td)
@@ -824,51 +824,6 @@ func mergeHeldBy(g *waveobj.TaskGroup, t *waveobj.TaskNode) string {
 	}
 	holder, _ := mergeQueueHolder(g)
 	return holder
-}
-
-// forwardedFailureRestarts are the rows that start a new attempt at a task or record a new failure of it: a
-// forward older than any of them handed over a failure that is no longer the task's open one.
-var forwardedFailureRestarts = map[string]bool{
-	waveobj.RunEventKindTaskSpawned:      true,
-	waveobj.RunEventKindTaskRetried:      true,
-	waveobj.RunEventKindTaskMergeStarted: true,
-	waveobj.RunEventKindTaskFailed:       true,
-	waveobj.RunEventKindTaskVerifyFailed: true,
-	waveobj.RunEventKindTaskReviewFailed: true,
-}
-
-// forwardedFailureTs is when the lead handed t's open failure to the human: the newest task-forwarded row for t
-// with no askid (a forwarded question is the ask's, not the failure's), when it is newer than every row that
-// restarts or fails t again and t is still in a state a forward hands over. 0 while the lead holds the failure.
-func forwardedFailureTs(t *waveobj.TaskNode, retained []waveobj.RunEvent) int64 {
-	switch t.State {
-	case TaskState_Failed, TaskState_Stalled, TaskState_BlockedMerge, TaskState_VerifyFailed, TaskState_ReviewFailed:
-	default:
-		return 0
-	}
-	var forwardTs, restartTs int64
-	for _, ev := range retained {
-		if ev.Kind != waveobj.RunEventKindTaskForwarded && !forwardedFailureRestarts[ev.Kind] {
-			continue
-		}
-		var detail struct {
-			TaskID string `json:"taskid"`
-			AskID  string `json:"askid"`
-		}
-		if json.Unmarshal(ev.Detail, &detail) != nil || detail.TaskID != t.ID {
-			continue
-		}
-		switch {
-		case ev.Kind != waveobj.RunEventKindTaskForwarded:
-			restartTs = max(restartTs, ev.Ts)
-		case detail.AskID == "":
-			forwardTs = max(forwardTs, ev.Ts)
-		}
-	}
-	if forwardTs > restartTs {
-		return forwardTs
-	}
-	return 0
 }
 
 // verifyFailLine is a failed Verify's failing line: the first line of its failure excerpt, "" when no line of the

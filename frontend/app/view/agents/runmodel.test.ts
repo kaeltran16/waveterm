@@ -13,6 +13,7 @@ import {
     leadAsker,
     leadWorker,
     liveWorkers,
+    ownRunId,
     phaseWorkers,
     planDirty,
     resolveActiveRunId,
@@ -147,8 +148,32 @@ describe("dagProgressLabel", () => {
         expect(dagProgressLabel(info("running"), true)).toBe("2/3 · no lead yet");
         expect(dagProgressLabel(info("running", tasks, true), true)).toBe("2/3 · lead closed");
     });
+    it("leaves a stopped lead to the row's own words, rather than calling it closed", () => {
+        const stopped = { ...info("running", tasks, true), stopped: { word: "lead exited" } } as RunInfo;
+        expect(dagProgressLabel(stopped, true)).toBe("2/3 done");
+    });
     it("hands a done dag to the finished-run label", () => {
         expect(dagProgressLabel(info("done"), false)).toBe("lead wrapping up");
+    });
+});
+
+describe("ownRunId", () => {
+    const lineage: Lineage = {
+        runs: {},
+        roles: {
+            lead: { kind: "lead", runId: "r" },
+            worker: { kind: "worker", leadRunId: "r", taskId: "t-1" },
+            stage: { kind: "stage", leadRunId: "r", stageRole: "verifier" },
+        },
+    };
+    it.each([
+        ["a lead's is the run it leads", { id: "lead", runId: "r" }, "r"],
+        ["a quick run's agent's is that run", { id: "quick", runId: "q" }, "q"],
+        ["a task's worker has none", { id: "worker", runId: "child" }, undefined],
+        ["a stage session has none", { id: "stage", runId: "child" }, undefined],
+        ["an agent outside a run has none", { id: "plain" }, undefined],
+    ])("%s", (_, agent, want) => {
+        expect(ownRunId(lineage, agent)).toBe(want);
     });
 });
 

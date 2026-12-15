@@ -225,7 +225,9 @@ func TestResumeInNewTabStopsTheTabItSpawnedOnError(t *testing.T) {
 			}
 			spawned := waveobj.MakeORef(waveobj.OType_Tab, tabID).String()
 			oldSpawn, oldResume, oldStop := jarvis.SpawnRunWorker, jarvis.ResumeRunWorker, stopSpawnedWorker
-			jarvis.SpawnRunWorker = func(context.Context, runroute.Capability, string, string, string, string, jarvis.RunWorkerOptions) (string, error) {
+			var opts jarvis.RunWorkerOptions
+			jarvis.SpawnRunWorker = func(_ context.Context, _ runroute.Capability, _, _, _, _ string, o jarvis.RunWorkerOptions) (string, error) {
+				opts = o
 				return spawned, nil
 			}
 			jarvis.ResumeRunWorker = func(context.Context, string, string, string, string) error { return c.resumeErr }
@@ -240,6 +242,9 @@ func TestResumeInNewTabStopsTheTabItSpawnedOnError(t *testing.T) {
 
 			if err := resumeInNewTab(ctx, run, 0, c.closed, "nudge"); err == nil {
 				t.Fatal("want the resume's error")
+			}
+			if !opts.KeepOnExit {
+				t.Fatal("the new tab must outlive its worker, as the closed one did")
 			}
 			if !slices.Equal(stopped, []string{spawned}) {
 				t.Fatalf("stopped %v, want the spawned tab %s", stopped, spawned)

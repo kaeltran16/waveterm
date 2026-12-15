@@ -49,7 +49,7 @@ export function finalFailedWait(leadFixes: boolean): string {
  *  still verifies the merged result, and a bare "5/5 done" there read as finished. Which step runs is the
  *  Final verification row's to say. */
 export function dagProgressLabel(
-    run: Pick<RunInfo, "dag" | "status" | "land" | "leadStarted">,
+    run: Pick<RunInfo, "dag" | "status" | "land" | "leadStarted" | "stopped">,
     leadless: boolean
 ): string {
     const { done, total } = runProgress(run.dag);
@@ -63,7 +63,8 @@ export function dagProgressLabel(
     if (run.dag?.status === "finalizing") {
         return `${done}/${total} · verifying`;
     }
-    if (leadless) {
+    // the row already says who stopped
+    if (leadless && run.stopped == null) {
         // a plan-path run gets its lead only at its first judgment event, so no lead yet is the normal case
         return `${done}/${total} · ${run.leadStarted ? "lead closed" : "no lead yet"}`;
     }
@@ -249,6 +250,16 @@ export function runLiveWorkers(run: Run, agents: AgentVM[], lineage: Lineage): A
         }
     }
     return out;
+}
+
+/** Pure: the run an agent works as its own: the one it leads, or a quick run's. None for a task's worker or a stage
+ *  session, whose runs are the engine's. */
+export function ownRunId(lineage: Lineage, agent: Pick<AgentVM, "id" | "runId">): string | undefined {
+    const role = lineage.roles[agent.id];
+    if (role == null) {
+        return agent.runId;
+    }
+    return role.kind === "lead" ? role.runId : undefined;
 }
 
 // The run's own worker waiting on the human: the lead, or a quick run's one worker. A DAG task's question

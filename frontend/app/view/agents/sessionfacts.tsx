@@ -6,8 +6,9 @@
 // mount these only while open, so the 1 s clock and the 15 s reloads never run under a closed rail or popover.
 
 import { Meter } from "@/app/element/meter";
+import * as WOS from "@/app/store/wos";
 import { cn, fireAndForget } from "@/util/util";
-import { useAtomValue } from "jotai";
+import { atom, useAtomValue } from "jotai";
 import { useEffect } from "react";
 import { driveAgent } from "./agentactions";
 import { getLastOutputAtom } from "./agentcontrollerstore";
@@ -17,8 +18,10 @@ import type { AgentsViewModel } from "./agents";
 import { agentStateView, STATE_TONE_COLOR } from "./agentstateview";
 import { agentRunDone, displayAgeMs, formatAgeShort, type AgentVM } from "./agentsviewmodel";
 import { agentCacheStatusAtom, formatCacheCountdown, loadCacheStatusForAgent } from "./cachestatusstore";
-import { isEndedWorkerId, roleRunId } from "./runlineage";
+import { isEndedWorkerId, replacedLead, roleRunId } from "./runlineage";
 import type { EndedWorker } from "./runlineagestore";
+import { ownRunId, runLiveWorkers } from "./runmodel";
+import { runStopped, type StoppedAgent } from "./runstopped";
 import { isStandingBy } from "./shelltasks";
 import { shellTasksByIdAtom } from "./shelltasksstore";
 import { subagentsByIdAtom } from "./subagentsstore";
@@ -66,6 +69,35 @@ export function DetailLine({
     );
 }
 
+const NO_RUN = atom<Run | undefined>(undefined);
+
+export interface OwnRun {
+    runId: string;
+    channelId: string;
+    stopped: StoppedAgent | null;
+    liveCount: number;
+}
+
+// useOwnRun is the run an agent leads or a quick run's agent works, and whether the agent stopped with it unfinished:
+// what RunWayBack takes. It outlives the stop, so the way back can fade out; undefined for an agent with no such run.
+export function useOwnRun(model: AgentsViewModel, agent: AgentVM): OwnRun | undefined {
+    const lineage = useAtomValue(model.lineageAtom);
+    const agents = useAtomValue(model.agentsAtom);
+    const runId = ownRunId(lineage, agent);
+    const run = useAtomValue(runId ? WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", runId)) : NO_RUN);
+    if (run == null) {
+        return undefined;
+    }
+    // the tab a relaunch replaced is the run's history: its successor's stop is not its own
+    const stopped = replacedLead(lineage.runs[runId], agent.id) ? null : runStopped(run);
+    return {
+        runId,
+        channelId: run.channeloid ?? "",
+        stopped,
+        liveCount: stopped != null ? runLiveWorkers(run, agents, lineage).length : 0,
+    };
+}
+
 export interface SessionView {
     stateView: ReturnType<typeof agentStateView>;
     age: string;
@@ -94,6 +126,7 @@ export function useSessionView(model: AgentsViewModel, agent: AgentVM): SessionV
         useAtomValue(model.structuralNowAtom)
     );
     const task = role?.kind === "worker" ? roleRun?.dag?.tasks?.find((t) => t.id === role.taskId) : undefined;
+    const ownRun = useOwnRun(model, agent);
     const isClaude = (agent.agent || "claude") === "claude";
     const live = agent.blockId != null && !ended;
     return {
@@ -104,6 +137,7 @@ export function useSessionView(model: AgentsViewModel, agent: AgentVM): SessionV
             runDone: agentRunDone(agent, standingBy),
             standingBy,
             silentMs,
+            runStopped: ownRun?.stopped ?? null,
         }),
         age: formatAgeShort(displayAgeMs(agent, now)),
         ended,

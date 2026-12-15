@@ -117,6 +117,8 @@ func HandleChildOutcome(ctx context.Context, workerORef string, data jarvis.Outc
 			if data.Status == "done" {
 				why = ""
 			}
+			// the tick below finds the task already failed, so the row a tick's failure gets (countFailures) is written here
+			appendRunEvent(ctx, g.ChannelId, g.RunID, waveobj.RunEventKindTaskFailed, nil, map[string]any{"taskid": task.ID, "runid": task.RunID, "lastfailurekind": kind, "attempts": attempt})
 			PostWake(ctx, g.ChannelId, g.RunID, taskFailedWake(task.ID, kind, why))
 		}
 		poke = true
@@ -177,12 +179,15 @@ const (
 	workerTabClosedNote = "worker's tab was closed before it completed its phase"
 )
 
+// dagLeadTabClosedNote is why a lead that had submitted its plan is down, by a close of its tab.
+const dagLeadTabClosedNote = "lead's tab was closed"
+
 // HandleRunWorkerExit fails a non-dag run whose worker exits without completing the phase it was running:
 // nothing else will move the run, and the human needs to see why it stopped. It covers every run mode that
 // has no dag of its own to reconcile the exit for it:
 //   - orchestrator: a lead that exits before submitting a plan (spec §2, G8). A lead that already submitted
-//     leaves its dag running — DagORef is set, so this is a no-op — and the wake adapter hands judgment to
-//     the human instead.
+//     leaves its dag running — DagORef is set — and the wake adapter marks it down and hands judgment to the
+//     human, or relaunches it, instead.
 //   - quick: the run's only worker exits before running `wsh jarvis complete`. Nothing else
 //     reconciles these modes (F26): a dag child's exit is HandleChildOutcome's job, not this one.
 func HandleRunWorkerExit(ctx context.Context, workerORef string, exit jarvis.WorkerExit) error {
@@ -201,24 +206,68 @@ func HandleRunWorkerExit(ctx context.Context, workerORef string, exit jarvis.Wor
 	// went terminal was deliberately skipped there for this moment. Best-effort, never fails the exit.
 	closeLeadTabOnExit(ctx, run)
 	if run.DagORef != "" {
+		if ledDag(ctx, run, workerORef) != nil {
+			noteLeadExit(ctx, channelId, runId, workerORef, leadNotRunningNote)
+		}
 		return nil
 	}
-	return failWorkerPhase(ctx, channelId, runId, workerORef, workerExitedNote, leadExitedNote)
+	if err := failWorkerPhase(ctx, channelId, runId, workerORef, workerExitedNote, leadExitedNote); err != nil {
+		return err
+	}
+	// read again: a completion that landed since the first read saw its worker still running and left the tab to this exit
+	fresh, err := wstore.GetRun(ctx, channelId, runId)
+	if err != nil {
+		return fmt.Errorf("re-loading run %s: %w", runId, err)
+	}
+	if fresh.Status == jarvis.RunStatus_Done {
+		// not CloseFinishedQuickWorker: the block still reads running here
+		closeQuickTab(ctx, fresh)
+	}
+	return nil
+}
+
+// ledDag is the dag of an unfinished run whose lead works in workerORef, nil for any other worker: a dag's task run
+// carries its DagORef too, and a replaced lead's tab stays for reading.
+func ledDag(ctx context.Context, run *waveobj.Run, workerORef string) *waveobj.TaskGroup {
+	if run.DagORef == "" || run.Mode != jarvis.RunMode_Orchestrator || jarvis.RunOver(run.Status) || "tab:"+RunTabID(run) != workerORef {
+		return nil
+	}
+	g, err := wstore.GetDag(ctx, run.DagORef)
+	if err != nil {
+		log.Printf("run %s: reading the dag of the lead that stopped: %v", run.ID, err)
+		return nil
+	}
+	if g.RunID != run.ID {
+		return nil
+	}
+	return g
 }
 
 // HandleWorkerTabClose fails a non-dag run whose worker's tab is closing, as HandleRunWorkerExit does when the
 // worker exits: the close deletes the block before the process ends, so that exit finds no run to fail. A dag
-// child's closed tab is the watchdog's, which reads a missing tab as a gone worker. Best-effort: a failure is
-// logged and never stops the close.
+// child's closed tab is the watchdog's, which reads a missing tab as a gone worker. The lead of a submitted plan is
+// down, as when it exits; an autonomous run's is left to its next wake, which finds it gone and relaunches it.
+// Best-effort: a failure is logged and never stops the close.
 func HandleWorkerTabClose(ctx context.Context, tabId string) {
 	workerORef := waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
 	channelId, runId, err := workerRunIds(ctx, workerORef)
 	if err == nil && runId != "" {
-		err = failWorkerPhase(ctx, channelId, runId, workerORef, workerTabClosedNote, leadTabClosedNote)
+		err = workerTabClosed(ctx, channelId, runId, workerORef)
 	}
 	if err != nil {
 		log.Printf("closing worker tab %s: %v", tabId, err)
 	}
+}
+
+func workerTabClosed(ctx context.Context, channelId, runId, workerORef string) error {
+	run, err := wstore.GetRun(ctx, channelId, runId)
+	if err != nil {
+		return fmt.Errorf("loading run %s: %w", runId, err)
+	}
+	if g := ledDag(ctx, run, workerORef); g != nil && !jarvis.EffectiveAutonomous(run, g) {
+		noteLeadExit(ctx, channelId, runId, workerORef, dagLeadTabClosedNote)
+	}
+	return failWorkerPhase(ctx, channelId, runId, workerORef, workerTabClosedNote, leadTabClosedNote)
 }
 
 // failWorkerPhase fails the run's running phase when workerORef works it, recording why with the worker's note,
@@ -318,7 +367,8 @@ func failLeadGoneRun(ctx context.Context, channelId, runId, leadTab string) erro
 	return nil
 }
 
-func sendRunUpdates(channelId, runId string) {
+// sendRunUpdates publishes a run's own object and its channel's run list. A var so tests can record it.
+var sendRunUpdates = func(channelId, runId string) {
 	wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Run, runId))
 	wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Channel, channelId))
 }

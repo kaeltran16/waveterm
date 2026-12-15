@@ -42,7 +42,8 @@ import {
     type WaitTrack,
 } from "./cockpitsessionmodel";
 import { conductorsAtom } from "./conductorstore";
-import { leadAgentOf } from "./runlineage";
+import { leadAgentOf, runAgentOf } from "./runlineage";
+import { runStopped } from "./runstopped";
 import { shellTasksByIdAtom } from "./shelltasksstore";
 import { subagentsByIdAtom } from "./subagentsstore";
 
@@ -125,7 +126,7 @@ function perModel<T>(build: (model: AgentsViewModel) => Atom<T>): (model: Agents
 }
 
 // every live session in roster order, dismissed ones included: a dismissed conductor still sees its runs. The lead of
-// a run that can bring you a decision is one; no other agent of a run is
+// a run that can bring you a decision is one, and so is a quick run's worker once it stopped; no other agent of a run is
 export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
     steady(
         atom((get) => {
@@ -134,13 +135,18 @@ export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
             const subs = get(subagentsByIdAtom);
             const conductors = get(conductorsAtom);
             const agents = get(model.agentsAtom);
+            const runOf = (id: string) => get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id)));
             const ledBy = (a: AgentVM): Run | undefined => {
                 const role = lineage.roles[a.id];
+                if (role == null && a.runId && runAgentOf(lineage, agents, a.runId) === a) {
+                    const run = runOf(a.runId);
+                    return runStopped(run)?.who === "worker" ? run : undefined;
+                }
                 // a relaunched run's old lead tab can live on beside the new one
                 if (role?.kind !== "lead" || leadAgentOf(lineage, agents, role.runId) !== a) {
                     return undefined;
                 }
-                const run = get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", role.runId)));
+                const run = runOf(role.runId);
                 return leadHasTile(run, lineage.runs[role.runId]?.dag, a.state) ? run : undefined;
             };
             return agents.flatMap((agent): SessionRow[] => {

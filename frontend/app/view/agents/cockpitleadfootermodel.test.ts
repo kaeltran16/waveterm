@@ -30,6 +30,9 @@ const input = (over: Partial<LeadLineInput>): LeadLineInput => ({
     wait: null,
     ...over,
 });
+const down = (state: string, returning = false) =>
+    ({ ...run, dagoref: "d", leaddown: { ts: NOW, state, returning } }) as Run;
+const workerDown = { ...run, status: "blocked", phases: [{ state: "failed" }] } as Run;
 const yours = { runId: "r", owner: "you", short: "Final failed" } as RunWait;
 const count = (c: LeadCount | null) => (c == null ? null : `${c.before}${c.n}${c.after}`);
 
@@ -77,6 +80,36 @@ describe("leadLine", () => {
             "Task r1, Task r2, 5 more",
             "Task 4 of 12 · 7 workers",
         ],
+        ["a lead stopped before a plan", input({ run: down("exited"), wait: yours }), false, "Lead exited", null],
+        [
+            "a lead stopped mid-plan: the short count, leaving room for the way back",
+            input({ run: down("silent"), dag: plan(3, 1, 2), wait: yours }),
+            false,
+            "Lead not responding",
+            "4/6 · 1 worker",
+        ],
+        [
+            "a stopped lead, narrow: no count",
+            input({ run: down("exited"), dag: plan(3, 1, 2) }),
+            true,
+            "Lead exited",
+            null,
+        ],
+        [
+            "a stopped lead its conductor has",
+            input({ run: down("exited"), wait: { ...yours, owner: "conductor" } }),
+            false,
+            "Lead exited · conductor has it",
+            null,
+        ],
+        [
+            "a lead Arc is restarting",
+            input({ run: down("exited", true), dag: plan(3, 1, 2) }),
+            false,
+            "Lead exited · restarting",
+            "Task 4 of 6 · 1 worker",
+        ],
+        ["a stopped quick worker", input({ run: workerDown, wait: yours }), false, "Worker exited", null],
     ])("%s", (_, lead, narrow, text, want) => {
         const line = leadLine(lead, NOW, { narrow, pointed: null });
         expect(line.text).toBe(text);
@@ -89,6 +122,10 @@ describe("leadLine", () => {
             true
         );
         expect(leadLine(input({ dag: plan(3, 7, 2) }), NOW, { narrow: false, pointed: null }).yours).toBe(false);
+        const stopped = input({ run: down("exited"), wait: yours });
+        expect(leadLine(stopped, NOW, { narrow: false, pointed: null }).yours).toBe(true);
+        const returning = input({ run: down("exited", true), wait: yours });
+        expect(leadLine(returning, NOW, { narrow: false, pointed: null }).yours).toBe(false);
     });
 
     it.each<[string, number, string, string]>([

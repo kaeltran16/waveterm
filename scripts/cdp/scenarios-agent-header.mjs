@@ -1,6 +1,7 @@
 // Agent review scenario `agent-header`: the header's state pill, menu and button titles. The roster is a fixture
 // (two claude agents whose block ids are real tabs with no controller, so nothing runs) beside one real plain terminal
-// tab. Nothing is written to disk; teardown closes the tabs and restores the roster.
+// tab. Teardown closes the tabs and restores the roster. Its last step focuses the lead of a held run no engine tick
+// dispatches, seeded as the engine leaves it when the lead exits.
 
 import { randomUUID } from "node:crypto";
 import {
@@ -14,7 +15,7 @@ import {
     restoreRoster,
     setRoster,
 } from "./agent-page-fixtures.mjs";
-import { polishWaitFor } from "./scenarios-shared.mjs";
+import { arrangeHeldRun, fstWriteRun, polishWaitFor, teardownHeldRuns } from "./scenarios-shared.mjs";
 
 const NAME = "agent-header";
 const HEADER_WAIT_MS = 5_000;
@@ -63,6 +64,7 @@ const TITLE_FLOOR_PX = 96;
 const HEADER_CHIPS = 4;
 // the title, then the runtime and state pills each on a line of their own when the column cannot hold both
 const MAX_LINES = 3;
+const REFUSAL = "agent-header refused this relaunch on the page: the lead's process is still running";
 // the working agent's name runs past a wide header, so its title must clip beside the pills rather than push them down
 const LONG_NAME = " holds starts when the machine's CPU is spoken for by every other session on the box";
 
@@ -108,6 +110,87 @@ const menuLabels = `(async () => {
     closeContextMenu();
     return items.map((i) => i.label).filter(Boolean);
 })()`;
+
+// the pill, the rail's Session line and the way back of the focused agent, the two texts' colors read against the token
+const stoppedHeader = `(() => {
+    const hd = ${HEADER};
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const probe = document.createElement("span");
+    probe.style.color = "var(--color-warning)";
+    document.body.appendChild(probe);
+    const warning = getComputedStyle(probe).color;
+    probe.remove();
+    const warns = (el) => el != null && getComputedStyle(el).color === warning;
+    const pill = hd?.querySelector("[data-agent-state-pill]");
+    const rail = document.querySelector("[data-rail-state]");
+    return {
+        pill: flat(pill),
+        pillWarns: warns(pill),
+        rail: flat(rail),
+        railWarns: warns(rail),
+        wayBack: [...(hd?.querySelectorAll("[data-agent-actions] [data-way-back]") ?? [])].map(flat),
+        refusal: flat(hd?.querySelector("[data-way-back-error]")),
+    };
+})()`;
+
+async function stoppedLeadStep(h, ctx, rec) {
+    const title = "Move the retry loop out of the fetcher";
+    const run = await arrangeHeldRun(h, ctx, { key: "header-stopped", title, tasks: [{ id: "t-1", label: "port the loop" }] });
+    const lead = await makeTab(h, ctx, { label: "header-lead", blockMeta: { view: "term", controller: null } });
+    await setRoster(h, [{ ...rosterAgent(lead.tabId, lead.blockId, title, "idle"), runId: run.runId }]);
+    const leadDown = (down) => fstWriteRun(h, run.runId, ({ leaddown: _, ...r }) => ({ ...r, status: "executing", ...(down ? { leaddown: down } : {}) }));
+    // the page's own RpcApi refuses the relaunch, so none reaches the engine
+    await agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        window.__headerRelaunch = [];
+        RpcApi.DagActionCommand = async (_client, data) => {
+            window.__headerRelaunch.push(data.action);
+            throw new Error(${JSON.stringify(REFUSAL)});
+        };
+        return true;`
+    );
+    await focusAgent(h, lead.tabId);
+    await polishWaitFor(h, `(${stoppedHeader}).pill === "idle" && (${stoppedHeader}).rail === "idle"`, HEADER_WAIT_MS);
+    const before = await h.ev(stoppedHeader);
+    await leadDown({ ts: Date.now() - 60_000, state: "exited", reason: "its process is not running" });
+    await polishWaitFor(h, `(${stoppedHeader}).wayBack.length === 2`, HEADER_WAIT_MS);
+    await agentPage(h, `await nap(${PILL_FADE_MS}); return true;`);
+    const down = await h.ev(stoppedHeader);
+    await h.shot("cdp-shots/agent-header-8-stopped-lead.png");
+    await h.ev(`${HEADER}?.querySelector('[data-way-back="relaunch-lead"]')?.click()`);
+    await polishWaitFor(h, `(${stoppedHeader}).refusal !== ""`, HEADER_WAIT_MS);
+    await agentPage(h, `await nap(${PILL_FADE_MS}); return true;`);
+    const refused = await h.ev(stoppedHeader);
+    const sent = await h.ev("window.__headerRelaunch");
+    const wide = await h.ev(headerFit);
+    await h.shot("cdp-shots/agent-header-9-stopped-refused.png");
+    await h.cdp("Emulation.setDeviceMetricsOverride", NARROW);
+    await polishWaitFor(h, `${HEADER}?.getBoundingClientRect().width < ${wide?.headerWidth ?? 0}`, HEADER_WAIT_MS);
+    const narrow = await h.ev(headerFit);
+    await h.shot("cdp-shots/agent-header-10-stopped-narrow.png");
+    await h.cdp("Emulation.setDeviceMetricsOverride", WIDE);
+    await leadDown(null);
+    await polishWaitFor(h, `(${stoppedHeader}).pill === "idle" && (${stoppedHeader}).wayBack.length === 0`, HEADER_WAIT_MS);
+    const after = await h.ev(stoppedHeader);
+    const fits = (f) => f != null && f.titleWidth >= TITLE_FLOOR_PX && f.underButtons.length === 0;
+    const isIdle = (s) => s.pill === "idle" && s.rail === "idle" && s.wayBack.length === 0;
+    rec(
+        "8. stopped lead: the pill and the rail's Session line say lead exited in the warning tone, the actions hold Relaunch lead and Cancel run and show why a relaunch was refused, the title keeps its room at either width, and all of it goes when the lead is back",
+        isIdle(before) &&
+            down.pill === "lead exited" &&
+            down.pillWarns &&
+            down.rail === "lead exited" &&
+            down.railWarns &&
+            down.wayBack.join() === "Relaunch lead,Cancel run" &&
+            refused.refusal === REFUSAL &&
+            sent.join() === "relaunch-lead" &&
+            fits(wide) &&
+            fits(narrow) &&
+            isIdle(after),
+        JSON.stringify({ before, down, refused, sent, wide, narrow, after })
+    );
+}
 
 export default function (_kit) {
     return [
@@ -263,6 +346,9 @@ export default function (_kit) {
                         buttons.some((b) => /fullscreen/i.test(b)) && !buttons.some((b) => /phone/i.test(b)),
                         JSON.stringify(buttons)
                     );
+                    await stoppedLeadStep(h, ctx, rec);
+                } catch (e) {
+                    rec("the header at a set width", false, String(e?.message ?? e));
                 } finally {
                     await h.cdp("Emulation.clearDeviceMetricsOverride").catch(() => {});
                 }
@@ -306,6 +392,10 @@ export default function (_kit) {
                         return true;`
                     )
                 );
+                await step("restore the relaunch", () =>
+                    agentPage(h, `const { RpcApi } = await mod("app/store/wshclientapi.ts"); delete RpcApi.DagActionCommand; return true;`)
+                );
+                await step("end the held run", () => teardownHeldRuns(h, ctx, NAME));
                 await step("restore the roster", () => restoreRoster(h));
                 await step("close the tabs", () => closeTabs(h, ctx));
                 await step("go home", () => h.goto("cockpit"));

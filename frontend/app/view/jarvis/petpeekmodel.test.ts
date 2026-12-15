@@ -75,6 +75,18 @@ describe("queueRows — the button says what the item needs, not how to get ther
         expect(queueRows([ASK])[0].primary?.label).toBe("Answer");
     });
 
+    // the pet opens the run; the buttons that bring a stopped agent back are on its page and in the Hub
+    it("names a stopped run and who stopped, and says Open for what only opens", () => {
+        const stopped = item({
+            kind: "run-stopped",
+            key: "run-stopped:r1",
+            action: "Relaunch lead",
+            text: "lead exited",
+        });
+        const row = queueRows([stopped])[0];
+        expect([rowKindLabel(row.kind), row.detail, row.primary?.label]).toEqual(["Stopped", "lead exited", "Open"]);
+    });
+
     it("keeps the relabelled act pointed at the run it came from", () => {
         const primary = queueRows([GATE])[0].primary;
         if (primary?.verb !== "open") {

@@ -30,6 +30,7 @@ type sweepTab struct {
 type sweepRun struct {
 	mode, status string
 	owner        string // the run whose dag this run belongs to, by name; the owner names itself
+	stageRole    string
 }
 
 type sweepCase struct {
@@ -125,7 +126,12 @@ func TestSweepDeadTabsKeepRule(t *testing.T) {
 		quick(jarvis.RunStatus_Executing, true),
 		quick(jarvis.RunStatus_Done, false),
 		quick(jarvis.RunStatus_Cancelled, false),
-		quick(jarvis.RunStatus_Blocked, false),
+		quick(jarvis.RunStatus_Blocked, true),
+		{
+			name: "judge session of a blocked run",
+			tabs: []sweepTab{onRun("judge", "run")},
+			runs: map[string]sweepRun{"run": {mode: jarvis.RunMode_Quick, status: jarvis.RunStatus_Blocked, stageRole: jarvis.UsageRole_MiniJudge}},
+		},
 		{
 			name: "brainstorm builder check reading",
 			tabs: []sweepTab{{name: "a", tabMeta: waveobj.MetaMapType{waveobj.MetaKey_BrainstormCheckState: brainstormReading}}},
@@ -241,7 +247,7 @@ func seedSweepWorld(t *testing.T, ctx context.Context, c sweepCase) (string, map
 		}
 	}
 	for name, r := range c.runs {
-		run := &waveobj.Run{OID: runIds[name], ID: runIds[name], Mode: r.mode, Status: r.status, DagORef: dagIds[r.owner]}
+		run := &waveobj.Run{OID: runIds[name], ID: runIds[name], Mode: r.mode, Status: r.status, StageRole: r.stageRole, DagORef: dagIds[r.owner]}
 		mustInsert(t, ctx, run)
 	}
 	ws := &waveobj.Workspace{OID: uuid.NewString(), ActiveTabId: ids[c.active]}

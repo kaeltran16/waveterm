@@ -1072,9 +1072,11 @@ func advanceRun(ctx context.Context, data wshrpc.CommandAdvanceRunData) (sealDue
 		return sealDue, fmt.Errorf("spawning next worker: %w", err)
 	}
 	publishRunUpdate(data.ChannelId, data.RunId)
-	// close the orchestrator lead when both run and DAG are terminal
-	if freshRun, err := wstore.GetRun(ctx, data.ChannelId, data.RunId); err == nil && freshRun.DagORef != "" && (freshRun.Status == jarvis.RunStatus_Done || freshRun.Status == jarvis.RunStatus_Cancelled) {
-		if dag, err := wstore.GetDag(ctx, freshRun.DagORef); err == nil {
+	// close the orchestrator lead when both run and DAG are terminal, and a quick run's worker that is already gone
+	if freshRun, err := wstore.GetRun(ctx, data.ChannelId, data.RunId); err == nil && jarvis.RunOver(freshRun.Status) {
+		if freshRun.DagORef == "" {
+			orchestrate.CloseFinishedQuickWorker(ctx, freshRun)
+		} else if dag, err := wstore.GetDag(ctx, freshRun.DagORef); err == nil {
 			_, _ = orchestrate.MaybeCloseOrchestratorLead(ctx, freshRun, dag)
 		}
 	}
@@ -1195,6 +1197,7 @@ func (ws *WshServer) CancelRunCommand(ctx context.Context, data wshrpc.CommandCa
 	if run, gerr := wstore.GetRun(ctx, data.ChannelId, data.RunId); gerr == nil {
 		appendRunEvent(ctx, data.ChannelId, data.RunId, waveobj.RunEventKindRunCancelled, nil, map[string]any{})
 		stopRunWorkers(ctx, run)
+		orchestrate.CloseCancelledQuickWorker(ctx, run)
 		if line, ok := jarvis.ParentNotifyLine(run); ok {
 			steerRunLead(ctx, run.ParentLeadORef, line)
 		}

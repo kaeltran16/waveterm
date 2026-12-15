@@ -233,7 +233,7 @@ func TestApplyAutonomousSwitchWithoutLeadPostsNoWake(t *testing.T) {
 				t.Fatalf("lead state %+v, on %v: %v", st, on, err)
 			}
 		}
-		if rw := wakes.runs[wakeRun]; rw != nil && (rw.dead || len(rw.lines) > 0 || len(rw.missed) > 0) {
+		if rw := wakes.runs[wakeRun]; rw != nil && (rw.down != nil || len(rw.lines) > 0 || len(rw.missed) > 0) {
 			t.Fatalf("lead state %+v: a run with no lead is not woken, got %+v", st, rw)
 		}
 		if len(*launched) != 0 || f.countKind(waveobj.RunEventKindLeadWakeFailed) != 0 {

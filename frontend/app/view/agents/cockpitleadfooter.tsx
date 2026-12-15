@@ -3,7 +3,8 @@
 //
 // A run lead's Cockpit footer: its run's tasks as a bar along the top, over one line saying where the run stands
 // (cockpitleadfootermodel.ts). As tall as an ordinary tile's footer whatever the plan's size. A segment or the count
-// opens the run.
+// opens the run. A lead that stopped, or a quick run's worker that did, has its way back beside the line, which is
+// the one thing that makes the footer taller.
 
 import { TickNumber } from "@/app/element/ticknumber";
 import { cn } from "@/util/util";
@@ -13,6 +14,8 @@ import { leadLine, type LeadLine, type LeadLineInput } from "./cockpitleadfooter
 import { runWaitAtom } from "./cockpitsessionstore";
 import { own, TileBar, type TileFooterProps } from "./cockpittilefooter";
 import { runInfoAtom } from "./runlineagestore";
+import { runStopped } from "./runstopped";
+import { RunWayBack } from "./runwayback";
 import { taskDots } from "./workspaceruntabmodel";
 
 // both widths' lines are drawn and a container query shows one, so a tile under 400px takes the narrow texts with no
@@ -65,6 +68,7 @@ export function LeadFooter({ session, now, openTab }: TileFooterProps) {
     const { run } = useAtomValue(runInfoAtom(lead.id));
     const wait = useAtomValue(runWaitAtom(lead.id));
     const [pointed, setPointed] = useState<number | null>(null);
+    const stopped = runStopped(lead);
     const input: LeadLineInput = { run: lead, dag: run?.dag, digest: run?.digest, wait };
     const open = () => openTab({ kind: "run", runId: lead.id, view: "tasks" });
     return (
@@ -81,14 +85,29 @@ export function LeadFooter({ session, now, openTab }: TileFooterProps) {
                     onPick={open}
                 />
             </div>
-            {(["wide", "narrow"] as const).map((width) => (
-                <LeadLineRow
-                    key={width}
-                    width={width}
-                    line={leadLine(input, now, { narrow: width === "narrow", pointed })}
-                    onOpen={open}
-                />
-            ))}
+            <div className="flex items-center">
+                <div className="min-w-0 flex-1">
+                    {(["wide", "narrow"] as const).map((width) => (
+                        <LeadLineRow
+                            key={width}
+                            width={width}
+                            line={leadLine(input, now, { narrow: width === "narrow", pointed })}
+                            onOpen={open}
+                        />
+                    ))}
+                </div>
+                <div {...own} className="flex min-w-0 max-w-[75%] shrink-0 has-[button]:pl-2">
+                    {/* Cancel run only where nothing can bring it back, so the tile is never a dead end. That run has
+                        no dag and its one agent has stopped, so a cancel has no live worker to confirm */}
+                    <RunWayBack
+                        channelId={lead.channeloid ?? ""}
+                        runId={lead.id}
+                        stopped={stopped}
+                        liveCount={0}
+                        cancel={stopped?.wayBack == null}
+                    />
+                </div>
+            </div>
         </div>
     );
 }
