@@ -76,8 +76,12 @@ export function isCockpitSession(agent: AgentVM, hasLineageRole: boolean): boole
 }
 
 // The run whose lead keeps a tile: live, and able to bring you a decision. One whose dag has not loaded is neither yet.
-export function leadHasTile(run: Run | undefined, dag: TaskGroup | undefined): boolean {
-    return run != null && isLiveRun(run) && (!run.dagoref || dag != null) && !runAutonomous(run, dag ?? null);
+// A finished run's lead ends with its turn and its tab stays, so a run still landing has no lead left once it is idle.
+export function leadHasTile(run: Run | undefined, dag: TaskGroup | undefined, leadState: AgentState): boolean {
+    if (run == null || !isLiveRun(run) || (isTerminal(run.status) && leadState === "idle")) {
+        return false;
+    }
+    return (!run.dagoref || dag != null) && !runAutonomous(run, dag ?? null);
 }
 
 // Arc wakes an idle conductor and an idle lead for what comes next, so neither has left its turn to you: the conductor

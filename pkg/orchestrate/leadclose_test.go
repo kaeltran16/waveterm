@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -142,18 +143,33 @@ func TestMaybeCloseOrchestratorLeadKeepsATabWhoseLeadIsStillRunning(t *testing.T
 // reaches. It must not consult the process status: the shell wait loop launches this hook BEFORE the
 // deferred write that stamps Status_Done, so a liveness check here would race that write and usually
 // lose — leaving the tab behind exactly as before.
+//
+// A done run's tab stays with its process stopped, or the run would leave the Agent tree by itself; a cancelled
+// run's tab goes, and so does a conductor's run's.
 func TestCloseOrchestratorLeadOnExitClosesABoundedLeadDespiteAStaleRunningStatus(t *testing.T) {
-	stubBlockShellStatus(t, blockcontroller.Status_Running)
-	deleted := stubTabDeletes(t, "")
-	owner, _ := deadLeadFixture(t)
-	owner.Status = jarvis.RunStatus_Done
-
-	ok, err := CloseOrchestratorLeadOnExit(context.Background(), owner, nil)
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name, status, conductor string
+		stopped, deleted        int
+	}{
+		{"done", jarvis.RunStatus_Done, "", 1, 0},
+		{"cancelled", jarvis.RunStatus_Cancelled, "", 0, 1},
+		{"a conductor's, done", jarvis.RunStatus_Done, "effort-1", 0, 1},
 	}
-	if !ok || len(*deleted) != 1 {
-		t.Fatalf("a bounded run's lead tab must be collected on exit: closed=%v deletes=%d", ok, len(*deleted))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stubBlockShellStatus(t, blockcontroller.Status_Running)
+			deleted, stopped := stubTabDeletes(t, ""), stubLeadStops(t)
+			owner, _ := deadLeadFixture(t)
+			owner.Status, owner.ConductorEffort = tc.status, tc.conductor
+
+			ok, err := CloseOrchestratorLeadOnExit(context.Background(), owner, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok || len(*stopped) != tc.stopped || len(*deleted) != tc.deleted {
+				t.Fatalf("closed=%v stopped %v deleted %v, want %d stopped and %d deleted", ok, *stopped, *deleted, tc.stopped, tc.deleted)
+			}
+		})
 	}
 }
 
@@ -174,8 +190,8 @@ func TestCloseOrchestratorLeadOnExitKeepsALeadWhoseDagStillRuns(t *testing.T) {
 	}
 }
 
-// an interactive lead never exits, so a finished run's lead is closed at the end of the turn that finished it
-// (seven idle leads held ~3.9 GB for hours); a turn the human starts afterwards is theirs and keeps the tab
+// an interactive lead never exits, so a finished run's lead is stopped at the end of the turn that finished it
+// (seven idle leads held ~3.9 GB for hours); a turn the human starts afterwards is theirs and keeps the session
 func TestCloseLeadIfTurnFinishedRun(t *testing.T) {
 	const turnStart = 1_000
 	tests := []struct {
@@ -189,15 +205,15 @@ func TestCloseLeadIfTurnFinishedRun(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			deleted := stubTabDeletes(t, "")
+			stopped := stubLeadStops(t)
 			owner, _ := deadLeadFixture(t)
 			owner.Status, owner.StatusTs = jarvis.RunStatus_Done, tc.statusTs
 			ok, err := closeLeadIfTurnFinishedRun(context.Background(), owner, nil, turnStart)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ok != tc.want || (len(*deleted) == 1) != tc.want {
-				t.Fatalf("closed=%v deletes=%d, want closed=%v", ok, len(*deleted), tc.want)
+			if ok != tc.want || (len(*stopped) == 1) != tc.want {
+				t.Fatalf("closed=%v stops=%d, want closed=%v", ok, len(*stopped), tc.want)
 			}
 		})
 	}
@@ -264,6 +280,19 @@ func stubTabDeletes(t *testing.T, failTab string) *[]string {
 	return &deleted
 }
 
+// stubLeadStops records each tab whose session the lead close ends.
+func stubLeadStops(t *testing.T) *[]string {
+	t.Helper()
+	old := stopWorkerTab
+	restoreAfterStages(t, func() { stopWorkerTab = old })
+	var stopped []string
+	stopWorkerTab = func(_ context.Context, oref string) error {
+		stopped = append(stopped, strings.TrimPrefix(oref, "tab:"))
+		return nil
+	}
+	return &stopped
+}
+
 // a finished run's workers are done, so their tabs go at once, even while the lead is still mid-turn; a
 // child whose process is still running keeps its tab for the startup sweep
 func TestMaybeCloseOrchestratorLeadClosesFinishedChildTabsWhileTheLeadRuns(t *testing.T) {
@@ -312,17 +341,16 @@ func TestOrchestratorLeadCloseLeavesChildTabsOfAnUnfinishedRun(t *testing.T) {
 }
 
 // agent blocks close on exit and the exit hook re-runs after the tick, so a child tab is often gone already;
-// neither that nor a child delete that fails may keep the lead's tab open
+// neither that nor a child delete that fails may keep the lead's session going
 func TestCloseOrchestratorLeadOnExitClosesTheLeadPastGoneAndFailingChildTabs(t *testing.T) {
 	owner, g, children := childTabsFixture(t, blockcontroller.Status_Running, "gone", blockcontroller.Status_Done)
-	deleted := stubTabDeletes(t, children[1])
+	deleted, stopped := stubTabDeletes(t, children[1]), stubLeadStops(t)
 
 	ok, err := CloseOrchestratorLeadOnExit(context.Background(), owner, g)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{children[1], RunTabID(owner)}
-	if !ok || !slices.Equal(*deleted, want) {
-		t.Fatalf("closed=%v deleted %v, want the failing child then the lead %v", ok, *deleted, want)
+	if !ok || !slices.Equal(*deleted, children[1:]) || !slices.Equal(*stopped, []string{RunTabID(owner)}) {
+		t.Fatalf("closed=%v deleted %v stopped %v, want the failing child deleted and the lead stopped", ok, *deleted, *stopped)
 	}
 }

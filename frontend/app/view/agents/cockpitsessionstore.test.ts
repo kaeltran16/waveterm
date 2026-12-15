@@ -350,6 +350,15 @@ describe("a run lead's tile", () => {
         setLineage(lineage(over, { autonomous: false }));
         expect(tiles()).toEqual([]);
     });
+
+    it.each([
+        ["working", ["lead"]],
+        ["idle", []],
+    ] as const)("of a done run whose land is held, with the lead %s", (state, want) => {
+        const { model, setLineage } = fakeModel([{ ...lead, state }]);
+        setLineage(lineage(store({ status: "done", autonomous: false, land: { state: "held" } as RunLand })));
+        expect(globalStore.get(cockpitViewAtomFor(model)).sessions.map((s) => s.agent.id)).toEqual(want);
+    });
 });
 
 describe("a conductor's tile", () => {

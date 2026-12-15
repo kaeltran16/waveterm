@@ -141,7 +141,7 @@ export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
                     return undefined;
                 }
                 const run = get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", role.runId)));
-                return leadHasTile(run, lineage.runs[role.runId]?.dag) ? run : undefined;
+                return leadHasTile(run, lineage.runs[role.runId]?.dag, a.state) ? run : undefined;
             };
             return agents.flatMap((agent): SessionRow[] => {
                 const lead = ledBy(agent);

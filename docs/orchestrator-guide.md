@@ -1325,8 +1325,10 @@ run's plan and its fix plans (a plan is deleted once it ships; the spec stays, a
 stays recoverable from the branch's docs snapshot with `git show <merge>^2:<path>`. It then removes the landing tree and
 deletes the branch; the evidence keeps the branch's tip. Landing is its own step with its own state (`pending`,
 `landed`, `held`). The lead's `wsh jarvis complete` waits for it and prints the outcome, `landed <sha>` or
-`held: <reason>`, before the lead exits and its tab closes, so the lead's report can say where the land stands
-(a second `wsh jarvis complete --report <file>` replaces the report). A lead-free run's land runs in the background.
+`held: <reason>`, before the lead's session ends, so the lead's report can say where the land stands
+(a second `wsh jarvis complete --report <file>` replaces the report). The lead's tab stays, with no process, so the
+finished run stays in the Agent tree until you close it or restart Arc. The lead tab of a cancelled run, or
+of a run an autonomous conductor started, closes by itself. A lead-free run's land runs in the background.
 
 Before merging, the engine takes these steps:
 
@@ -1567,7 +1569,8 @@ Seen live on 2026-09-17 and 18 or confirmed in code; none block a run.
   still alive, and `CloseOrchestratorLeadOnExit` collects it from the lead's own exit hook instead. A
   terminal run says the work is done, not that the turn is over; only the process says that. But an
   interactive lead never exits on its own, so that left every finished lead idle in its tab (~500 MB
-  each) until killed. `CloseLeadAtTurnEnd` now closes the tab when the turn the run finished in ends; a lead
-  the human prompts again afterwards has a later turn start and keeps its tab. The advice
+  each) until killed. `CloseLeadAtTurnEnd` now ends the session when the turn the run finished in ends; a lead
+  the human prompts again afterwards has a later turn start and keeps its session. A done run's lead tab stays,
+  with no process, so the run does not leave the Agent tree by itself, unless an autonomous conductor started it. The advice
   still stands on its own merits, though: tell a lead to do every tracker update and write its report before
   it runs `complete`, because `complete` seals the evidence from what it can see at that moment.

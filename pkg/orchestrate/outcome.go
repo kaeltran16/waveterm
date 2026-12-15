@@ -148,7 +148,7 @@ func workerRunIds(ctx context.Context, workerORef string) (string, string, error
 	return channelRef.OID, runRef.OID, nil
 }
 
-// closeLeadTabOnExit collects the lead's tab once its process is gone, for a run that is already
+// closeLeadTabOnExit closes the lead once its process is gone, for a run that is already
 // terminal. A non-orchestrator run and a still-running one are both no-ops, so every other exit that
 // lands in the hook passes straight through.
 func closeLeadTabOnExit(ctx context.Context, run *waveobj.Run) {
@@ -161,7 +161,7 @@ func closeLeadTabOnExit(ctx context.Context, run *waveobj.Run) {
 		dag = g
 	}
 	if _, err := CloseOrchestratorLeadOnExit(ctx, run, dag); err != nil {
-		log.Printf("closing lead tab for run %s: %v", run.ID, err)
+		log.Printf("closing the lead of run %s: %v", run.ID, err)
 	}
 }
 

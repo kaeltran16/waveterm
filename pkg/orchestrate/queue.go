@@ -83,7 +83,7 @@ const (
 )
 
 // landBlockerLines go after the run-finished wake's outcome, one per thing the land would hold on now, each with
-// what the lead may do about it, so it acts or reports before complete closes its tab. Only a conflict is the
+// what the lead may do about it, so it acts or reports before complete ends its session. Only a conflict is the
 // lead's to fix; the checkout is the human's and other sessions', and the lead never touches uncommitted changes
 // that are not its own. Empty when the land would merge, or cannot be predicted: the land checks again either way.
 // A failed final stage is not repeated here: the wake's outcome line already says it.
@@ -122,7 +122,7 @@ func landBlockerLines(ctx context.Context, run *waveobj.Run) string {
 
 // finalFailedWake carries the final stage's failure whole: the lead writes its fix plan from it. After the
 // last round the call is the human's, and the lead must say the land will hold: the land runs after complete
-// closes the lead's tab, so nobody else can warn the human first (run dc7d6de0 completed held and unannounced).
+// ends the lead's session, so nobody else can warn the human first (run dc7d6de0 completed held and unannounced).
 // An autonomous run has nobody to put it to: the lead completes with the land held, and its report is the warning.
 // fixEveryFailure keeps a lead from reading the run-finished exemptions into a failed final: a step that
 // already failed on the base holds the land as much as one the run broke (run 72262859 held on four).

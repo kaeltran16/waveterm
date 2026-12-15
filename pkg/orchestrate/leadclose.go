@@ -40,24 +40,24 @@ func RunTabID(run *waveobj.Run) string {
 	return ""
 }
 
-// MaybeCloseOrchestratorLead deletes the lead's tab when the orchestrator is terminal, the DAG has no
-// active tasks, and the lead is not still mid-turn. No-op otherwise. Returns true when it deleted.
+// MaybeCloseOrchestratorLead closes the lead (closeLead) when the orchestrator is terminal, the DAG has no
+// active tasks, and the lead is not still mid-turn. No-op otherwise. Returns true when it closed.
 func MaybeCloseOrchestratorLead(ctx context.Context, run *waveobj.Run, dag *waveobj.TaskGroup) (bool, error) {
 	if !ShouldCloseOrchestratorLead(run, dag) {
 		return false, nil
 	}
 	closeChildTabs(ctx, run, dag)
-	// deleting the tab under a lead that is still running takes its terminal with it: the lead's own
+	// closing a lead that is still running takes its terminal with it: the lead's own
 	// `wsh jarvis complete` returns into a dead block, so it never sees the result and the human never
 	// gets the report (run 5d361309). A terminal run says the work is done, not that the turn is over —
 	// only the process says that. The lead's exit closes what this skips, via CloseOrchestratorLeadOnExit.
 	if leadProcessAlive(RunTabID(run)) {
 		return false, nil
 	}
-	return closeLeadTab(ctx, run)
+	return closeLead(ctx, run)
 }
 
-// CloseOrchestratorLeadOnExit closes a terminal orchestrator run's lead tab from the lead's own exit
+// CloseOrchestratorLeadOnExit closes a terminal orchestrator run's lead from the lead's own exit
 // hook. A lead opts out of the shell layer's close-on-exit (cmd:keeponexit, so its tab can outlive the
 // process while DAG children run), so nothing else collects it — and a bounded run, having no DAG to
 // tick, reaches no other close site at all.
@@ -70,13 +70,13 @@ func CloseOrchestratorLeadOnExit(ctx context.Context, run *waveobj.Run, dag *wav
 		return false, nil
 	}
 	closeChildTabs(ctx, run, dag)
-	return closeLeadTab(ctx, run)
+	return closeLead(ctx, run)
 }
 
-// CloseLeadAtTurnEnd closes a finished orchestrator run's lead tab when the lead's turn that finished it ends.
-// An interactive lead never exits on its own, so leaving the close to its exit (CloseOrchestratorLeadOnExit)
-// kept every finished lead idle in its tab, each holding ~500 MB, until someone killed it. Only the turn the run
-// finished in closes it: a lead the human prompts afterwards has a later turn start and keeps its tab.
+// CloseLeadAtTurnEnd ends a finished orchestrator run's lead session when the lead's turn that finished it ends.
+// An interactive lead never exits on its own, so leaving this to its exit (CloseOrchestratorLeadOnExit)
+// kept every finished lead idle at its prompt, each holding ~500 MB, until someone killed it. Only the turn the run
+// finished in ends it: a lead the human prompts afterwards has a later turn start and keeps its session.
 func CloseLeadAtTurnEnd(ctx context.Context, data *baseds.AgentStatusData) {
 	// a mid-turn compaction's SessionStart does not end the turn; an exit is CloseOrchestratorLeadOnExit's
 	if data == nil || data.State != baseds.AgentState_Idle || data.Hook == baseds.AgentHook_SessionStart {
@@ -99,12 +99,12 @@ func CloseLeadAtTurnEnd(ctx context.Context, data *baseds.AgentStatusData) {
 		dag = g
 	}
 	if _, err := closeLeadIfTurnFinishedRun(ctx, m.Run, dag, turnStart); err != nil {
-		log.Printf("closing lead tab for run %s at its turn end: %v", m.Run.ID, err)
+		log.Printf("closing the lead of run %s at its turn end: %v", m.Run.ID, err)
 	}
 }
 
-// closeLeadIfTurnFinishedRun closes the lead tab when the run went terminal at or after turnStart, the start of
-// the turn that just ended. A run from before StatusTs existed has no time to compare and keeps its tab.
+// closeLeadIfTurnFinishedRun closes the lead when the run went terminal at or after turnStart, the start of
+// the turn that just ended. A run from before StatusTs existed has no time to compare and keeps its session.
 func closeLeadIfTurnFinishedRun(ctx context.Context, run *waveobj.Run, dag *waveobj.TaskGroup, turnStart int64) (bool, error) {
 	if run.StatusTs == 0 || run.StatusTs < turnStart {
 		return false, nil
@@ -182,12 +182,20 @@ func closeChildTabs(ctx context.Context, run *waveobj.Run, dag *waveobj.TaskGrou
 	}
 }
 
-// closeLeadTab deletes the tab running run's lead. Shared by the two entry points above, which differ
-// only in how they establish that the lead is no longer mid-turn.
-func closeLeadTab(ctx context.Context, run *waveobj.Run) (bool, error) {
+// closeLead ends the lead's session. Shared by the two entry points above, which differ only in how they establish
+// that the lead is no longer mid-turn. A cancelled run's tab goes with it. A done run's tab stays, with no process:
+// it is what keeps the run in the Agent tree, and the human closes it once they have read the run. A run an
+// autonomous conductor started is the conductor's to read, so its tab goes too.
+func closeLead(ctx context.Context, run *waveobj.Run) (bool, error) {
 	tabId := RunTabID(run)
 	if tabId == "" || run.WorkspaceId == "" {
 		return false, nil
+	}
+	if run.Status == jarvis.RunStatus_Done && run.ConductorEffort == "" {
+		if err := stopWorkerTab(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	if err := deleteLeadTab(ctx, run.WorkspaceId, tabId); err != nil {
 		return false, err
@@ -195,8 +203,8 @@ func closeLeadTab(ctx context.Context, run *waveobj.Run) (bool, error) {
 	return true, nil
 }
 
-// ShouldCloseOrchestratorLead reports whether an orchestrator lead's tab can be
-// auto-closed. The lead's lifecycle is owned by Run/DAG, not by the shell exit:
+// ShouldCloseOrchestratorLead reports whether an orchestrator's lead can be
+// closed (closeLead). The lead's lifecycle is owned by Run/DAG, not by the shell exit:
 // it must stay (even idle) while DAG children are still active, and only be
 // closed after both the run and the DAG are terminal.
 func ShouldCloseOrchestratorLead(run *waveobj.Run, dag *waveobj.TaskGroup) bool {
@@ -211,7 +219,7 @@ func ShouldCloseOrchestratorLead(run *waveobj.Run, dag *waveobj.TaskGroup) bool 
 	}
 	// no dag means the lead judged the goal bounded and did the work itself, so there are no children
 	// to outlive: nil is "nothing to wait for", not "unknown". Reading it as unknown is what left every
-	// bounded run's lead tab behind for good, since no dag also means no tick to re-check it later.
+	// bounded run's lead running for good, since no dag also means no tick to re-check it later.
 	if dag == nil {
 		return true
 	}

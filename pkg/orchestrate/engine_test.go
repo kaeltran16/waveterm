@@ -1381,15 +1381,15 @@ func TestMaybeCloseOrchestratorLead(t *testing.T) {
 
 	// should close when done
 	called := false
-	orig := deleteLeadTab
-	deleteLeadTab = func(_ context.Context, ws, tab string) error {
+	orig := stopWorkerTab
+	stopWorkerTab = func(_ context.Context, oref string) error {
 		called = true
-		if ws != "ws-1" || tab != "lead-tab" {
-			t.Fatalf("delete args ws=%q tab=%q, want ws-1/lead-tab", ws, tab)
+		if oref != "tab:lead-tab" {
+			t.Fatalf("stopped %q, want tab:lead-tab", oref)
 		}
 		return nil
 	}
-	restoreAfterStages(t, func() { deleteLeadTab = orig })
+	restoreAfterStages(t, func() { stopWorkerTab = orig })
 	ok, err := MaybeCloseOrchestratorLead(ctx, run, dagDone)
 	if err != nil || !ok || !called {
 		t.Fatalf("should close done dag: ok=%v err=%v called=%v", ok, err, called)

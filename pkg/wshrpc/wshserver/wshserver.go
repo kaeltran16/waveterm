@@ -236,7 +236,7 @@ func noteWorkerStatus(ctx context.Context, ev *wps.WaveEvent) {
 	agentworker.NoteStatus(ctx, &data)
 }
 
-// noteLeadTurnEnded closes a finished run's lead tab at the end of the turn that finished it. Off the publish path:
+// noteLeadTurnEnded ends a finished run's lead session at the end of the turn that finished it. Off the publish path:
 // the close stops the lead's shell, whose hook is the caller still waiting on this publish.
 func noteLeadTurnEnded(ctx context.Context, ev *wps.WaveEvent) {
 	var data baseds.AgentStatusData

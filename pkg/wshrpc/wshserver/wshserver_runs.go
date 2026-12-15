@@ -1072,7 +1072,7 @@ func advanceRun(ctx context.Context, data wshrpc.CommandAdvanceRunData) (sealDue
 		return sealDue, fmt.Errorf("spawning next worker: %w", err)
 	}
 	publishRunUpdate(data.ChannelId, data.RunId)
-	// auto-close orchestrator lead when both run and DAG are terminal
+	// close the orchestrator lead when both run and DAG are terminal
 	if freshRun, err := wstore.GetRun(ctx, data.ChannelId, data.RunId); err == nil && freshRun.DagORef != "" && (freshRun.Status == jarvis.RunStatus_Done || freshRun.Status == jarvis.RunStatus_Cancelled) {
 		if dag, err := wstore.GetDag(ctx, freshRun.DagORef); err == nil {
 			_, _ = orchestrate.MaybeCloseOrchestratorLead(ctx, freshRun, dag)
@@ -1094,7 +1094,7 @@ func attachLateReport(ctx context.Context, data wshrpc.CommandAdvanceRunData) er
 		return fmt.Errorf("attaching report: %w", err)
 	}
 	publishRunUpdate(data.ChannelId, data.RunId)
-	// `complete` promises to close the lead's tab; a lead reporting late is still sitting in it
+	// `complete` promises to end the lead's session; a lead reporting late may still hold it
 	if run, gerr := wstore.GetRun(ctx, data.ChannelId, data.RunId); gerr == nil && run.DagORef != "" {
 		if dag, derr := wstore.GetDag(ctx, run.DagORef); derr == nil {
 			_, _ = orchestrate.MaybeCloseOrchestratorLead(ctx, run, dag)
@@ -1104,8 +1104,8 @@ func attachLateReport(ctx context.Context, data wshrpc.CommandAdvanceRunData) er
 }
 
 // ReportRunPhaseCommand is a worker's own hold or complete. A lead completing a branch-landed run waits for its
-// land and gets the outcome back: the land runs after the run is done, and once complete returns the lead exits
-// and its tab closes, so this is the last moment it can tell anyone a hold (run 1409ee43 sat held, unannounced).
+// land and gets the outcome back: the land runs after the run is done, and once complete returns the lead's
+// session ends, so this is the last moment it can tell anyone a hold (run 1409ee43 sat held, unannounced).
 func (ws *WshServer) ReportRunPhaseCommand(ctx context.Context, data wshrpc.CommandReportRunPhaseData) (*wshrpc.CommandReportRunPhaseRtnData, error) {
 	if data.ORef == "" {
 		return nil, fmt.Errorf("oref is required")
