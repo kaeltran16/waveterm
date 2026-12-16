@@ -24,15 +24,16 @@ const day = 24 * time.Hour
 func claudeProjects(env scanEnv) string { return filepath.Join(env.home, ".claude", "projects") }
 func piSessions(env scanEnv) string     { return filepath.Join(env.home, ".pi", "agent", "sessions") }
 
-// claudeRunFolder is the folder Claude Code keeps a session started in tree (a folder under the worktree root) in.
-func claudeRunFolder(env scanEnv, tree string) string {
-	return filepath.Join(claudeProjects(env), agentobserve.SlugifyCwd(filepath.Join(env.root, tree)))
+// claudeRunFolder is the folder Claude Code keeps a session started in tree (a folder under root, a worktree root)
+// in.
+func claudeRunFolder(env scanEnv, root, tree string) string {
+	return filepath.Join(claudeProjects(env), agentobserve.SlugifyCwd(filepath.Join(root, tree)))
 }
 
 // piRunFolder is pi's: "--", the cwd with no leading separator and every separator and colon a dash, "--"
 // (as in --C--Users-kael02-IdeaProjects-waveterm-.waveterm-arc-worker-check--).
-func piRunFolder(env scanEnv, tree string) string {
-	cwd := strings.TrimLeft(filepath.Join(env.root, tree), `/\`)
+func piRunFolder(env scanEnv, root, tree string) string {
+	cwd := strings.TrimLeft(filepath.Join(root, tree), `/\`)
 	return filepath.Join(piSessions(env), "--"+strings.NewReplacer(`\`, "-", "/", "-", ":", "-").Replace(cwd)+"--")
 }
 
@@ -116,10 +117,10 @@ func TestScanRunTranscripts(t *testing.T) {
 				storeRun(t, &waveobj.Run{OID: prefix + uuid.NewString()[8:], Status: "done", CompletedTs: now.Add(-20 * day).UnixMilli()})
 			}
 			folders := []string{
-				claudeRunFolder(env, prefix),
-				claudeRunFolder(env, prefix+"-t-1"),
-				claudeRunFolder(env, prefix+"-t-2"),
-				piRunFolder(env, prefix+"-t-3"),
+				claudeRunFolder(env, env.root, prefix),
+				claudeRunFolder(env, env.root, prefix+"-t-1"),
+				claudeRunFolder(env, env.root, prefix+"-t-2"),
+				piRunFolder(env, env.root, prefix+"-t-3"),
 			}
 			var size int64
 			for _, f := range folders {
@@ -127,7 +128,7 @@ func TestScanRunTranscripts(t *testing.T) {
 				writtenAt(t, f, now.Add(-tc.writtenAgo))
 			}
 			// another project's folder and a non-run folder under the root are no run's
-			for _, other := range []string{filepath.Join(claudeProjects(env), "C--repo"), claudeRunFolder(env, "zzzzzzzz-t-1")} {
+			for _, other := range []string{filepath.Join(claudeProjects(env), "C--repo"), claudeRunFolder(env, env.root, "zzzzzzzz-t-1")} {
 				writeFile(t, filepath.Join(other, "s.jsonl"), "x")
 				writtenAt(t, other, now.Add(-20*day))
 			}
@@ -176,14 +177,14 @@ func TestScanTranscriptsRowsLeaveOutRunRows(t *testing.T) {
 	piTotal += writeFile(t, filepath.Join(env.home, ".pi", "agent", "settings.json"), "{}")
 	for _, runID := range []string{uuid.NewString(), uuid.NewString()} {
 		storeRun(t, &waveobj.Run{OID: runID, Status: "done", CompletedTs: now.Add(-15 * day).UnixMilli()})
-		n := writeFile(t, filepath.Join(claudeRunFolder(env, runID[:8]), "lead.jsonl"), "lead "+runID)
+		n := writeFile(t, filepath.Join(claudeRunFolder(env, env.root, runID[:8]), "lead.jsonl"), "lead "+runID)
 		claudeTotal, claudeRun = claudeTotal+n, claudeRun+n
-		n = writeFile(t, filepath.Join(piRunFolder(env, runID[:8]+"-t-1"), "w.jsonl"), "worker "+runID)
+		n = writeFile(t, filepath.Join(piRunFolder(env, env.root, runID[:8]+"-t-1"), "w.jsonl"), "worker "+runID)
 		piTotal, piRun = piTotal+n, piRun+n
 	}
 	// a run not yet left over keeps its bytes in the transcripts row
 	recent := storeRun(t, &waveobj.Run{Status: "done", CompletedTs: now.Add(-day).UnixMilli()})
-	claudeTotal += writeFile(t, filepath.Join(claudeRunFolder(env, recent.OID[:8]), "lead.jsonl"), "recent lead")
+	claudeTotal += writeFile(t, filepath.Join(claudeRunFolder(env, env.root, recent.OID[:8]), "lead.jsonl"), "recent lead")
 
 	items := scanItems(t)
 	var runRows int64
@@ -200,5 +201,30 @@ func TestScanTranscriptsRowsLeaveOutRunRows(t *testing.T) {
 	pi := mustFind(t, items, wshrpc.StorageKind_Transcripts, filepath.Join(env.home, ".pi"))
 	if pi.Size+piRun != piTotal {
 		t.Fatalf("pi transcripts %d + its run rows %d, want the root's %d", pi.Size, piRun, piTotal)
+	}
+}
+
+// a run in flight when the worktree root moved has sessions under both roots' slugs: they are one run's row
+func TestScanRunTranscriptsFoldBothRoots(t *testing.T) {
+	env := useScanEnv(t)
+	run := storeRun(t, &waveobj.Run{Status: "done", CompletedTs: time.Now().Add(-15 * day).UnixMilli()})
+	prefix := run.OID[:8]
+	folders := []string{
+		claudeRunFolder(env, env.legacy, prefix),
+		claudeRunFolder(env, env.root, prefix+"-t-1"),
+		piRunFolder(env, env.legacy, prefix+"-t-2"),
+	}
+	for _, f := range folders {
+		writeFile(t, filepath.Join(f, "s.jsonl"), "{}\n")
+	}
+	rows := runTranscriptRows(scanItems(t))
+	if len(rows) != 1 {
+		t.Fatalf("rows %+v, want one", rows)
+	}
+	got := slices.Clone(rows[0].Paths)
+	slices.Sort(got)
+	slices.Sort(folders)
+	if rows[0].Id != "runtranscripts:"+prefix || rows[0].RunId != run.OID || !slices.Equal(got, folders) {
+		t.Fatalf("row %+v, want run %s holding %v", rows[0], run.OID, folders)
 	}
 }

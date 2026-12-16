@@ -24,9 +24,8 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-// the arc-final layout is scripts/cdp/final-verify.mjs's: <LOCALAPPDATA or ~/.cache>\arc-final\{target,stores}[-N]
+// a Final base's layout is scripts/cdp/final-verify.mjs's: <base>\{target,stores}[-N]
 const (
-	finalBaseName    = "arc-final"
 	finalSlotName    = "target"
 	finalStoresName  = "stores"
 	finalOutPattern  = "arc-final-out-*" // under LOCALAPPDATA
@@ -47,7 +46,15 @@ var (
 		return filepath.Join(home, ".cache")
 	}
 	tempDir = os.TempDir
+	// the new base, then the legacy one an old final-verify.mjs in a run tree branched before the move still uses
+	finalBases = func() []string {
+		return nonEmpty(wavebase.ScratchDir(wavebase.ScratchFinal), wavebase.LegacyScratchDir(wavebase.LegacyFinalRoot))
+	}
 )
+
+func nonEmpty(paths ...string) []string {
+	return slices.DeleteFunc(paths, func(p string) bool { return p == "" })
+}
 
 type runFacts struct {
 	run   *waveobj.Run // nil = no stored run
@@ -158,25 +165,28 @@ func scan(ctx context.Context) ([]wshrpc.StorageItem, []wshrpc.StorageScanError,
 		s.project(rp[0], rp[1])
 	}
 
-	root := orchestrate.WorktreeRoot()
-	rootDirs, err := listDirs(root)
-	if err != nil {
-		return nil, nil, err
-	}
 	type rootTree struct {
 		path, key string
 		proj      *project
 	}
 	var trees []rootTree
-	for _, name := range rootDirs {
-		t := rootTree{path: filepath.Join(root, name)}
-		t.key = treeDirKey(root, name)
-		if runID, _, ok := orchestrate.SplitRunKey(t.key); ok {
-			if rf := s.runFor(runID); rf.run != nil && rf.run.ProjectPath != "" {
-				t.proj = s.project("", rf.run.ProjectPath)
-			}
+	var treeNames []string
+	for _, root := range orchestrate.WorktreeRoots() {
+		rootDirs, err := listDirs(root)
+		if err != nil {
+			return nil, nil, err
 		}
-		trees = append(trees, t)
+		treeNames = append(treeNames, rootDirs...)
+		for _, name := range rootDirs {
+			t := rootTree{path: filepath.Join(root, name)}
+			t.key = treeDirKey(root, name)
+			if runID, _, ok := orchestrate.SplitRunKey(t.key); ok {
+				if rf := s.runFor(runID); rf.run != nil && rf.run.ProjectPath != "" {
+					t.proj = s.project("", rf.run.ProjectPath)
+				}
+			}
+			trees = append(trees, t)
+		}
 	}
 
 	var items []wshrpc.StorageItem
@@ -214,7 +224,7 @@ func scan(ctx context.Context) ([]wshrpc.StorageItem, []wshrpc.StorageScanError,
 	if err != nil {
 		return nil, nil, fmt.Errorf("finding the home folder: %w", err)
 	}
-	runTranscripts, held, err := s.runTranscriptItems(home, rootDirs)
+	runTranscripts, held, err := s.runTranscriptItems(home, treeNames)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -511,22 +521,23 @@ func (s *scanner) finalAndTranscriptItems() ([]wshrpc.StorageItem, error) {
 		}
 	}
 
-	base := filepath.Join(localAppDataDir(), finalBaseName)
-	names, err := listDirs(base)
-	if err != nil {
-		return nil, err
-	}
-	var stores []string
-	for _, name := range names {
-		if slot, ok := finalSlot(name, finalSlotName); ok {
-			path := filepath.Join(base, name)
-			add(wshrpc.StorageItem{Id: wshrpc.StorageKind_FinalSlot + ":" + path, Kind: wshrpc.StorageKind_FinalSlot, Path: path, Slot: slot}, []string{path})
-		} else if _, ok := finalSlot(name, finalStoresName); ok {
-			stores = append(stores, filepath.Join(base, name))
+	for _, base := range finalBases() {
+		names, err := listDirs(base)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if len(stores) > 0 {
-		add(wshrpc.StorageItem{Id: wshrpc.StorageKind_FinalStores + ":" + base, Kind: wshrpc.StorageKind_FinalStores, Path: base}, stores)
+		var stores []string
+		for _, name := range names {
+			if slot, ok := finalSlot(name, finalSlotName); ok {
+				path := filepath.Join(base, name)
+				add(wshrpc.StorageItem{Id: wshrpc.StorageKind_FinalSlot + ":" + path, Kind: wshrpc.StorageKind_FinalSlot, Path: path, Slot: slot}, []string{path})
+			} else if _, ok := finalSlot(name, finalStoresName); ok {
+				stores = append(stores, filepath.Join(base, name))
+			}
+		}
+		if len(stores) > 0 {
+			add(wshrpc.StorageItem{Id: wshrpc.StorageKind_FinalStores + ":" + base, Kind: wshrpc.StorageKind_FinalStores, Path: base}, stores)
+		}
 	}
 
 	shots := orchestrate.FinalShotsRoot()

@@ -16,7 +16,11 @@ const DAY = 24 * HOUR;
 
 const HOME = "C:\\Users\\arc";
 const LOCAL = `${HOME}\\AppData\\Local`;
+// the legacy roots beside the arc-work ones (pkg/wavebase/scratch.go), as on a machine mid-move
 const WT = `${LOCAL}\\arc-wt`;
+const WT_NEW = `${LOCAL}\\arc-work\\wt`;
+const FINAL = `${LOCAL}\\arc-final`;
+const FINAL_NEW = `${LOCAL}\\arc-work\\final`;
 const WAVETERM = { projectname: "waveterm", projectpath: `${HOME}\\IdeaProjects\\waveterm` };
 const SIEM = { projectname: "cyber_anomaly_detector", projectpath: `${HOME}\\IdeaProjects\\cyber_anomaly_detector` };
 const LEGACY = `${WAVETERM.projectpath}\\.waveterm\\worktrees`;
@@ -30,9 +34,10 @@ function landedTree(
     project: Project,
     runtitle: string,
     ago: number,
-    size: number
+    size: number,
+    root = WT
 ): StorageItem {
-    const path = `${WT}\\${runid.slice(0, 8)}`;
+    const path = `${root}\\${runid.slice(0, 8)}`;
     return {
         id: `runtree:${path}`,
         kind: "runtree",
@@ -135,6 +140,15 @@ function storageItems(now: number): StorageItem[] {
     const skipped = "9e473bf8-e50f-48e2-9a4d-bfb1b79dddcc";
     const live = "dca34385-7b2e-4c1a-9f3d-2e8b6a1c4d70";
     return [
+        landedTree(
+            now,
+            "7c1e4f2a-5b3d-4a6e-8f90-1d2c3b4a5e6f",
+            SIEM,
+            "Move Arc's scratch folders under one root",
+            5 * MIN,
+            8 * KB,
+            WT_NEW
+        ),
         landedTree(
             now,
             "bd67b1fe-2c41-4f0e-9a51-0d3e6b7c8a10",
@@ -266,24 +280,27 @@ function storageItems(now: number): StorageItem[] {
             size: 51 * MB,
             modts: now - 10_000,
         },
-        kept(now, "finalslot", `${LOCAL}\\arc-final\\target`, Math.round(4.1 * GB), 15 * DAY, { slot: 0 }),
-        kept(now, "finalslot", `${LOCAL}\\arc-final\\target-1`, Math.round(2.7 * GB), 2 * DAY, { slot: 1 }),
-        kept(now, "finalslot", `${LOCAL}\\arc-final\\target-2`, Math.round(2.7 * GB), 2 * DAY, { slot: 2 }),
+        kept(now, "finalslot", `${FINAL}\\target`, Math.round(4.1 * GB), 15 * DAY, { slot: 0 }),
+        kept(now, "finalslot", `${FINAL}\\target-1`, Math.round(2.7 * GB), 2 * DAY, { slot: 1 }),
+        kept(now, "finalslot", `${FINAL}\\target-2`, Math.round(2.7 * GB), 2 * DAY, { slot: 2 }),
+        kept(now, "finalslot", `${FINAL_NEW}\\target`, Math.round(3.2 * GB), HOUR, { slot: 0 }),
         kept(now, "transcripts", `${HOME}\\.claude\\projects`, Math.round(2.6 * GB), MIN, { harness: "claude" }),
         kept(now, "finalshots", `${LOCAL}\\dev.arc.app\\data\\final-shots`, Math.round(1.4 * GB), 2 * DAY, {
             count: 31,
         }),
         kept(now, "transcripts", `${HOME}\\.pi`, 525 * MB, HOUR, { harness: "pi" }),
-        kept(now, "finalstores", `${LOCAL}\\arc-final`, 173 * MB, 2 * DAY, {
-            paths: [`${LOCAL}\\arc-final\\stores-1`, `${LOCAL}\\arc-final\\stores-2`],
+        kept(now, "finalstores", FINAL, 173 * MB, 2 * DAY, {
+            paths: [`${FINAL}\\stores-1`, `${FINAL}\\stores-2`],
             count: 2,
         }),
+        kept(now, "finalstores", FINAL_NEW, 96 * MB, HOUR, { paths: [`${FINAL_NEW}\\stores`], count: 1 }),
     ];
 }
 
 const HELD_ID = `runtree:${WT}\\3425249d`;
 // the clear order of the storage scenario's clearable rows, as the section lists them
 const CLEARED_FIRST = [
+    `runtree:${WT_NEW}\\7c1e4f2a`,
     `runtree:${WT}\\bd67b1fe`,
     HELD_ID,
     `runtree:${WT}\\009152b3`,
@@ -300,7 +317,7 @@ function clearing(now: number): StorageReportData {
         }
         return it.id === CLEARING_NOW ? { ...it, clearstate: "clearing" } : it;
     });
-    return { scants: now, clearing: true, cleartotal: 12, cleardone: 6, items };
+    return { scants: now, clearing: true, cleartotal: 13, cleardone: 7, items };
 }
 
 function cleared(now: number): StorageReportData {

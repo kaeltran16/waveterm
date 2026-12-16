@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -23,6 +25,29 @@ func useRoot(t *testing.T) string {
 	root := t.TempDir()
 	t.Cleanup(UseWorktreeRootForTest(root))
 	return root
+}
+
+// useLegacyRoot points the test at a fresh legacy worktree root and returns it.
+func useLegacyRoot(t *testing.T) string {
+	t.Helper()
+	legacy := t.TempDir()
+	t.Cleanup(UseLegacyWorktreeRootForTest(legacy))
+	return legacy
+}
+
+// useDefaultRoots drops the worktree root overrides, so the roots resolve as wavesrv's do, until the test ends.
+func useDefaultRoots(t *testing.T) {
+	t.Helper()
+	s := &worktreeRootState
+	s.mu.Lock()
+	saved := s.set
+	s.set = rootOverride{}
+	s.mu.Unlock()
+	t.Cleanup(func() {
+		s.mu.Lock()
+		s.set = saved
+		s.mu.Unlock()
+	})
 }
 
 // samePrefixRunID is a run id other than id sharing its first eight chars.
@@ -68,6 +93,110 @@ func TestWorktreeDirMapping(t *testing.T) {
 		if got := worktreeDir(project, key); got != filepath.Join(root, want) {
 			t.Errorf("worktreeDir(%s) = %s, want %s", key, got, filepath.Join(root, want))
 		}
+	}
+}
+
+func TestNewTreesGoUnderTheScratchRoot(t *testing.T) {
+	useDefaultRoots(t)
+	cache := t.TempDir()
+	t.Cleanup(wavebase.UseScratchRootForTest(filepath.Join(cache, "arc-work")))
+	legacy := useLegacyRoot(t)
+	root := filepath.Join(cache, "arc-work", "wt")
+	if got := WorktreeRoots(); !slices.Equal(got, []string{root, legacy}) {
+		t.Fatalf("WorktreeRoots = %v, want %v", got, []string{root, legacy})
+	}
+	id := uuid.NewString()
+	want := filepath.Join(root, id[:runPrefixLen]+"-t-1")
+	if got, err := claimWorktreeDir(t.TempDir(), id+"-t-1"); err != nil || got != want {
+		t.Fatalf("claimWorktreeDir = %s, %v; want %s", got, err, want)
+	}
+	if got := worktreeDir(t.TempDir(), id+"-t-1"); got != want {
+		t.Fatalf("worktreeDir = %s, want %s", got, want)
+	}
+	if readMarker(t, root, id) != id {
+		t.Fatal("the claim writes its marker under the new root")
+	}
+}
+
+// overrides nest: each restore puts back the pair it found
+func TestWorktreeRootOverridesUnwindInReverse(t *testing.T) {
+	a, b, legacy := t.TempDir(), t.TempDir(), t.TempDir()
+	restoreA := UseWorktreeRootForTest(a)
+	restoreLegacy := UseLegacyWorktreeRootForTest(legacy)
+	restoreB := UseWorktreeRootForTest(b)
+	if got := WorktreeRoots(); !slices.Equal(got, []string{b}) {
+		t.Fatalf("a later root override turns the legacy root off, got %v", got)
+	}
+	restoreB()
+	if got := WorktreeRoots(); !slices.Equal(got, []string{a, legacy}) {
+		t.Fatalf("after one restore, roots = %v, want %v", got, []string{a, legacy})
+	}
+	restoreLegacy()
+	restoreA()
+}
+
+// a tree made under the legacy root before the move stays there for its run; a new lane of the run does not
+func TestWorktreeDirResolvesALegacyRootTree(t *testing.T) {
+	root, legacy := useRoot(t), useLegacyRoot(t)
+	project := t.TempDir()
+	id := uuid.NewString()
+	old := leftTree(t, legacy, id+"-t-1", true)
+	if got := worktreeDir(project, id+"-t-1"); got != old {
+		t.Fatalf("worktreeDir = %s, want the legacy root's %s", got, old)
+	}
+	if got, err := claimWorktreeDir(project, id+"-t-1"); err != nil || got != old {
+		t.Fatalf("claimWorktreeDir = %s, %v; want the legacy root's %s", got, err, old)
+	}
+	assertNoMarker(t, root, id)
+	lane := filepath.Join(root, id[:runPrefixLen]+"-t-2")
+	if got, err := claimWorktreeDir(project, id+"-t-2"); err != nil || got != lane {
+		t.Fatalf("a new lane claims %s, %v; want %s", got, err, lane)
+	}
+	if got := worktreeDir(project, id+"-t-2"); got != lane {
+		t.Fatalf("a new lane resolves to %s, want %s", got, lane)
+	}
+
+	// another run holds the prefix under the legacy root, so this one's tree there has its full key
+	id2 := uuid.NewString()
+	if err := claimRunPrefix(legacy, samePrefixRunID(id2)); err != nil {
+		t.Fatal(err)
+	}
+	full := leftTree(t, legacy, id2+"-t-1", true)
+	if full != filepath.Join(legacy, id2+"-t-1") {
+		t.Fatalf("the fixture's tree is %s, want the full-key name", full)
+	}
+	if got := worktreeDir(project, id2+"-t-1"); got != full {
+		t.Fatalf("worktreeDir = %s, want the full-key %s", got, full)
+	}
+	if got, err := claimWorktreeDir(project, id2+"-t-1"); err != nil || got != full {
+		t.Fatalf("claimWorktreeDir = %s, %v; want the full-key %s", got, err, full)
+	}
+}
+
+// a run in flight at the move keeps its fresh paths and its leftovers under the legacy root
+func TestLegacyRootLaneTreesFreshPathAndLeftovers(t *testing.T) {
+	ctx := context.Background()
+	project := newGitRepo(t)
+	legacy := useLegacyRoot(t)
+	id := uuid.NewString()
+	held := leftTree(t, legacy, id+"-t-1", false)
+	if got, err := claimLaneTreeDir(project, id+"-t-1"); err != nil || got != held+".1" {
+		t.Fatalf("claimLaneTreeDir = %s, %v; want %s beside the held base", got, err, held+".1")
+	}
+
+	// t-2's base was removed, its fresh path left behind
+	stray := filepath.Join(legacy, id[:runPrefixLen]+"-t-2.1")
+	if err := os.MkdirAll(stray, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := laneLeftovers(ctx, project, id+"-t-2"); !slices.Equal(got, []string{stray}) {
+		t.Fatalf("leftovers = %v, want %v", got, []string{stray})
+	}
+	if err := removeLeftovers(ctx, project, id+"-t-2"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(stray) {
+		t.Fatalf("%s was not removed", stray)
 	}
 }
 
@@ -381,15 +510,17 @@ func exists(path string) bool {
 }
 
 func TestSweepWorktreeRootClearsAFinishedRunsUnregisteredFolders(t *testing.T) {
-	root := useRoot(t)
+	roots := []string{useRoot(t), useLegacyRoot(t)}
 	for _, status := range []string{jarvis.RunStatus_Done, jarvis.RunStatus_Cancelled} {
-		id := storedRun(t, status)
-		landing, lane := leftTree(t, root, id, false), leftTree(t, root, id+"-t-2", false)
-		SweepWorktreeRoot(context.Background())
-		if exists(landing) || exists(lane) {
-			t.Fatalf("%s run: its folders with no .git should be gone", status)
+		for _, root := range roots {
+			id := storedRun(t, status)
+			landing, lane := leftTree(t, root, id, false), leftTree(t, root, id+"-t-2", false)
+			SweepWorktreeRoot(context.Background())
+			if exists(landing) || exists(lane) {
+				t.Fatalf("%s run under %s: its folders with no .git should be gone", status, root)
+			}
+			assertNoMarker(t, root, id)
 		}
-		assertNoMarker(t, root, id)
 	}
 }
 
@@ -410,14 +541,15 @@ func TestSweepWorktreeRootKeeps(t *testing.T) {
 	}
 	for name, arrange := range cases {
 		t.Run(name, func(t *testing.T) {
-			root := useRoot(t)
-			dir, id := arrange(t, root)
-			SweepWorktreeRoot(context.Background())
-			if !exists(dir) {
-				t.Fatalf("%s was removed", dir)
-			}
-			if got := readMarker(t, root, id); got != id {
-				t.Fatalf("marker = %q, want %q", got, id)
+			for _, root := range []string{useRoot(t), useLegacyRoot(t)} {
+				dir, id := arrange(t, root)
+				SweepWorktreeRoot(context.Background())
+				if !exists(dir) {
+					t.Fatalf("%s was removed", dir)
+				}
+				if got := readMarker(t, root, id); got != id {
+					t.Fatalf("marker = %q, want %q", got, id)
+				}
 			}
 		})
 	}
