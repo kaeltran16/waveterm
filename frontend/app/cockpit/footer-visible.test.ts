@@ -200,12 +200,19 @@ describe("agent canvas mode chips", () => {
             "↑↓ move",
             "d rail",
             "f full",
-            "F11 full",
             "c canvas",
             "esc back",
             "Ctrl:Tab cycle",
             ...globals(),
         ]);
+    });
+
+    it("offers F11 full only in the terminal, where f does not fire", () => {
+        const inTerm = visibleHints(term, real, SURFACE_HINTS.agent!, GLOBAL_HINTS).map(
+            (c) => `${c.glyph ?? c.keys} ${c.label}`
+        );
+        expect(inTerm).toContain("F11 full");
+        expect(inTerm).not.toContain("f full");
     });
 
     it("offers i type after move once the agent's xterm is drawn", () => {
@@ -283,6 +290,20 @@ describe("change chip", () => {
         expect(labels()).toContain("change");
         openWorkspaceTab("r1", { kind: "canvas" });
         expect(labels()).not.toContain("change");
+    });
+
+    it("the Canvas tab's Mockups list offers its Enter as open", () => {
+        globalStore.set(viewModeAtom("r1"), "rendered");
+        attachCanvas("r1", { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
+        updateCanvas("r1", (s) => ({
+            ...s,
+            status: "ready",
+            boards: [{ name: "Main.dc.html", x: 0, y: 0, w: 1440, h: 900 }],
+        }));
+        openWorkspaceTab("r1", { kind: "canvas" });
+        const chips = visibleHints(rest, real, SURFACE_HINTS.agent!, []).map((c) => `${c.glyph ?? c.keys} ${c.label}`);
+        detachCanvas("r1");
+        expect(chips).toContain("⏎ open");
     });
 
     it("hides with no pane, and in the Terminal view", () => {

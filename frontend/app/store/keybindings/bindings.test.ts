@@ -2873,6 +2873,14 @@ describe("Agent keys, stepping and toggles", () => {
                 });
             });
 
+            it("Enter opens the window on the selected board without marking", () => {
+                const { claiming, find } = withList();
+                press(claiming, find, "j");
+                press(claiming, find, "Enter");
+                expect(globalStore.get(canvasWindowAtom)).toBe("r");
+                expect(getCanvas("r")).toMatchObject({ board: "States.dc.html", all: false, marking: false });
+            });
+
             it("m opens the window even with marking left on from the Terminal view's canvas", () => {
                 const { claiming, find } = withList();
                 setMarking("r", true);

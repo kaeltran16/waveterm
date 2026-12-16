@@ -86,6 +86,7 @@ const PANE_HINTS: FooterHint[] = [
 
 // a tab's keys travel with the tab, so its chip shows on each host that draws it, with the keyboard on the pane
 const CHANGES_HINT: FooterHint = { ids: ["agent:changes-next", "agent:changes-prev"], glyph: "⇧N/⇧P", label: "change" };
+const MOCKUP_OPEN_HINT: FooterHint = { ids: ["agent:canvas-list-open"], glyph: "⏎", label: "open" };
 
 // the plain master-detail lists' cursor (listnav.ts)
 const LIST_HINTS: FooterHint[] = [
@@ -121,8 +122,10 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["agent:toggle-rail"], glyph: "d", label: "rail" },
         ...PANE_HINTS, // Rendered, with workspace tabs open
         CHANGES_HINT,
+        MOCKUP_OPEN_HINT,
         { ids: ["agent:fullscreen"], glyph: "f", label: "full" },
-        { ids: ["agent:fullscreen-chord"], keys: "F11", label: "full" }, // reachable in the terminal
+        // where f does not fire (the terminal, a field); naming agent:fullscreen skips it once "f full" shows
+        { ids: ["agent:fullscreen-chord", "agent:fullscreen"], keys: "F11", label: "full" },
         { ids: ["agent:canvas-open"], glyph: "c", label: "canvas" }, // terminal mode with a canvas
         { ids: ["agent:brainstorm-open"], glyph: "b", label: "brainstorm" }, // terminal mode with a brainstorm
         { ids: ["agent:judge-open"], glyph: "⇧J", label: "judge" }, // with a judge not shown
@@ -166,6 +169,7 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["cockpit:zoom-open"], keys: "Shift:Enter", label: "open" },
         ...PANE_HINTS,
         CHANGES_HINT,
+        MOCKUP_OPEN_HINT,
         PAGE_HINT,
     ],
     jarvis: [

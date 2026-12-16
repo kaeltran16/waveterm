@@ -8,7 +8,14 @@
 
 export const NAV_NARROW_WINDOW_PX = 900;
 
-export function navRailCollapsed(windowWidth: number): boolean {
-    // a width of 0 is the unmeasured first frame, not the narrowest possible window
-    return windowWidth > 0 && windowWidth < NAV_NARROW_WINDOW_PX;
+// the labelled rail's ten items with its padding (677.5px measured in the app): a shorter rail draws Settings under the
+// hints footer, while the icon-only rail fits
+export const NAV_LABELLED_HEIGHT_PX = 680;
+
+// railHeight is the rail's own measured height (between the app bar and the hints footer), not the window's
+export function navRailCollapsed(windowWidth: number, railHeight: number): boolean {
+    // 0 is the unmeasured first frame, not the smallest possible window
+    const narrow = windowWidth > 0 && windowWidth < NAV_NARROW_WINDOW_PX;
+    const short = railHeight > 0 && railHeight < NAV_LABELLED_HEIGHT_PX;
+    return narrow || short;
 }

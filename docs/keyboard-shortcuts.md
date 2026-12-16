@@ -133,6 +133,7 @@ it to the left side.
 | Brainstorm | `1`…`9`, `o`, `Esc`, review keys | See [Brainstorm](#brainstorm) |
 | Initiative (holding the agent's kickoff) | `1`…`9` | While the kickoff asks a question: focus the answer with that number; `Enter` sends it |
 | Mockups (the Canvas tab) | `j` / `k` (or `↓` / `↑`) | Move the selection among the mockups |
+| Mockups (the Canvas tab) | `Enter` | Open the canvas window on the selected mockup |
 | Mockups (the Canvas tab) | `m` | Open the canvas window on the selected mockup with marking on |
 | Note | `e` | Edit the open note (the reading view's Edit button does the same) |
 | Note, editing | `e` | With the keyboard on the pane, outside the fields (after `Shift`+`Esc`, or coming back to the agent): type again, the caret back where it left its field, else in the body |
@@ -182,7 +183,7 @@ between agents; `d`, `f`, `F11` and `Esc` do not do their usual jobs.
 ### Canvas window
 
 The canvas window opens over the Rendered view on one mockup (from a brainstorm's chips, a Mockups tab row, the
-transcript's Mockup card, `m` on the Mockups tab, or `o`). With a brainstorm question open its tabs are the answers
+transcript's Mockup card, `Enter` or `m` on the Mockups tab, or `o`). With a brainstorm question open its tabs are the answers
 and Every answer, the other mockups under one Other mockups tab; with none, every mockup. While it is open the agent
 and surface keys stand down under it.
 
