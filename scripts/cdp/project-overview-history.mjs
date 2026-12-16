@@ -38,8 +38,9 @@ const HLIB = `
 const hEval = (h, body) => pageEval(h, `${HLIB} ${body}`);
 
 // the run fixtures, built in the page against the project's own channel so opening one finds a sheet. Each is held
-// in the object store as loaded, so openTarget's load resolves; ListChannelRunsCommand answers them.
-export function installRuns(h, ctx, runs) {
+// in the object store as loaded, so openTarget's load resolves; ListChannelRunsCommand answers them. dags are held
+// beside them, by the bare id a run's dagoref names.
+export function installRuns(h, ctx, runs, dags = []) {
     return hEval(h, `
         const row = S.globalStore.get(ps.projectListAtom).find((r) => r.name === ${JSON.stringify(ctx.project)});
         const channel = row?.channel?.oid ?? "";
@@ -47,11 +48,12 @@ export function installRuns(h, ctx, runs) {
             otype: "run", oid: r.id, version: 1, meta: {}, workspaceid: "", projectpath: ${JSON.stringify(ctx.dir)},
             phases: [], status: "done", channeloid: channel, ...r,
         }));
-        for (const r of runs) {
-            const wov = WOS.getWaveObjectValue("run:" + r.oid);
+        for (const obj of [...runs, ...${JSON.stringify(dags)}]) {
+            const oref = obj.otype + ":" + obj.oid;
+            const wov = WOS.getWaveObjectValue(oref);
             wov.pendingPromise = null;
-            S.globalStore.set(wov.dataAtom, { value: r, loading: false, error: false });
-            (window.__historyHeldRuns ??= new Set()).add("run:" + r.oid);
+            S.globalStore.set(wov.dataAtom, { value: obj, loading: false, error: false });
+            (window.__historyHeldRuns ??= new Set()).add(oref);
         }
         RpcApi.ListChannelRunsCommand = async (_client, data) => {
             window.__historyRunsAsked = data;
@@ -131,21 +133,29 @@ export async function steps(h, ctx) {
         // a finished run's lead has no tile (leadHasTile)
         { id: randomUUID(), goal: "History cockpit run", createdts: now - 3 * 60 * MIN, mode: "orchestrator", status: "executing" },
         { id: randomUUID(), goal: "History cancelled run", createdts: now - 2 * DAY, status: "cancelled" },
+        // its plan is done and its lead has not completed it
+        { id: randomUUID(), goal: "History wrapping run", createdts: now - 4 * 60 * MIN, mode: "orchestrator", status: "executing", dagoref: randomUUID() },
     ];
-    const [nested, cockpit, cancelled] = runs;
+    const [nested, cockpit, cancelled, wrapping] = runs;
+    const wrappingDag = {
+        otype: "dag", oid: wrapping.dagoref, version: 1, meta: {}, runid: wrapping.id, channelid: "", title: "History wrapping run",
+        parallelism: 1, failures: 0, createdts: wrapping.createdts, status: "done", mergerequired: true,
+        tasks: [{ id: "t-1", label: "One", state: "done", merged: true }, { id: "t-2", label: "Two", state: "skipped" }],
+        final: { state: "passed", round: 1 },
+    };
     try {
         await installSessions(h, sessions);
-        const channel = await installRuns(h, ctx, runs);
+        const channel = await installRuns(h, ctx, runs, [wrappingDag]);
         await reopen(h, ctx);
         await settled(h);
 
-        // Main board: newest first, a run nested under its origin, a top-level cockpit run, a cancelled run's warn
+        // Main board: newest first, a run nested under its origin, a top-level cockpit run, each run's word in its line
         const main = await hEval(h, `
             return {
                 head: head(),
                 rows: rowKeys(),
                 cancelledLine: flat(region().querySelector('[data-history-run="${cancelled.id}"]')),
-                warnClass: region().querySelector('[data-history-run="${cancelled.id}"] .text-warning')?.textContent ?? null,
+                wrappingLine: flat(region().querySelector('[data-history-run="${wrapping.id}"]')),
                 nestedLine: flat(region().querySelector('[data-history-run="${nested.id}"]')),
                 sessionLine: flat(region().querySelector('[data-history-session="claude:${recent.id}"]')),
                 link: flat([...region().querySelectorAll("button")].pop()),
@@ -158,22 +168,28 @@ export async function steps(h, ctx) {
             `s:claude:${origin.id}`,
             `nested:${nested.id}`,
             `run:${cockpit.id}`,
+            `run:${wrapping.id}`,
             `s:pi:${older.id}`,
             `run:${cancelled.id}`,
         ];
         step(
-            "Main board, history: sessions newest first, a run nested under its origin, a top-level run, a cancelled warn",
+            "Main board, history: sessions newest first, a run nested under its origin, a top-level run, each run's line its word",
             channel === true &&
                 main?.head === "History | 3 sessions | last 30 days" &&
                 JSON.stringify(main.rows) === JSON.stringify(wantRows) &&
-                main.warnClass === " · cancelled" &&
                 // a cancelled run with no dag names the cancel once
                 main.cancelledLine.includes("run · cancelled") &&
                 !main.cancelledLine.includes("cancelled · cancelled") &&
-                main.nestedLine.includes("run · merged") &&
+                main.nestedLine.includes("run · landed") &&
                 main.sessionLine.includes("claude · 9m · 1k tokens") &&
                 main.link === "older sessions in Sessions ↗",
             { channel, ...main, wantRows }
+        );
+
+        step(
+            "Main board, history: a run whose plan is done and whose lead has not completed it reads lead wrapping up, with its count",
+            main?.wrappingLine?.includes("run · lead wrapping up · 2/2 tasks") === true,
+            { line: main?.wrappingLine }
         );
 
         const windowStart = now - 30 * DAY;

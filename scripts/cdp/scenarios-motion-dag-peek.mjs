@@ -308,12 +308,12 @@ export const motionDagPeek = {
             fields: { status: "finalizing", final: { state: "verifying", round: 1, startedts: Date.now() } },
             ahead: PAGE_DAG_AHEAD,
         });
-        const finalizing = await polishWaitFor(h, `(document.querySelector('${PILL}')?.textContent ?? "").trim() === "finalizing"`, 4000);
+        const finalizing = await polishWaitFor(h, `(document.querySelector('${PILL}')?.textContent ?? "").trim() === "verifying"`, 4000);
         await polishNap(FLASH_MS);
         const flash = await stop(h, "flash");
         const washed = (flash?.frames ?? []).filter((f) => f.flash && f.anim === "changeFlash").length;
         rec(
-            "7. the dag turning finalizing plays the change flash on the status pill once, and it ends",
+            "7. the run turning verifying plays the change flash on the status pill once, and it ends",
             injected === "ok" && finalizing && washed > 0 && flash.settled?.flash === false,
             { injected, finalizing, washed, settled: flash?.settled }
         );
@@ -351,7 +351,7 @@ export const motionDagPeek = {
         await polishNap(300);
         await start(h, "rflash", PILL);
         const undone = await undoPageDag(h, ctx.runId);
-        const running = await polishWaitFor(h, `(document.querySelector('${PILL}')?.textContent ?? "").trim() !== "finalizing"`, 4000);
+        const running = await polishWaitFor(h, `(document.querySelector('${PILL}')?.textContent ?? "").trim() !== "verifying"`, 4000);
         await polishNap(SETTLE_MS);
         const rflash = await stop(h, "rflash");
         const flashFrames = (rflash?.frames ?? []).filter((f) => f.flash);

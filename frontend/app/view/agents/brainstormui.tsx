@@ -1142,9 +1142,9 @@ export function JudgingMain({
                 <div
                     data-brainstorm-judge-status
                     aria-live="polite"
-                    className="flex items-center gap-[12px] rounded-[10px] border border-edge-faint bg-surface px-[16px] py-[11px] text-[13px] font-semibold text-success"
+                    className="flex items-center gap-[12px] rounded-[10px] border border-edge-faint bg-surface px-[16px] py-[11px] text-[13px] font-semibold text-working"
                 >
-                    <span className={cn(SMALL_DOT, "pulse-dot bg-success")} />
+                    <span className={cn(SMALL_DOT, "pulse-dot bg-working")} />
                     {f.working}
                 </div>
                 <SharedBoards shared={shared} heading={true} />
@@ -1428,8 +1428,8 @@ export function WorkingMain({
             <Track segments={questionTrack(f)} />
             <MainBody>
                 <div className={cn("flex flex-col", narrow ? "gap-[10px]" : "gap-[14px]")}>
-                    <span className="flex items-center gap-[8px] text-[13px] font-semibold text-success">
-                        <span className={cn(SMALL_DOT, "pulse-dot bg-success")} />
+                    <span className="flex items-center gap-[8px] text-[13px] font-semibold text-working">
+                        <span data-brainstorm-working-mark className={cn(SMALL_DOT, "pulse-dot bg-working")} />
                         Working
                     </span>
                     <p

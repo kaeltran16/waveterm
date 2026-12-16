@@ -15,6 +15,7 @@ import {
     judgeResultOf,
     LEAD_ASK_DEADLINE_MS,
     planPassedInGap,
+    settledTasks,
     WAIT_FOLD_MIN_MS,
     waitedSummary,
     wakeEvents,
@@ -431,7 +432,7 @@ describe("waitedSummary", () => {
 
     it("summarises the run's events in the gap only", () => {
         const s = waitedSummary(LEAD, T, 38 * 60_000, events)!;
-        expect(s).toMatchObject({ gapMs: 38 * 60_000, landed: 2, finalRuns: 1, failed: 0 });
+        expect(s).toMatchObject({ gapMs: 38 * 60_000, merged: 2, finalRuns: 1, failed: 0 });
         expect(s.events.map((e) => e.kind)).toEqual(["task-merged", "task-merged", "final-ended"]);
         expect(waitedSummary(LEAD, T, 2 * 60_000, events)!.events).toHaveLength(0);
     });
@@ -446,6 +447,25 @@ describe("waitedSummary", () => {
         expect(
             planPassedInGap(LEAD, T, 120_000, [ev("plan-reviewed", T - 60_000, { state: "failed", round: 1 })])
         ).toBeNull();
+    });
+});
+
+describe("settledTasks", () => {
+    const tasks = (...merged: (boolean | undefined)[]) =>
+        merged.map((m, i) => ({ id: `t-${i + 1}`, state: "done", merged: m }));
+
+    it("counts merged tasks of a run that merges, with a skipped one settled", () => {
+        const run = { mergerequired: true, tasks: [...tasks(true, false), { id: "t-3", state: "skipped" }] };
+        expect(settledTasks(run)).toEqual({ settled: 2, total: 3, word: "merged" });
+    });
+
+    it("counts done tasks, and says done, where the record marks no merge", () => {
+        expect(settledTasks({ tasks: tasks(undefined, undefined) })).toEqual({ settled: 2, total: 2, word: "done" });
+    });
+
+    it("says nothing of a run with no tasks, or none loaded", () => {
+        expect(settledTasks({ tasks: [] })).toBeNull();
+        expect(settledTasks(undefined)).toBeNull();
     });
 });
 

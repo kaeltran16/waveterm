@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The brainstorm's Run step: the design handed over and where the run it started stands, read from the run
-// itself. Once the run merged with its final check passed, Close deletes the brainstorm's scaffolding.
+// itself. Once the run landed with its final check passed, Close deletes the brainstorm's scaffolding.
 
 import { DrawCheck } from "@/app/element/drawcheck";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -13,7 +13,7 @@ import { cn } from "@/util/util";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { decisionParts, partGist, type BrainstormFile, type BrainstormPart, type PartState } from "./brainstormmodel";
-import { closeTargets, runStepView, shortRunId, type RunStepState, type RunStepView } from "./brainstormrunmodel";
+import { closeTargets, runStepView, shortRunId, type RunStepView } from "./brainstormrunmodel";
 import { brainstormAtom, shownBrainstormFile, type BrainstormState } from "./brainstormstore";
 import {
     BS_RAIL,
@@ -33,6 +33,7 @@ import { CANVAS_BTN, CANVAS_PRIMARY_BTN } from "./canvaspane";
 import { closeDetail, recordClose } from "./renderedbsrunmodel";
 import { runInfoAtom, useRunInfo } from "./runlineagestore";
 import { RunSection, useRunAsks } from "./runrailsections";
+import type { WordTone } from "./statuswords";
 
 const PART_DOT: Record<PartState, string> = {
     yours: DOT_YOURS,
@@ -41,13 +42,12 @@ const PART_DOT: Record<PartState, string> = {
     open: DOT_OPEN,
 };
 
-const STATE_DOT: Partial<Record<RunStepState, string>> = {
-    "final-failed": "bg-error",
-    held: "bg-error",
-    cancelled: "bg-error",
-    missing: "bg-error",
-    unverified: "bg-warning",
-    loading: "bg-muted",
+const TONE_DOT: Record<WordTone, string> = {
+    working: "bg-working",
+    warning: "bg-warning",
+    error: "bg-error",
+    success: "bg-success",
+    muted: "bg-muted",
 };
 
 // os.RemoveAll already treats a missing path as removed; this covers a server that reports it instead
@@ -70,7 +70,7 @@ export function RunStep({
     const view = runStepView(runId, run, loaded);
     return (
         <>
-            <Toolbar topic={s.topic} f={f} progress={false} merged={view.merged} />
+            <Toolbar topic={s.topic} f={f} progress={false} merged={view.landed} />
             <StaleBanner s={s} />
             <div className={BS_SPLIT}>
                 <div
@@ -93,7 +93,7 @@ export function RunStep({
                                 onClick={() => void openTarget(model, { kind: "run", runId })}
                                 className={cn(
                                     "flex-none whitespace-nowrap",
-                                    view.merged ? CANVAS_BTN : CANVAS_PRIMARY_BTN
+                                    view.landed ? CANVAS_BTN : CANVAS_PRIMARY_BTN
                                 )}
                             >
                                 Open run {shortRunId(runId)}
@@ -101,7 +101,7 @@ export function RunStep({
                         ) : null}
                     </div>
                     <StateCard agent={agent} s={s} f={f} runId={runId} view={view} />
-                    <HandedOver f={f} caption={!view.merged} />
+                    <HandedOver f={f} caption={!view.landed} />
                 </div>
                 {run != null ? (
                     <aside
@@ -137,16 +137,16 @@ function StateCard({
             data-brainstorm-run-card
             className={cn(
                 "mx-[14px] flex gap-[12px] rounded-[8px] border border-edge-mid bg-surface-raised",
-                view.merged ? "items-center px-[16px] py-[14px]" : "items-start px-[14px] py-[12px]"
+                view.landed ? "items-center px-[16px] py-[14px]" : "items-start px-[14px] py-[12px]"
             )}
         >
-            {/* drawn when the run merges while shown; a run read as already merged mounts it drawn */}
+            {/* drawn when the run lands while shown; a run read as already landed mounts it drawn */}
             {view.state !== "loading" ? (
-                <DrawCheck done={view.merged} className="mt-[3px] h-[13px] w-[13px] flex-none text-success" />
+                <DrawCheck done={view.landed} className="mt-[3px] h-[13px] w-[13px] flex-none text-success" />
             ) : null}
-            {!view.merged ? <span className={cn(DOT, "mt-[5px]", STATE_DOT[view.state] ?? "bg-accent")} /> : null}
+            {!view.landed ? <span className={cn(DOT, "mt-[5px]", TONE_DOT[view.tone])} /> : null}
             <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
-                <span className={cn("font-semibold text-primary", view.merged ? "text-[14px]" : "text-[13.5px]")}>
+                <span className={cn("font-semibold text-primary", view.landed ? "text-[14px]" : "text-[13.5px]")}>
                     {view.headline}
                 </span>
                 {detail ? <span className="text-[13px] leading-[1.5] text-ink-mid">{detail}</span> : null}
@@ -197,7 +197,7 @@ function CloseButton({
 export async function closeBrainstorm(agentId: string, runId: string): Promise<void> {
     const read = globalStore.get(runInfoAtom(runId));
     if (!runStepView(runId, read.run, read.loaded).canClose) {
-        throw new Error("The run is no longer merged with its final check passed, so the brainstorm stays.");
+        throw new Error("The run is no longer landed with its final check passed, so the brainstorm stays.");
     }
     const s = globalStore.get(brainstormAtom(agentId));
     const f = s != null ? shownBrainstormFile(s) : null;

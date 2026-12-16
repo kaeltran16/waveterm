@@ -11,13 +11,22 @@ const LANDED_ID = "95585dce-1111-4222-8333-444455556666";
 function tasks(done: number, total: number): TaskNode[] {
     return Array.from(
         { length: total },
-        (_, i) => ({ id: `t-${i + 1}`, state: i < done ? "done" : "running" }) as TaskNode
+        (_, i) => ({ id: `t-${i + 1}`, state: i < done ? "done" : "running", merged: i < done }) as TaskNode
     );
 }
 
 function runOf(
     runId: string,
-    opts: { done: number; total: number; final?: FinalStage; land?: RunLand; status?: string }
+    opts: {
+        done: number;
+        total: number;
+        final?: FinalStage;
+        land?: RunLand;
+        status?: string;
+        dagStatus?: string;
+        planreview?: PlanReviewStage;
+        stopped?: RunInfo["stopped"];
+    }
 ): RunInfo {
     return {
         runId,
@@ -28,12 +37,14 @@ function runOf(
         landPath: `C:\\land\\${runId}`,
         base: "main",
         land: opts.land,
+        stopped: opts.stopped,
         dag: {
             oid: "dag",
             runid: runId,
-            status: "executing",
+            status: opts.dagStatus ?? "running",
             tasks: tasks(opts.done, opts.total),
             final: opts.final,
+            planreview: opts.planreview,
         } as TaskGroup,
     };
 }
@@ -45,20 +56,20 @@ describe("runStepView", () => {
         expect(v.state).toBe("final-failed");
         expect(v.headline).toBe("The run built every task, but its final check failed");
         expect(v.detail).toBe(
-            "All 10 tasks landed on wave/9c6eb723-1111-4222-8333-444455556666. The final check failed in round 2, so nothing has merged into main yet. The run shows what failed and reruns the check."
+            "All 10 tasks merged into wave/9c6eb723-1111-4222-8333-444455556666. The final check failed in round 2, so nothing has landed on main yet. The run shows what failed and reruns the check."
         );
         expect(v.tree).toBe("final failed");
-        expect(v.merged).toBe(false);
+        expect(v.landed).toBe(false);
         expect(v.canClose).toBe(false);
         expect(v.round).toBe(2);
         expect({ done: v.done, total: v.total }).toEqual({ done: 10, total: 10 });
     });
 
-    it("says how many tasks landed when a failed final came before all of them did", () => {
+    it("says how many tasks merged when a failed final came before all of them did", () => {
         const run = runOf(BLOCKED_ID, { done: 9, total: 10, final: { state: "failed", round: 1 } });
         const v = runStepView(BLOCKED_ID, run, true);
         expect(v.headline).toBe("The run’s final check failed");
-        expect(v.detail.startsWith(`9 of 10 tasks landed on wave/${BLOCKED_ID}.`)).toBe(true);
+        expect(v.detail.startsWith(`9 of 10 tasks merged into wave/${BLOCKED_ID}.`)).toBe(true);
     });
 
     it("reads the final from the digest when the dag carries none", () => {
@@ -67,7 +78,7 @@ describe("runStepView", () => {
         expect(runStepView(BLOCKED_ID, run, true)).toMatchObject({ state: "final-failed", round: 3 });
     });
 
-    it("reads 95585dce, landed at a sha with its final passed, as merged and closable", () => {
+    it("reads 95585dce, landed at a sha with its final passed, as landed and closable", () => {
         const run = runOf(LANDED_ID, {
             done: 11,
             total: 11,
@@ -76,16 +87,16 @@ describe("runStepView", () => {
             land: { state: "landed", commit: "7867142f00d" },
         });
         const v = runStepView(LANDED_ID, run, true);
-        expect(v.state).toBe("merged");
-        expect(v.headline).toBe("Built and merged into main at 7867142");
+        expect(v.state).toBe("landed");
+        expect(v.headline).toBe("Built and landed on main at 7867142");
         expect(v.sha).toBe("7867142");
-        expect(v.merged).toBe(true);
+        expect(v.landed).toBe(true);
         expect(v.canClose).toBe(true);
         expect(v.closeOff).toBeNull();
-        expect(v.tree).toBe("merged");
+        expect(v.tree).toBe("landed");
     });
 
-    it("keeps the brainstorm when the run merged but its final is unverified", () => {
+    it("keeps the brainstorm when the run landed but its final is unverified", () => {
         const run = runOf(LANDED_ID, {
             done: 11,
             total: 11,
@@ -94,16 +105,16 @@ describe("runStepView", () => {
             land: { state: "landed", commit: "7867142f00d" },
         });
         const v = runStepView(LANDED_ID, run, true);
-        expect(v.state).toBe("merged");
-        expect(v.merged).toBe(true);
+        expect(v.state).toBe("landed");
+        expect(v.landed).toBe(true);
         expect(v.canClose).toBe(false);
         expect(v.closeOff).toMatch(/could not verify/);
     });
 
-    it("never reads merged from a passed final alone: the land decides", () => {
+    it("never reads landed from a passed final alone: the land decides", () => {
         const run = runOf(LANDED_ID, { done: 11, total: 11, status: "done", final: { state: "passed", round: 1 } });
         const v = runStepView(LANDED_ID, run, true);
-        expect(v.merged).toBe(false);
+        expect(v.landed).toBe(false);
         expect(v.canClose).toBe(false);
     });
 
@@ -112,12 +123,13 @@ describe("runStepView", () => {
             ...runOf(LANDED_ID, {
                 done: 1,
                 total: 1,
+                status: "done",
                 land: { state: "landed", commit: "abcdef123" },
                 final: { state: "passed", round: 1 },
             }),
             base: undefined,
         };
-        expect(runStepView(LANDED_ID, run, true).headline).toBe("Built and merged into its base at abcdef1");
+        expect(runStepView(LANDED_ID, run, true).headline).toBe("Built and landed on its base at abcdef1");
     });
 
     it("reads a run Arc has loaded and cannot find as missing", () => {
@@ -141,16 +153,85 @@ describe("runStepView", () => {
         expect(v.canClose).toBe(false);
     });
 
-    it("names the other states in the tree", () => {
-        const at = (opts: Parameters<typeof runOf>[1]) => runStepView(BLOCKED_ID, runOf(BLOCKED_ID, opts), true);
-        expect(at({ done: 3, total: 10 }).tree).toBe("building 3/10");
-        expect(at({ done: 10, total: 10, final: { state: "checking", round: 1 } }).tree).toBe("final check");
-        expect(at({ done: 10, total: 10, land: { state: "held", reason: "the checkout is dirty" } }).tree).toBe(
-            "land held"
-        );
-        expect(at({ done: 10, total: 10, land: { state: "pending" } }).tree).toBe("landing");
-        expect(at({ done: 3, total: 10, status: "cancelled" }).tree).toBe("cancelled");
-        expect(at({ done: 0, total: 0, status: "planning" }).tree).toBe("planning");
+    type Opts = Parameters<typeof runOf>[1];
+    const built = { done: 10, total: 10 };
+    const passed: FinalStage = { state: "passed", round: 1 };
+    it.each<[string, Opts, string, string]>([
+        [
+            "a plan under review",
+            { done: 0, total: 10, dagStatus: "plan-review", planreview: { state: "reviewing", round: 1 } },
+            "reviewing plan",
+            "The run’s plan is under review",
+        ],
+        [
+            "a failed plan review",
+            { done: 0, total: 10, dagStatus: "plan-review", planreview: { state: "failed", round: 2 } },
+            "plan review failed",
+            "The run’s plan review failed",
+        ],
+        ["a run at work", { done: 3, total: 10 }, "running · 3/10 tasks", "The run is building: 3 of 10 tasks merged"],
+        [
+            "a blocked run",
+            { done: 3, total: 10, dagStatus: "blocked" },
+            "blocked · 3/10 tasks",
+            "The run is blocked: 3 of 10 tasks merged",
+        ],
+        [
+            "a stopped lead",
+            {
+                done: 3,
+                total: 10,
+                stopped: { who: "lead", word: "lead exited", returning: false, since: 1, wayBack: null, phaseIdx: 0 },
+            },
+            "lead exited",
+            "The run stopped: lead exited",
+        ],
+        [
+            "the final stage at work",
+            { ...built, dagStatus: "finalizing", final: { state: "checking", round: 1 } },
+            "verifying",
+            "Every task merged; the final check is running",
+        ],
+        [
+            "a lead wrapping up",
+            { ...built, dagStatus: "done", final: passed },
+            "lead wrapping up",
+            "The run passed its final check; its lead is wrapping up",
+        ],
+        [
+            "a land under way",
+            { ...built, status: "done", dagStatus: "done", final: passed, land: { state: "pending" } },
+            "landing",
+            "The run is landing on main",
+        ],
+        [
+            "a held land",
+            { ...built, status: "done", dagStatus: "done", land: { state: "held", reason: "the checkout is dirty" } },
+            "land held",
+            "The run is built, but its land on main is held",
+        ],
+        ["a run with nothing to merge", { ...built, status: "done", dagStatus: "done" }, "done", "The run is done"],
+        ["a failed run", { done: 3, total: 10, status: "failed" }, "failed", "The run failed"],
+        ["a cancelled run", { done: 3, total: 10, status: "cancelled" }, "cancelled", "The run was cancelled"],
+    ])("reads %s by the run's word, with a headline that agrees", (_, opts, tree, headline) => {
+        expect(runStepView(BLOCKED_ID, runOf(BLOCKED_ID, opts), true)).toMatchObject({ tree, headline });
+    });
+
+    it("reads a lead with no plan in as planning", () => {
+        const run = { ...runOf(BLOCKED_ID, { done: 0, total: 0 }), mode: "orchestrator", dag: undefined };
+        expect(runStepView(BLOCKED_ID, run, true)).toMatchObject({
+            state: "planning",
+            tree: "planning",
+            headline: "The run is planning",
+        });
+    });
+
+    it("says an unverified final in the headline while its lead wraps up", () => {
+        const opts = { ...built, dagStatus: "done", final: { state: "unverified", round: 1 } };
+        expect(runStepView(BLOCKED_ID, runOf(BLOCKED_ID, opts), true)).toMatchObject({
+            tree: "lead wrapping up",
+            headline: "The run’s final check could not verify everything",
+        });
     });
 });
 

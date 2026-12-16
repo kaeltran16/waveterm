@@ -13,12 +13,14 @@ import {
     BUILDER_CHECK_ROLE,
     MINI_JUDGE_ROLE,
     planReviewerOf,
+    runProgress,
     runTitle,
     stageLabel,
     unmetDeps,
 } from "./runlineage";
 import { runComplete } from "./runmodel";
-import type { LiveSession } from "./sessionsarchivestore";
+import { liveFieldsOf, sessionTitle, type LiveSession, type Standings } from "./sessionsarchivestore";
+import { runFacts, runWord, STANDING_WORDS, taskEndWord, type AgentStanding, type WordTone } from "./statuswords";
 
 export const LEAD_MEMBER = "lead";
 
@@ -121,11 +123,26 @@ export function memberSession(sessions: LiveSession[] | undefined): LiveSession 
     return sessions.find((s) => s.live) ?? sessions.find((s) => s.role !== "review") ?? sessions[0];
 }
 
-export type StatusKey = "running" | "asking" | "review" | "idle" | "pending" | "done" | "failed" | "muted";
+// turn is a wait of yours that asks nothing: an agent at its prompt, a run held for you
+export type StatusKey = "running" | "asking" | "turn" | "review" | "idle" | "pending" | "done" | "failed" | "muted";
 
 export interface Status {
     key: StatusKey;
     text: string;
+    // no pulse, whatever its key: nothing of it is at work
+    still?: boolean;
+}
+
+const STANDING_KEYS: Record<AgentStanding, StatusKey> = {
+    asking: "asking",
+    "your-turn": "turn",
+    watching: "idle",
+    working: "running",
+    idle: "idle",
+};
+
+function standingStatus(standing: AgentStanding): Status {
+    return { key: STANDING_KEYS[standing], text: STANDING_WORDS[standing].text };
 }
 
 const FAILED_TEXT: Record<string, string> = {
@@ -159,7 +176,7 @@ export function taskStatus(task: TaskNode, dag: TaskGroup | undefined, digest: D
         case "verifying":
             return { key: "review", text: "verifying" };
         case "done":
-            return { key: "done", text: task.merged ? "landed" : "done" };
+            return { key: "done", text: taskEndWord(task).text };
         case "pending":
         case "ready": {
             const waits = unmetDeps(dag, task) ?? [];
@@ -199,12 +216,12 @@ export interface RunView {
     live: boolean;
     // neither the run nor its dag is cancelled or done: only an open run has members that need you and an ask
     open: boolean;
-    // a finished run's text is empty: the card and the detail render its age from lastactivets
+    // the run's word; the card and the detail add an ended run's age, from lastactivets
     head: Status;
     // nothing left to happen: the plan done, the lead finished and the run landed (the Agents tree's green check)
     complete: boolean;
     segs: StatusKey[];
-    landed: number;
+    done: number;
     total: number;
     members: RunMember[];
     needs: RunMember[];
@@ -221,8 +238,6 @@ export interface RunViewInput {
     digest?: DagStatusDigest;
     // the run's project (runProject), "" until the run has loaded
     project?: string;
-    // the lead's roster agent, when live: whether it sits at its prompt
-    leadAtPrompt?: boolean;
 }
 
 function basename(path: string | undefined): string {
@@ -232,19 +247,9 @@ function basename(path: string | undefined): string {
 const sum = (list: LiveSession[] | undefined, f: (s: LiveSession) => number) =>
     (list ?? []).reduce((n, s) => n + f(s), 0);
 
-function leadStatus(input: RunViewInput): Status {
-    const lead = memberSession(input.group.lead);
+function leadStatus(lead: LiveSession | undefined): Status {
     if (lead?.live) {
-        if (lead.needsAttention) {
-            return { key: "asking", text: "asking" };
-        }
-        // without a dag the lead is still planning, so a prompt there is not idle
-        if (input.leadAtPrompt && input.dag != null) {
-            return runOpen(input.run, input.dag)
-                ? { key: "idle", text: "waiting on engine" }
-                : { key: "idle", text: "idle" };
-        }
-        return { key: "running", text: "working" };
+        return standingStatus(lead.standing);
     }
     return lead ? { key: "done", text: "done" } : { key: "pending", text: "no session" };
 }
@@ -285,49 +290,35 @@ function stageStatus(role: string, session: LiveSession | undefined, dag: TaskGr
 
 const ENDED_STATUSES = ["cancelled", "done"];
 
-function runCancelled(run: Run | undefined, dag: TaskGroup | undefined): boolean {
-    return run?.status === "cancelled" || dag?.status === "cancelled";
-}
-
 function runOpen(run: Run | undefined, dag: TaskGroup | undefined): boolean {
     return !ENDED_STATUSES.includes(run?.status) && !ENDED_STATUSES.includes(dag?.status);
 }
 
-// a cancelled run reads cancelled whatever its tasks were left at; an ended one asks nothing of you
-function headStatus(
-    members: RunMember[],
-    live: boolean,
-    dag: TaskGroup | undefined,
-    run: Run | undefined,
-    leadJudges: boolean
-): Status {
-    if (runCancelled(run, dag)) {
-        return { key: "muted", text: "cancelled" };
-    }
+const TONE_KEYS: Record<WordTone, StatusKey> = {
+    working: "running",
+    warning: "turn",
+    error: "failed",
+    success: "done",
+    muted: "muted",
+};
+
+// the run's word, then what of an open run asks you. Its mark pulses only while a session of it is live
+function headStatus(members: RunMember[], leadJudges: boolean, { group, run, dag, digest }: RunViewInput): Status {
+    // a run that has not loaded, or was deleted, has only its sessions to read
+    const word = runWord(run != null ? runFacts(run, dag, digest) : { dag, status: group.live ? undefined : "done" });
+    const still = group.live ? {} : { still: true };
     const count = (k: StatusKey) => members.filter((m) => m.status.key === k).length;
     if (runOpen(run, dag)) {
         const asking = count("asking");
         if (asking > 0) {
-            return { key: "asking", text: `${asking} asking` };
+            return { key: "asking", text: `${word.text} · ${asking} asking`, ...still };
         }
         const failed = leadJudges ? 0 : count("failed");
         if (failed > 0) {
-            return { key: "failed", text: `${failed} need${failed === 1 ? "s" : ""} you` };
+            return { key: "failed", text: `${word.text} · ${failed} need${failed === 1 ? "s" : ""} you`, ...still };
         }
     }
-    const running = members.filter(
-        (m) => m.key !== LEAD_MEMBER && (m.status.key === "running" || m.status.key === "review")
-    ).length;
-    if (running > 0) {
-        return { key: "running", text: `${running} running` };
-    }
-    if (live) {
-        if (!runOpen(run, dag)) {
-            return { key: "idle", text: "lead idle" };
-        }
-        return { key: "running", text: dag ? "working" : "planning" };
-    }
-    return { key: "done", text: "" };
+    return { key: TONE_KEYS[word.tone], text: word.text, ...still };
 }
 
 export function runView(input: RunViewInput): RunView {
@@ -340,7 +331,7 @@ export function runView(input: RunViewInput): RunView {
             key: LEAD_MEMBER,
             num: "",
             label: "Lead",
-            status: leadStatus(input),
+            status: leadStatus(lead),
             session: lead,
             tokens: sum(group.lead, (s) => s.tokenstotal),
             durationMs: sum(group.lead, (s) => s.durationms),
@@ -381,6 +372,7 @@ export function runView(input: RunViewInput): RunView {
             durationMs: sum(sessions, (s) => s.durationms),
         };
     });
+    const { done, total } = runProgress(dag ?? ({ tasks } as TaskGroup));
     const askTask = open ? taskMembers.find((m) => m.status.key === "asking") : undefined;
     const askText = askTask ? digest?.tasks?.find((t) => t.taskid === askTask.key)?.asksummary : undefined;
     return {
@@ -391,11 +383,11 @@ export function runView(input: RunViewInput): RunView {
         runtime: run?.runtime || lead?.runtime || "claude",
         live: group.live,
         open,
-        head: headStatus(members, group.live, dag, run, leadJudges),
+        head: headStatus(members, leadJudges, input),
         complete: runComplete({ dag, status: run?.status, land: run?.land }),
         segs: taskMembers.map((m) => m.status.key),
-        landed: taskMembers.filter((m) => m.status.key === "done").length,
-        total: taskMembers.length,
+        done,
+        total,
         members: [...members, ...stageMembers],
         needs: open ? members.filter((m) => needsYou(m.status, leadJudges)) : [],
         ask: askTask ? { member: askTask.key, num: askTask.num, text: askText || "" } : undefined,
@@ -446,7 +438,7 @@ export function sessionPrimary(
 // soloStatus is a session's status word on its card and its detail; a done session's card shows its age instead
 export function soloStatus(s: LiveSession): Status {
     if (s.live) {
-        return s.needsAttention ? { key: "asking", text: "asking" } : { key: "running", text: "running" };
+        return standingStatus(s.standing);
     }
     return s.needsAttention ? { key: "asking", text: "needs you" } : { key: "done", text: "done" };
 }
@@ -467,11 +459,11 @@ export function resumeLaunchOpts(s: LiveSession | SessionInfo): LaunchAgentOpts 
     };
 }
 
-// sessionLabel names a session in the merged feed: its run and place in it, else its own task
+// sessionLabel names a session in the merged feed: its run and place in it, else its own title
 export function sessionLabel(s: LiveSession, runTitles: Record<string, string>): string {
     const title = s.runid ? runTitles[s.runid] : undefined;
     if (title == null) {
-        return s.task || "(untitled session)";
+        return sessionTitle(s);
     }
     if (s.role === "lead") {
         return `${title} · lead`;
@@ -484,7 +476,7 @@ export function sessionLabel(s: LiveSession, runTitles: Record<string, string>):
 
 // rosterSession stands in for a live agent's session the scan has not picked up yet (it started after the
 // surface loaded), so its member can still be read and jumped to.
-export function rosterSession(agent: AgentVM): LiveSession {
+export function rosterSession(agent: AgentVM, standings: Standings): LiveSession {
     return {
         id: agent.id,
         runtime: agent.agent || "claude",
@@ -501,8 +493,6 @@ export function rosterSession(agent: AgentVM): LiveSession {
         startedts: 0,
         durationms: 0,
         events: [],
-        live: true,
-        liveId: agent.id,
-        needsAttention: agent.state === "asking",
+        ...liveFieldsOf(agent, standings),
     };
 }

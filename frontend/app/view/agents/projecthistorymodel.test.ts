@@ -11,6 +11,7 @@ import {
     runItem,
     sessionLine,
     type HistoryEntry,
+    type HistoryRunItem,
 } from "./projecthistorymodel";
 import type { Lineage, RunInfo } from "./runlineage";
 import type { LiveSession } from "./sessionsarchivestore";
@@ -251,49 +252,52 @@ describe("runItem", () => {
         expect(runItem(r).title).toBe("Ship it");
     });
 
-    it("a landed run with a dag counts done tasks and says merged", () => {
-        const item = runItem(run("r", { land: { state: "landed" } }), dag(["done", "done", "skipped"]));
-        expect(item).toMatchObject({ line: "3/3 tasks · merged", warn: "", tone: "ok" });
+    const held = { land: { state: "held" } } as Partial<Run>;
+    const passed = { state: "passed", round: 1 } as FinalStage;
+    const failed = { state: "failed", round: 2 } as FinalStage;
+
+    it.each<[string, Partial<Run>, TaskGroup | undefined, Partial<HistoryRunItem>]>([
+        [
+            "a landed run",
+            { land: { state: "landed" } },
+            dag(["done", "done", "skipped"]),
+            { word: "landed", tone: "success", count: "3/3 tasks" },
+        ],
+        ["a held land", held, dag(["done", "done"]), { word: "land held", tone: "warning", count: "2/2 tasks" }],
+        [
+            "a run whose lead wraps up",
+            { status: "executing", dagoref: "d" },
+            dag(["done"], { status: "done", final: passed }),
+            { word: "lead wrapping up", tone: "working", count: "1/1 tasks" },
+        ],
+        [
+            "a lead with no plan in",
+            { mode: "orchestrator", status: "executing" },
+            undefined,
+            { word: "planning", tone: "working", count: "" },
+        ],
+        [
+            "a cancelled run",
+            { status: "cancelled" },
+            dag(["done", "pending", "pending"]),
+            { word: "cancelled", tone: "muted", count: "1/3 tasks" },
+        ],
+        ["a done run with no dag", { status: "done" }, undefined, { word: "done", tone: "success", count: "" }],
+    ])("reads %s by the run's word, then its count", (_, over, d, want) => {
+        expect(runItem(run("r", over), d)).toMatchObject({ ...want, warn: "" });
     });
 
-    it("a held land warns", () => {
-        const item = runItem(run("r", { land: { state: "held" } }), dag(["done", "done"]));
-        expect(item).toMatchObject({ line: "2/2 tasks", warn: " · land held", tone: "warn" });
-    });
-
-    it("a failed verification warns Final failed, over the land it held and the dag it cancelled", () => {
-        const failed = dag(["done", "done"], { status: "cancelled", final: { state: "failed" } as FinalStage });
-        const item = runItem(run("r", { land: { state: "held" } }), failed);
-        expect(item).toMatchObject({ line: "2/2 tasks", warn: " · Final failed", tone: "warn" });
-        const byEvidence = runItem(
-            run("r", { evidence: { verification: { state: "failed" } } as RunEvidence }),
-            dag(["done"])
-        );
-        expect(byEvidence).toMatchObject({ warn: " · Final failed", tone: "warn" });
-    });
-
-    it("a cancelled run is muted", () => {
-        const item = runItem(run("r", { status: "cancelled" }), dag(["done", "pending", "pending"]));
-        expect(item).toMatchObject({ line: "1/3 tasks", warn: " · cancelled", tone: "muted" });
-    });
-
-    it("a run with no dag says merged when landed, else its status", () => {
-        expect(runItem(run("r", { land: { state: "landed" } }))).toMatchObject({ line: "merged", tone: "ok" });
-        expect(runItem(run("r", { status: "executing" }))).toMatchObject({ line: "executing", warn: "" });
-        expect(runItem(run("r", { status: "cancelled" }))).toMatchObject({
-            line: "",
-            warn: " · cancelled",
-            tone: "muted",
+    it("says after the word that an ended run's final stage failed, and not twice on a live one", () => {
+        const ended = runItem(run("r", held), dag(["done", "done"], { status: "cancelled", final: failed }));
+        expect(ended).toMatchObject({ word: "land held", warn: "final failed", tone: "error" });
+        const byEvidence = run("r", { evidence: { verification: { state: "failed" } } as RunEvidence });
+        expect(runItem(byEvidence, dag(["done"]))).toMatchObject({ word: "done", warn: "final failed" });
+        const live = run("r", { status: "executing", dagoref: "d" });
+        expect(runItem(live, dag(["done"], { status: "blocked", final: failed }))).toMatchObject({
+            word: "final failed",
+            warn: "",
+            tone: "error",
         });
-        expect(runItem(run("r", { status: "done", land: { state: "held" } }))).toMatchObject({
-            line: "done",
-            warn: " · land held",
-        });
-    });
-
-    it("a cancelled run with a dag keeps its task count", () => {
-        const item = runItem(run("r", { status: "cancelled" }), dag(["done", "done", "pending"]));
-        expect(item).toMatchObject({ line: "2/3 tasks", warn: " · cancelled" });
     });
 });
 

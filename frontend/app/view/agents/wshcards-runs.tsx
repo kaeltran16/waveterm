@@ -34,12 +34,14 @@ import { useWshData } from "./wshdata";
 import { AsOfNow, type WshRendererProps, type WshRenderers, type WshStepSummaries } from "./wshrenderers";
 
 const TONE_TEXT: Record<Tone, string> = {
+    working: "text-working",
     ok: "text-success",
     warn: "text-warning",
     bad: "text-error",
     muted: "text-muted",
 };
 const TONE_DOT: Record<Tone, string> = {
+    working: "bg-working",
     ok: "bg-success",
     warn: "bg-warning",
     bad: "bg-error",
@@ -154,7 +156,7 @@ async function optional<T>(what: string, p: Promise<T> | undefined): Promise<T |
     try {
         return await p;
     } catch (e) {
-        console.warn(`runs show: ${what} unavailable`, e);
+        console.warn(`run card: ${what} unavailable`, e);
         return undefined;
     }
 }
@@ -352,17 +354,33 @@ function RunsAttentionView({ action, ctx, compact }: WshRendererProps) {
 
 // ---- runs start
 
+type StartedRun = { run: Run; dag?: TaskGroup };
+
+// the run as it stands now: the one its --json output names, whose own copy is from the moment it was created
+async function fetchRunNow(runId: string): Promise<StartedRun> {
+    const run = await WOS.loadAndPinWaveObject<Run>(WOS.makeORef("run", runId));
+    if (run == null) {
+        throw new Error(`no run ${runId}`);
+    }
+    // dagoref holds the dag's bare id, not an oref
+    const dag = run.dagoref
+        ? await optional("dag", WOS.loadAndPinWaveObject<TaskGroup>(WOS.makeORef("dag", run.dagoref)))
+        : undefined;
+    return { run, dag: dag ?? undefined };
+}
+
 // the run a start call created, among its channel's runs, when the call carried no --json
 async function fetchStartedRun(
     channelId: string,
     call: { goal?: string; ts: number; durationMs?: number }
-): Promise<Run | null> {
+): Promise<StartedRun | null> {
     const rtn = await RpcApi.ListChannelRunsCommand(TabRpcClient, {
         channelid: channelId,
         tasks: true,
         ...startedRunWindow(call),
     });
-    return matchStartedRun(rtn.runs ?? [], call) ?? null;
+    const match = matchStartedRun(rtn.runs ?? [], call);
+    return match != null ? fetchRunNow(match.id) : null;
 }
 
 async function fetchEffort(effortOid: string): Promise<Effort> {
@@ -386,16 +404,19 @@ function CardShell({ children, compact }: { children: ReactNode; compact: boolea
 function RunStartedCard({ call, action, ctx, compact }: WshRendererProps) {
     const json = callJson<Run>(action);
     const channelId = (typeof call.flags.channel === "string" ? call.flags.channel : "") || ctx.channelId || "";
-    const matchKey = json?.id || action.ts == null || !channelId ? null : `runs-start:${channelId}:${action.ts}`;
-    const found = useWshData<Run | null>(matchKey, () =>
-        fetchStartedRun(channelId, { goal: call.args[0], ts: action.ts, durationMs: action.durationMs })
+    const matchKey = action.ts == null || !channelId ? null : `runs-start:${channelId}:${action.ts}`;
+    const found = useWshData<StartedRun | null>(json?.id ? `run-now:${json.id}` : matchKey, () =>
+        json?.id
+            ? fetchRunNow(json.id)
+            : fetchStartedRun(channelId, { goal: call.args[0], ts: action.ts, durationMs: action.durationMs })
     );
-    const run = json?.id ? json : (found.data ?? undefined);
+    const { run, dag } = found.data ?? { run: json?.id ? json : undefined, dag: undefined };
     const effortId =
         (typeof call.flags.effort === "string" ? call.flags.effort : "") || run?.effortref?.effortoid || "";
     const effort = useWshData<Effort>(effortId ? `effort:${effortId}` : null, () => fetchEffort(effortId));
-    const m = runStartedModel({ call, run, effortTitle: effort.data?.title });
-    const loadError = found.error ?? effort.error;
+    const m = runStartedModel({ call, run, dag, effortTitle: effort.data?.title });
+    // its own output already drew the run
+    const loadError = (json?.id ? undefined : found.error) ?? effort.error;
     return (
         <CardShell compact={compact}>
             <div className={cn("flex items-center", compact ? "gap-2 px-2.5 py-2" : "gap-2.5 px-3.5 py-3")}>

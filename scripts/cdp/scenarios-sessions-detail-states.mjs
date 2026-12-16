@@ -381,7 +381,7 @@ export default function (_kit) {
                 await h.shot(`cdp-shots/${NAME}-11-live.png`);
                 rec(
                     "11. a live session's transcript shows a line appended after it opened",
-                    first && s11.grew && s11.status.includes("running"),
+                    first && s11.grew && s11.status.includes("working"),
                     { first, ...s11 }
                 );
 

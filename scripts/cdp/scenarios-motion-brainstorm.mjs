@@ -307,8 +307,8 @@ async function runSteps(h, run, rec) {
             };
         }`
     );
-    await fstWriteRun(h, run.ctx.runId, (r) => ({ ...r, land: { state: "landed", commit: SHA } }));
-    const merged = await polishWaitFor(h, `!!${BS_PANE}?.querySelector('[data-brainstorm-run="merged"]')`, CHANGE_WAIT_MS);
+    await fstWriteRun(h, run.ctx.runId, (r) => ({ ...r, status: "done", land: { state: "landed", commit: SHA } }));
+    const merged = await polishWaitFor(h, `!!${BS_PANE}?.querySelector('[data-brainstorm-run="landed"]')`, CHANGE_WAIT_MS);
     await polishNap(SETTLE_MS);
     const drawn = await stopFrames(h);
     const draws = (key) => {

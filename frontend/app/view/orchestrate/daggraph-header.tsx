@@ -14,10 +14,11 @@ import { confirmCancelRun } from "../agents/runactions";
 import { runFinished } from "../agents/runlineage";
 import { useRunUsage } from "../agents/runtokenstore";
 import { modelsText, summarizeUsage, usageText } from "../agents/runusage";
+import { runFacts, runWord, type WordTone } from "../agents/statuswords";
 import { chipGroups, liveSessions, pickNext, progressText, type ChipGroup } from "./dagcanvas";
 import { selectedTaskIdAtom } from "./dagstore";
 import { DAG_META } from "./dagtext";
-import { dagCancellable, dagStatusPill, reviewersChip, workersChip, type DagStatusPill } from "./taskroute";
+import { dagCancellable, reviewersChip, workersChip } from "./taskroute";
 
 // a chip's dot: filled for the groups that are doing or done something, an open ring for those that are not
 const CHIP_DOT = new Map<ChipGroup["key"], string>([
@@ -54,22 +55,21 @@ function SummaryChips({ tasks, ended }: { tasks: TaskNode[]; ended: boolean }) {
 
 const ROUTE_CHIP = `flex-none rounded-[5px] border border-edge-mid px-[7px] py-0.5 ${DAG_META}`;
 
-const PILL_TONE: Record<DagStatusPill["tone"], string> = {
-    done: "border-success/50 bg-success/10 text-success",
-    waiting: "border-warning/60 bg-warning/10 text-warning",
+const PILL_TONE: Record<WordTone, string> = {
+    success: "border-success/50 bg-success/10 text-success",
+    warning: "border-warning/60 bg-warning/10 text-warning",
+    error: "border-error/60 bg-error/10 text-error",
     muted: "border-edge-mid bg-surface-raised text-ink-mid",
-    active: "border-accent/50 bg-accent/10 text-accent-soft",
+    working: "border-accent/50 bg-accent/10 text-accent-soft",
 };
 
-// graph header: the owning run's goal, the summary chips, the workers and reviewers routes, the derived status
+// graph header: the owning run's goal, the summary chips, the workers and reviewers routes, the run's word in a
 // pill, Adjust (opens the Run settings modal over the graph), cancel. No back button: the modal
 // header above it already closes, and a second close one row down read as two different exits.
 // No dag id either: the modal subtitle names the run, and the dag's uuid identified it to nobody.
 export function DagGraphHeader({ group, owner }: { group: TaskGroup; owner: Run }) {
-    const pill = dagStatusPill(group);
-    const tone = PILL_TONE[pill.tone];
-    const label = pill.label;
-    // the status moving on (running -> finalizing) under the user washes the pill once
+    const { text: label, tone } = runWord(runFacts(owner, group));
+    // the run moving on (running -> verifying) under the user washes the pill once
     const labelFlash = useChangeFlash(label);
     const ended = runFinished({ dag: group, status: group.status });
     const [cancelError, setCancelError] = useState("");
@@ -94,7 +94,7 @@ export function DagGraphHeader({ group, owner }: { group: TaskGroup; owner: Run 
                         {group.title || "orchestration dag"}
                     </div>
                     <div className={DAG_META}>
-                        parallelism {group.parallelism} · <span data-dag-progress>{progressText(group.tasks)}</span>
+                        parallelism {group.parallelism} · <span data-dag-progress>{progressText(group)}</span>
                         {spent ? ` · ${usageText(spent, usage.sealed)}` : ""}
                     </div>
                     {spent ? <div className={`truncate ${DAG_META}`}>{modelsText(spent)}</div> : null}
@@ -105,8 +105,8 @@ export function DagGraphHeader({ group, owner }: { group: TaskGroup; owner: Run 
                 <span
                     data-dag-status-pill
                     className={cn(
-                        "rounded-[5px] border px-2 py-0.5 font-mono text-[11.5px] uppercase tracking-wide",
-                        tone,
+                        "rounded-[5px] border px-2 py-0.5 font-mono text-[11.5px]",
+                        PILL_TONE[tone],
                         labelFlash && changeFlashClass
                     )}
                 >
@@ -149,7 +149,7 @@ export function DagGraphHeader({ group, owner }: { group: TaskGroup; owner: Run 
                             }}
                             className="rounded border border-edge-mid px-2.5 py-1 text-[12px] font-semibold text-secondary hover:border-warning/60 hover:text-warning"
                         >
-                            Cancel
+                            Cancel run
                         </button>
                     </>
                 ) : null}

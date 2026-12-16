@@ -25,6 +25,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { formatAge, formatTokens } from "./agentsviewmodel";
+import { standingsAtomFor } from "./cockpitsessionstore";
 import { runProject } from "./projectlabel";
 import { projectsAtom } from "./projectsstore";
 import type { RunInfo } from "./runlineage";
@@ -43,10 +44,12 @@ import {
     sessionsErrorAtom,
     sessionsIncompleteAtom,
     sessionsPinnedAtom,
+    sessionTitle,
     setSessionsPinned,
     totalEvents,
     type LiveSession,
     type SessionStatusFilter,
+    type Standings,
 } from "./sessionsarchivestore";
 import { eventColor, RunDetail, runSessionPrimary, SEG_COLOR, SoloDetail, StatusMark } from "./sessionsdetail";
 import { findTerms, foundSession, openSessionHit } from "./sessionsfind";
@@ -55,7 +58,6 @@ import {
     defaultMember,
     groupRunSessions,
     LEAD_MEMBER,
-    memberSession,
     rosterSession,
     runIdOfSel,
     runSelKey,
@@ -124,8 +126,9 @@ function needsRow(r: Row): boolean {
     return r.run ? r.run.view.needs.length > 0 : r.session!.needsAttention;
 }
 
-// a card reads an ended run or session as its age alone: its other marks already say how it ended
-function cardStatus(status: Status, age: string): Status {
+// a card reads an ended session as its age alone: most of the list is ended, and only the rest is worth a word
+function soloCardStatus(session: LiveSession, age: string): Status {
+    const status = soloStatus(session);
     return status.key === "done" ? { key: "muted", text: age } : status;
 }
 
@@ -145,19 +148,25 @@ interface CardActs {
 }
 
 // the session a member opens: its own, else the live agent of its run the scan has not picked up yet
-function memberLiveSession(m: RunMember, runId: string, roster: AgentVM[]): LiveSession | undefined {
+function memberLiveSession(
+    m: RunMember,
+    runId: string,
+    roster: AgentVM[],
+    standings: Standings
+): LiveSession | undefined {
     if (m.session) {
         return m.session;
     }
     const childRunId = m.key === LEAD_MEMBER ? runId : m.childRunId;
     const agent = childRunId ? roster.find((a) => a.runId === childRunId) : undefined;
-    return agent ? rosterSession(agent) : undefined;
+    return agent ? rosterSession(agent, standings) : undefined;
 }
 
 export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     const base = useAtomValue(sessionsArchiveAtom);
     const loadError = useAtomValue(sessionsErrorAtom);
     const roster = useAtomValue(model.agentsAtom);
+    const standings = useAtomValue(standingsAtomFor(model));
     // off the 1 s clock: a tick re-rendering the list re-renders every card's motion wrappers, so the list reads only
     // the day, and each card, the feed and the run detail read the clock themselves
     const startOfToday = useAtomValue(
@@ -194,8 +203,8 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
             return [];
         }
         const listed = withoutBrainstormSessions(base);
-        return overlayLive(results ? mergeResultSessions(listed, results) : listed, roster);
-    }, [base, results, roster]);
+        return overlayLive(results ? mergeResultSessions(listed, results) : listed, roster, standings);
+    }, [base, results, roster, standings]);
     const matches = useMemo(() => (results ? foldHits(results) : null), [results]);
     const { runs: runGroups, solos } = useMemo(() => groupRunSessions(live), [live]);
 
@@ -223,8 +232,6 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     const runRows: Row[] = useMemo(
         () =>
             runGroups.map((group) => {
-                const lead = memberSession(group.lead);
-                const leadAgent = lead?.liveId ? roster.find((a) => a.id === lead.liveId) : undefined;
                 const o = runObjs[group.runId];
                 const view = runView({
                     group,
@@ -232,7 +239,6 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
                     dag: o?.dag,
                     digest: digests[group.runId],
                     project: o?.project,
-                    leadAtPrompt: leadAgent?.atPrompt,
                 });
                 return {
                     key: runSelKey(group.runId),
@@ -241,7 +247,7 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
                     run: { group, view },
                 };
             }),
-        [runGroups, runObjs, digests, roster]
+        [runGroups, runObjs, digests]
     );
 
     // only a live run can raise a question, and the one in view shows its ask
@@ -322,7 +328,9 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
         () => scoped.flatMap((r) => (r.run ? r.run.group.sessions : [r.session!])),
         [scoped]
     );
-    const liveCount = scopedSessions.filter((s) => s.live).length;
+    const liveSessions = scopedSessions.filter((s) => s.live);
+    const liveCount = liveSessions.length;
+    const anyWorking = liveSessions.some((s) => s.standing === "working");
     const needsCount = scoped.filter(needsRow).length;
     const empty = emptyListState(filter, projectFilter);
     const searchPending = searching && search.loading && results != null;
@@ -341,7 +349,7 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     const selMemberSession =
         selRun && selMember
             ? (foundSession(found, sel, member, selRun.group.sessions) ??
-              memberLiveSession(selMember, selRun.view.runId, roster))
+              memberLiveSession(selMember, selRun.view.runId, roster, standings))
             : undefined;
     const primary = selRun ? selMemberSession : selSession;
 
@@ -475,7 +483,9 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
             >
                 {liveCount > 0 ? (
                     <ToolbarFact>
-                        <span className="h-1.5 w-1.5 pulse-dot rounded-full bg-working" />
+                        <span
+                            className={cn("h-1.5 w-1.5 rounded-full", anyWorking ? "pulse-dot bg-working" : "bg-muted")}
+                        />
                         {liveCount} {liveCount === 1 ? "agent" : "agents"} live
                     </ToolbarFact>
                 ) : null}
@@ -673,7 +683,7 @@ const RunCard = memo(function RunCard({
         view.lastactivets,
         view.startedts,
     ]);
-    const head = cardStatus(view.head, age);
+    const head = view.live ? view.head : { ...view.head, text: `${view.head.text} · ${age}` };
     return (
         <motion.div
             layout
@@ -713,13 +723,11 @@ const RunCard = memo(function RunCard({
                     {view.complete ? (
                         <span className="flex flex-none items-center gap-[5px] whitespace-nowrap text-success">
                             <Check size={11} aria-hidden className="flex-none" />
-                            {view.total > 0 ? `${view.landed}/${view.total} landed` : "complete"}
+                            {view.total > 0 ? `${view.done}/${view.total} tasks` : "complete"}
                         </span>
-                    ) : (
-                        <span className="flex-none whitespace-nowrap">
-                            {view.total > 0 ? `${view.landed}/${view.total} landed` : "planning"}
-                        </span>
-                    )}
+                    ) : view.total > 0 ? (
+                        <span className="flex-none whitespace-nowrap">{`${view.done}/${view.total} tasks`}</span>
+                    ) : null}
                     <span className="flex-1" />
                     <span className="truncate">
                         <span className={rt.text}>{rt.glyph}</span> {[ran, view.project].filter(Boolean).join(" · ")}
@@ -798,9 +806,9 @@ const SoloCard = memo(function SoloCard({
             >
                 <span className="flex w-full items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-primary">
-                        {session.task || "(untitled session)"}
+                        {sessionTitle(session)}
                     </span>
-                    <StatusMark status={cardStatus(soloStatus(session), age)} />
+                    <StatusMark status={soloCardStatus(session, age)} />
                 </span>
                 <span className="flex w-full items-center gap-2 font-mono text-[10.5px] text-muted">
                     <span className={rt.text}>{rt.glyph}</span>
