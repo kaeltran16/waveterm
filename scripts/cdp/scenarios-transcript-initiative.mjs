@@ -108,6 +108,26 @@ const UNSEEDED_EID = "u5eed001";
 const UNSEEDED_LINES = ["Effort u5eed001: Initiative nothing seeds", " 1/3 done", "  1. First chunk  done"];
 const UNSEEDED_OUTPUT = `\u001b[1m${UNSEEDED_LINES[0]}\u001b[0m\n${UNSEEDED_LINES[1]}\n\u001b[32m${UNSEEDED_LINES[2]}\u001b[0m\n`;
 
+// three advances on a three-chunk initiative: the first only activates chunk 1, the next two mark 1 then 2 done. Each
+// logs as advance does: a chunk-done event, and the "activated" note on the chunk it activates, a moment into the call
+const ADV_EID = "adv3c001";
+const ADV_LABELS = ["Draft the wording", "Wire the card", "Check it live"];
+const ADV_CALLS = [T0 + 2 * S, T0 + 20 * S, T0 + 40 * S];
+const ADV_LOGGED = 100;
+const activatedNote = (ts) => ({ ts: ts + ADV_LOGGED, text: "activated" });
+const ADVANCED = effort({
+    oid: ADV_EID,
+    title: "Advance through three chunks",
+    project: "waveterm",
+    chunks: ADV_LABELS.map((label, i) => ({
+        label,
+        status: i < 2 ? "done" : "active",
+        notes: [activatedNote(ADV_CALLS[i])],
+        updatedts: T0,
+    })),
+    events: [1, 2].map((i) => ({ ts: ADV_CALLS[i] + ADV_LOGGED, kind: "chunk-done", label: ADV_LABELS[i - 1] })),
+});
+
 const cmd = (rest) => `wsh effort ${rest}`;
 
 // the named inputs the boards scenario composes: { entries, seed?, runEvents?, ctx? }
@@ -237,6 +257,14 @@ export const fixtures = {
             bash({ description: "Tick chunk 3", command: cmd('chunk status e-does-not-exist 3 done --note "finished"'), output: "ok", ts: T0 + 2 * S, durationMs: 200 }),
             prose("Done.", T0 + 4 * S),
         ],
+    },
+    "advances": {
+        entries: [
+            user("work the initiative through", T0),
+            ...ADV_CALLS.map((ts) => bash({ description: "Advance", command: cmd(`advance ${ADV_EID}`), output: "ok", ts, durationMs: 200 })),
+            prose("Two chunks done, the third active.", T0 + 42 * S),
+        ],
+        seed: { [`effort:${ADV_EID}`]: ADVANCED },
     },
 };
 
@@ -534,6 +562,34 @@ async function stepUnknown(h) {
     ];
 }
 
+async function stepAdvances(h) {
+    await show(h, "advances", 736);
+    let cards = null;
+    for (let i = 0; i < LOAD_POLLS; i++) {
+        cards = await h.ev(CARD("effort-advance"));
+        if (cards?.length === ADV_CALLS.length) break;
+        await sleep(LOAD_POLL_MS);
+    }
+    await h.shot("cdp-shots/transcript-initiative-advances.png");
+    const [activating, first, second] = cards ?? [];
+    return [
+        {
+            step: "an advance that only activated a chunk draws its active row, no Chunk done; each done advance keeps the count as of its call",
+            ok:
+                cards?.length === ADV_CALLS.length &&
+                !activating.text.includes("Chunk done") &&
+                activating.text.includes("Chunk 1 active") &&
+                activating.text.includes(ADV_LABELS[0]) &&
+                first.text.includes("Chunk done") &&
+                first.text.includes(`1. ${ADV_LABELS[0]}`) &&
+                first.text.includes("1 of 3 done") &&
+                second.text.includes(`2. ${ADV_LABELS[1]}`) &&
+                second.text.includes("2 of 3 done"),
+            detail: JSON.stringify(cards),
+        },
+    ];
+}
+
 async function stepShellVariable(h) {
     await show(h, "var-resolved", 736);
     const resolved = await h.ev(CARD("chunk-status"));
@@ -581,6 +637,7 @@ export const transcriptInitiative = {
         steps.push(...(await stepShowCommand(h)));
         steps.push(...(await stepUnknown(h)));
         steps.push(...(await stepShellVariable(h)));
+        steps.push(...(await stepAdvances(h)));
         return steps;
     },
     async teardown(h) {

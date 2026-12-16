@@ -342,12 +342,11 @@ type CardProps<K extends InitiativeCard["kind"]> = {
 
 function ChunkCard({ call, wshKey, action, ctx, compact }: WshRendererProps) {
     const effortId = bareEffortId(call.args[0] ?? "");
-    const state = useWshData(effortId ? `effort:${effortId}` : null, () => fetchEffort(effortId));
-    const card = buildInitiativeCard(wshKey, call, {
-        effort: state.data,
-        error: state.error,
-        ts: action.ts ?? action.startedTs,
-    });
+    const ts = action.ts ?? action.startedTs;
+    // the card reads the record as of the call from its events, so the copy must hold the call's own
+    const ended = ts != null && action.durationMs != null ? ts + action.durationMs : undefined;
+    const state = useWshData(effortId ? `effort:${effortId}` : null, () => fetchEffort(effortId), ended);
+    const card = buildInitiativeCard(wshKey, call, { effort: state.data, error: state.error, ts });
     const size = iconSize(compact);
     switch (card.kind) {
         case "chunk-done":
