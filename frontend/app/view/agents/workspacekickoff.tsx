@@ -318,7 +318,10 @@ function AskedLine({
                                                 {o.label}
                                             </span>
                                             {o.detail ? (
-                                                <span data-kickoff-option-detail className="text-[12.5px] text-ink-mid">
+                                                <span
+                                                    data-kickoff-option-detail
+                                                    className="whitespace-pre-wrap text-[12.5px] text-ink-mid"
+                                                >
                                                     {o.detail}
                                                 </span>
                                             ) : null}

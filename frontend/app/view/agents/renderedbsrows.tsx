@@ -61,7 +61,9 @@ function OptionList({ view, compact }: { view: AnswerView; compact: boolean }) {
                     </span>
                     <span className="flex min-w-0 flex-col gap-0.5">
                         <span className={cn(o.picked && "font-semibold")}>{o.label}</span>
-                        {o.detail ? <span className="text-muted [overflow-wrap:anywhere]">{o.detail}</span> : null}
+                        {o.detail ? (
+                            <span className="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{o.detail}</span>
+                        ) : null}
                     </span>
                 </div>
             ))}

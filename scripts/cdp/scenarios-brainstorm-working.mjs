@@ -41,7 +41,10 @@ const file = (over) => ({
     run: null,
     ...over,
 });
-const ASKING = file({});
+// a part still open, so a question is still to come while the answer to this one is written up, when the pane holds no
+// open question; the background file below keeps none
+const OPEN_PART = { id: "quiet", title: "When it stays quiet", state: "open", body: "" };
+const ASKING = file({ parts: [...file({}).parts, OPEN_PART] });
 const BACKGROUND_FILE = file({ question: null, working: BACKGROUND });
 
 // a light page, so a board reads against the dark theme in the shots
@@ -156,7 +159,7 @@ export default function (kit) {
         const r1 = await until(h, (r) => (r.working ?? "").includes("Writing up your answer."));
         await h.shot("cdp-shots/brainstorm-working-1-answer-only.png");
         rec(
-            "1. a turn with only the answer: Writing up your answer., no step line, The next question comes after. kept, no boards",
+            "1. a turn with only the answer and a part still open: Writing up your answer., no step line, The next question comes after. kept, no boards",
             r1.ok && r1.step == null && r1.working.includes(NEXT) && r1.boards == null,
             r1
         );
@@ -236,8 +239,8 @@ export default function (kit) {
         const r5 = await until(h, (r) => (r.working ?? "").includes(BACKGROUND) && r.step == null);
         await h.shot("cdp-shots/brainstorm-working-5-background.png");
         rec(
-            "5. background work with the agent idle: its working line and The next question comes after., no step line, no boards",
-            r5.ok && r5.working.includes(NEXT) && r5.boards == null,
+            "5. background work with the agent idle, no question asked or still to come: its working line, no The next question comes after., no step line, no boards",
+            r5.ok && !r5.working.includes(NEXT) && r5.boards == null,
             r5
         );
         const opened5 = await bsOpenDesign(h);

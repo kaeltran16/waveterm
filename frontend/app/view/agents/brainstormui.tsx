@@ -624,7 +624,7 @@ export function Options({
                                 {o.detail ? (
                                     <span
                                         className={cn(
-                                            "text-ink-mid",
+                                            "whitespace-pre-wrap text-ink-mid",
                                             compact
                                                 ? "text-[12.5px] leading-[1.45]"
                                                 : "text-[14px] @max-[480px]/bs:text-[13.5px]"
@@ -1439,9 +1439,11 @@ export function WorkingMain({
 }) {
     const turn = useWorkingTurn(agent, s, nowAtom);
     const narrow = useBsNarrow();
+    const track = questionTrack(f);
+    const moreQuestions = track.some((segment) => segment !== "done");
     return (
         <div data-brainstorm-working aria-live="polite" className="flex min-h-0 flex-1 flex-col">
-            <Track segments={questionTrack(f)} />
+            <Track segments={track} />
             <MainBody>
                 <div className={cn("flex flex-col", narrow ? "gap-[10px]" : "gap-[14px]")}>
                     <span className="flex items-center gap-[8px] text-[13px] font-semibold text-working">
@@ -1459,9 +1461,9 @@ export function WorkingMain({
                     </p>
                     {turn?.step != null ? (
                         <WorkingStepLine step={turn.step} elapsed={turn.elapsed} />
-                    ) : (
+                    ) : moreQuestions ? (
                         <p className="m-0 text-[15px] leading-[1.6] text-ink-mid">The next question comes after.</p>
-                    )}
+                    ) : null}
                 </div>
                 {turn != null && turn.boards.length > 0 ? <TurnBoards agentId={agent.id} turn={turn} /> : null}
                 <div className="flex">
