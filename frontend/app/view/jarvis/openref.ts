@@ -29,6 +29,8 @@ import { selectChannel } from "../agents/channelsstore";
 import { cockpitZoomAtom } from "../agents/cockpitsessionstore";
 import { landMemoryProject } from "../agents/memorystore";
 import { runRoleOf } from "../agents/runlineage";
+import { loadSessionsArchive, sessionsArchiveAtom } from "../agents/sessionsarchivestore";
+import { sessionSelection } from "../agents/sessionsruns";
 import { setupTabAtom } from "../agents/setupstore";
 import { usageLensAtom } from "../agents/usagestore";
 import { workflowScanRunAtom } from "../agents/workflowscanstart";
@@ -61,6 +63,7 @@ type Loaded<T = undefined> = { ok: true; facts: T; notice?: string } | OpenFailu
 export type OpenGesture = { ctrlKey: boolean; preventDefault(): void; stopPropagation(): void };
 
 type ChannelTarget = Extract<OpenTarget, { kind: "channel" }>;
+type AgentTarget = Extract<OpenTarget, { kind: "agent" }>;
 type DagTarget = Extract<OpenTarget, { kind: "dag" }>;
 type EffortTarget = Extract<OpenTarget, { kind: "effort" }>;
 type RecordTarget = Extract<OpenTarget, { kind: "record" }>;
@@ -332,7 +335,7 @@ async function land(
         case "dag":
             return select(await loadDag(target.dagId, current), (d) => selectDag(model, target, d));
         case "agent":
-            return select(loadAgent(model, target.tabId), () => selectAgent(model, target.tabId));
+            return landAgent(model, target, current);
         case "record":
             return select(await loadRecord(target, current), () => selectRecord(model, target));
         case "effort":
@@ -653,14 +656,67 @@ function selectHubTab(model: AgentsViewModel, tab: WorkspaceTab): OpenResult {
     return OK;
 }
 
+const AGENT_ENDED = "That agent session has ended";
+// pkg/jarvis/effortops.go EffortEvent_WorkerStarted; its text is "<tabId> <worker name>"
+const WORKER_STARTED = "worker-started";
+
 function loadAgent(model: AgentsViewModel, tabId: string): Loaded {
     // the Agent surface shows a background terminal as readily as an agent, so both count as the roster
     const roster = [...globalStore.get(model.agentsAtom), ...globalStore.get(model.terminalsAtom)];
-    return roster.some((a) => a.id === tabId) ? loaded() : unavailable("That agent session has ended");
+    return roster.some((a) => a.id === tabId) ? loaded() : unavailable(AGENT_ENDED);
 }
 
 function selectAgent(model: AgentsViewModel, tabId: string): OpenResult {
     jumpToAgent(model, tabId);
+    return OK;
+}
+
+async function landAgent(model: AgentsViewModel, target: AgentTarget, current: () => boolean): Promise<OpenResult> {
+    const live = loadAgent(model, target.tabId);
+    if (!("reason" in live) || target.effortId == null) {
+        return select(live, () => selectAgent(model, target.tabId));
+    }
+    return select(await loadEndedWorker(target.tabId, target.effortId, current), (s) => selectSession(model, s));
+}
+
+// An ended worker's tab is gone, but its initiative's worker-started event recorded its session, which Sessions still
+// shows. With no such record, or a session past the archive's window, the agent has ended as before.
+async function loadEndedWorker(
+    tabId: string,
+    effortId: string,
+    current: () => boolean
+): Promise<Loaded<SessionActivity>> {
+    const effort = await loadEffort(effortId, current);
+    if ("reason" in effort) {
+        return effort.reason === "superseded" ? effort : unavailable(AGENT_ENDED);
+    }
+    const started = (effort.facts.events ?? [])
+        .filter((ev) => ev.kind === WORKER_STARTED && ev.text?.split(" ")[0] === tabId)
+        .at(-1);
+    const id = started?.session;
+    if (!id) {
+        return unavailable(AGENT_ENDED);
+    }
+    const find = () => globalStore.get(sessionsArchiveAtom)?.find((s) => s.id === id);
+    // the archive loads with the Sessions surface and may predate the worker, so a miss loads it once
+    if (find() == null) {
+        await loadSessionsArchive();
+        if (!current()) {
+            return SUPERSEDED;
+        }
+    }
+    const session = find();
+    return session != null ? loaded(session) : unavailable(AGENT_ENDED);
+}
+
+// as Sessions' own list selects a session: its own entry, else its run with it in view
+function selectSession(model: AgentsViewModel, s: SessionActivity): OpenResult {
+    const to = sessionSelection(s);
+    globalStore.set(model.sessionsSelAtom, to.sel);
+    if (to.member != null) {
+        globalStore.set(model.sessionsMemberAtom, to.member);
+    }
+    landOn(model.surfaceAtom, "sessions");
     return OK;
 }
 

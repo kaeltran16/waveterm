@@ -18,6 +18,7 @@ const rpc = vi.hoisted(() => ({
     NoteListCommand: vi.fn(),
     ListMemoryHygieneCommand: vi.fn(),
     BoardListCommand: vi.fn(),
+    GetSessionsActivityCommand: vi.fn(),
 }));
 const loadAndPin = vi.hoisted(() => vi.fn());
 const pushToast = vi.hoisted(() => vi.fn());
@@ -48,6 +49,7 @@ import { activeChannelIdAtom } from "../agents/channelsstore";
 import { cockpitZoomAtom } from "../agents/cockpitsessionstore";
 import { memorySelectedAtom } from "../agents/memorystore";
 import { viewModeAtom } from "../agents/renderedmode";
+import { sessionsArchiveAtom } from "../agents/sessionsarchivestore";
 import { setupTabAtom } from "../agents/setupstore";
 import { EMPTY_WORKSPACE, HUB_PANE, tabKey, type WorkspaceTab } from "../agents/workspacemodel";
 import { noteTabAtom } from "../agents/workspacenotestore";
@@ -109,6 +111,8 @@ function makeModel(roster: string[] = [], terminals: string[] = []): AgentsViewM
         agentsAtom: atom(roster.map(vm)),
         terminalsAtom: atom<AgentVM[]>(terminals.map(vm)),
         baseRosterAtom: atom(roster.map(vm)),
+        sessionsSelAtom: atom("all"),
+        sessionsMemberAtom: atom("lead"),
     } as unknown as AgentsViewModel;
 }
 
@@ -423,6 +427,121 @@ describe("agent landing", () => {
             reason: "unavailable",
             message: "That agent session has ended",
         });
+        expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
+    });
+
+    // an ended worker's tab is gone, but its initiative's worker-started event recorded its session
+    const started = (tabId: string, session?: string) => ({
+        kind: "worker-started",
+        ts: 1,
+        text: `${tabId} Measure the gate`,
+        ...(session != null ? { session } : {}),
+    });
+    const solo = { id: "s-1", runtime: "claude" } as SessionActivity;
+    const member = { id: "s-1", runtime: "claude", runid: "r-1", role: "worker", taskid: "t-3" } as SessionActivity;
+    const ENDED = { ok: false, reason: "unavailable", message: "That agent session has ended" };
+
+    it.each([
+        {
+            name: "a tab in the roster opens on Agent",
+            roster: ["t1"],
+            events: [started("t1", "s-1")],
+            loadedArchive: null as SessionActivity[] | null,
+            served: [] as SessionActivity[],
+            result: { ok: true },
+            surface: "agent",
+            sel: "all",
+            member: "lead",
+            loads: 0,
+        },
+        {
+            name: "a gone tab lands on Sessions at its session, loading the archive first",
+            roster: [],
+            events: [started("t0", "s-0"), started("t1", "s-1")],
+            loadedArchive: null,
+            served: [solo],
+            result: { ok: true },
+            surface: "sessions",
+            sel: "claude:s-1",
+            member: "lead",
+            loads: 1,
+        },
+        {
+            name: "a gone run member's session is put in view in its run, from the archive already loaded",
+            roster: [],
+            events: [started("t1", "s-1")],
+            loadedArchive: [member],
+            served: [],
+            result: { ok: true },
+            surface: "sessions",
+            sel: "run:r-1",
+            member: "t-3",
+            loads: 0,
+        },
+        {
+            name: "a gone tab whose session the loaded archive misses reloads it once",
+            roster: [],
+            events: [started("t1", "s-1")],
+            loadedArchive: [],
+            served: [solo],
+            result: { ok: true },
+            surface: "sessions",
+            sel: "claude:s-1",
+            member: "lead",
+            loads: 1,
+        },
+        {
+            name: "a gone tab with no worker-started event keeps the toast",
+            roster: [],
+            events: [started("t0", "s-1")],
+            loadedArchive: [solo],
+            served: [],
+            result: ENDED,
+            surface: "cockpit",
+            sel: "all",
+            member: "lead",
+            loads: 0,
+        },
+        {
+            name: "a worker-started event with an empty session keeps the toast",
+            roster: [],
+            events: [started("t1", "")],
+            loadedArchive: [solo],
+            served: [],
+            result: ENDED,
+            surface: "cockpit",
+            sel: "all",
+            member: "lead",
+            loads: 0,
+        },
+        {
+            name: "a session not in the archive keeps the toast",
+            roster: [],
+            events: [started("t1", "s-old")],
+            loadedArchive: [solo],
+            served: [solo],
+            result: ENDED,
+            surface: "cockpit",
+            sel: "all",
+            member: "lead",
+            loads: 1,
+        },
+    ])("$name", async ({ roster, events, loadedArchive, served, result, surface, sel, member, loads }) => {
+        const model = makeModel(roster);
+        globalStore.set(sessionsArchiveAtom, loadedArchive);
+        rpc.EffortGetCommand.mockResolvedValue({ effort: { oid: "e-1", events } });
+        rpc.GetSessionsActivityCommand.mockResolvedValue({ sessions: served });
+        expect(await openTarget(model, { kind: "agent", tabId: "t1", effortId: "e-1" })).toEqual(result);
+        expect(globalStore.get(model.surfaceAtom)).toBe(surface);
+        expect(globalStore.get(model.sessionsSelAtom)).toBe(sel);
+        expect(globalStore.get(model.sessionsMemberAtom)).toBe(member);
+        expect(rpc.GetSessionsActivityCommand).toHaveBeenCalledTimes(loads);
+    });
+
+    it("keeps the toast for a gone tab whose initiative is gone", async () => {
+        const model = makeModel();
+        rpc.EffortGetCommand.mockRejectedValue(new Error("effort e-gone: not found"));
+        expect(await openTarget(model, { kind: "agent", tabId: "t1", effortId: "e-gone" })).toEqual(ENDED);
         expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
     });
 });

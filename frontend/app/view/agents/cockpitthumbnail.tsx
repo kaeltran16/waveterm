@@ -6,8 +6,8 @@
 // stopped at) and the card of an agent it started that waits on you, which opens that agent, and a footer: its runs
 // (cockpittilefooter.tsx), or a lead's or a conductor's progress in files of their own. Read-only: every reply and
 // answer goes through the zoomed view. A lead's footer brings back one that stopped (cockpitleadfooter.tsx).
-// A conductor of an autonomous initiative (conductortile.ts) is the exception: its tile names the initiative, reads
-// as the initiative stands, and acts on it (Pause, Resume, the check-in's answers).
+// A conductor of an autonomous initiative (conductortile.ts) is the exception: its tile names it the initiative's
+// conductor, reads as the initiative stands, and acts on it (Pause, Resume, the check-in's answers).
 // The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With
 // onGrab its four edges, its corner grip and its header start a drag (usetiledrag.ts). Zoomed, it morphs to the whole
 // board (moment 17) and its body cross-fades to the zoomed view's; under another tile's zoom it fades out.
@@ -47,6 +47,7 @@ import {
 } from "react";
 import { openTarget } from "../jarvis/openref";
 import { entriesToShow } from "./agentrowmodel";
+import type { AgentsViewModel } from "./agents";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
 import { ConductorFooter } from "./cockpitconductorfooter";
 import type { Cell, Side } from "./cockpitlayoutmodel";
@@ -70,6 +71,7 @@ import { useInitiativeAct } from "./initiativeact";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { NarrationTimeline } from "./narrationtimeline";
 import { runtimeMeta } from "./runtimemeta";
+import { useTranscriptContext } from "./transcriptcontext";
 import type { Grab } from "./usetiledrag";
 import type { WorkspaceTab } from "./workspacemodel";
 
@@ -83,6 +85,9 @@ export const RING_LAYOUT_ID = "cockpit-ring";
 // a session's state, or its initiative paused by you
 type TileFace = SessionState | "paused";
 const PAUSED_LABEL = "Paused";
+// agentsessions.ConductorTitlePrefix (pkg/agentsessions/agentsessions.go): a conductor's tile names it as its tab and
+// tree row do, by the initiative's current title
+const CONDUCTOR_TITLE_PREFIX = "Conductor: ";
 
 const STATE_FACE: Record<TileFace, { chip: string; dot: string; edge: string }> = {
     // the dot is a pause glyph
@@ -502,6 +507,7 @@ function sameTileProps(a: TileProps, b: TileProps): boolean {
 export const CockpitThumbnail = memo(CockpitThumbnailInner, sameTileProps);
 
 interface TileProps {
+    model: AgentsViewModel;
     session: CockpitSession;
     slot: number;
     // the settled rectangle, in cells, and where the board draws it
@@ -524,6 +530,7 @@ interface TileProps {
 }
 
 function CockpitThumbnailInner({
+    model,
     session,
     slot,
     rect,
@@ -565,6 +572,10 @@ function CockpitThumbnailInner({
     const active = inTurn(agent);
     const openTab = (tab: WorkspaceTab) => acts.openTab(agent.id, tab);
     const entries = useMemo(() => (rows == null ? [] : fillEntries(shown, rows, active)), [shown, rows, active]);
+    // the Agent view's context, so a brief and a kickoff fold here too; a cut fill does not reach the first prompt
+    const agentCtx = useTranscriptContext(model, agent);
+    const cut = entries.length < shown.length;
+    const ctx = useMemo(() => (cut ? { ...agentCtx, startMissing: true } : agentCtx), [agentCtx, cut]);
     // the zoom body is laid out at the board's size from the morph's first frame to its last, so the tile growing or
     // shrinking only clips it: sized to the tile, a long transcript rewrapped on every frame. The face's border and
     // header around it are the same at any tile size, so they are measured once, before paint
@@ -659,7 +670,7 @@ function CockpitThumbnailInner({
                         title={project}
                         className="min-w-0 truncate text-[12.5px] font-semibold text-primary"
                     >
-                        {cond?.title ?? sessionName(session)}
+                        {cond != null ? CONDUCTOR_TITLE_PREFIX + cond.title : sessionName(session)}
                     </span>
                     {project ? (
                         <span
@@ -720,7 +731,7 @@ function CockpitThumbnailInner({
                                     className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
                                 >
                                     {entries.length > 0 ? (
-                                        <NarrationTimeline entries={entries} active={active} compact still />
+                                        <NarrationTimeline entries={entries} active={active} ctx={ctx} compact still />
                                     ) : null}
                                     {ask != null ? (
                                         <div data-thumb-ask className={ASK_BOX}>

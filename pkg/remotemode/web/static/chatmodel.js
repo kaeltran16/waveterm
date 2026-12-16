@@ -303,6 +303,10 @@ export function arcLabel(message) {
             return "Initiative";
         case "board":
             return `From ${message.board}`;
+        case "compact":
+            return "Arc · /compact";
+        case "job":
+            return "Job ended";
         default:
             return "Brainstorm";
     }

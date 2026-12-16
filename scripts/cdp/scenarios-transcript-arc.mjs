@@ -2,7 +2,8 @@
 // lead's wakes (plan review, a worker's question, recovery, Final failed, run finished, an unknown one), the Waited
 // fold before a wake, an earlier wake's sections closed under the latest one's open, the brainstorm judge's result, pane actions and the builder check, a pane pick left as the
 // human's bubble, the line a conductor gets for an unblocked chunk with and without the user's answer, a wait that began
-// the day before, compact wakes at 380 px, and texts joined mid-turn drawn where the agent read them.
+// the day before, compact wakes at 380 px, texts joined mid-turn drawn where the agent read them, and a quick run's
+// brief, Arc's /compact and a job's end line as centred events.
 
 import { APP_MOD, dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 import { bash, clearTranscript, prose, ROOT, settle, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
@@ -77,6 +78,15 @@ const joinedNote = (text, ts) => ({
         attachment: { type: "plugin_note", plugin: "arc", rowUuid: `fx-note-${ts}`, content: text.split("\n"), sentAs: "system" },
     },
 });
+
+const QUICK_RUN = "run-quick";
+const QUICK_GOAL = "Fix the flaky retry test in src/retry.test.js";
+// orchestrate.HandoffCompact's instructions (pkg/orchestrate/wake.go)
+const HANDOFF_COMPACT =
+    "Keep: the interfaces and files each task relies on, why the plan is split as it is, and the human's answers to your own asks. Drop: tool output, plan drafts, code bodies.";
+// jobs.endLine's shape (pkg/jobs/run.go), its command holding backticks that markdown would turn into code
+const JOB_HEAD = "job 7c1e42ab exited 1 after 12s: `npm run lint` && echo `date`";
+const JOB_LINE = `${JOB_HEAD}\nsrc/retry.js: 2 problems`;
 
 const brainstormFile = {
     v: 1,
@@ -274,6 +284,19 @@ export const fixtures = {
             prose("Suite and lint pass; t-3 is retried.", T0 + 35 * S),
         ],
     },
+    // Arc's own lines in a quick run: its brief, a job's end line and the lead handoff's /compact
+    quickRun: {
+        ctx: { quickRunId: QUICK_RUN },
+        seed: { [`arc-run:${QUICK_RUN}`]: { goal: QUICK_GOAL, tasks: [] } },
+        entries: [
+            user(`${QUICK_GOAL}\n\nRun \`npm test\` before you finish.`, T0),
+            prose("Started the lint as a job.", T0 + 10 * S),
+            user(JOB_LINE, T0 + 30 * S),
+            prose("Two lint problems; fixing them.", T0 + 40 * S),
+            { kind: "command", name: "/compact", args: HANDOFF_COMPACT, ts: T0 + 60 * S },
+            prose("Compacted; carrying on.", T0 + 70 * S),
+        ],
+    },
     // the latest wake's "Since your last wake" items: one long enough to wrap past 3 lines, one short
     quietWake: {
         ctx: LEAD,
@@ -355,6 +378,28 @@ const MESSAGES = probe(`
 // the feed's folds, Arc rows and bubbles in document order
 const ORDER = probe(`return [...root.querySelectorAll("[data-fold], [data-arc-message], [data-user-bubble]")].map((el) =>
     el.hasAttribute("data-fold") ? "fold" : el.hasAttribute("data-arc-message") ? el.getAttribute("data-arc-message") : "bubble");`);
+
+// each Arc row's head control centred in a row as wide as the feed, whether markdown drew code in it, and the bubbles
+const CENTRED = probe(`
+    const feed = root.getBoundingClientRect();
+    const mid = (r) => r.left + r.width / 2;
+    return {
+        rows: [...root.querySelectorAll('[data-arc-message]')].map((el) => {
+            const row = el.getBoundingClientRect();
+            const head = el.querySelector('button').getBoundingClientRect();
+            return {
+                kind: el.getAttribute('data-arc-message'),
+                head: (el.querySelector('button').innerText || '').trim(),
+                offCentre: Math.round(Math.abs(mid(head) - mid(row))),
+                rowShare: Math.round((row.width / feed.width) * 100),
+                code: el.querySelectorAll('code').length,
+            };
+        }),
+        bubbles: root.querySelectorAll('[data-user-bubble]').length,
+    };
+`);
+// the feed's padding and scrollbar keep a full row a little under its width
+const FULL_ROW_PCT = 85;
 
 const BUBBLES = probe(`return [...root.querySelectorAll('[data-user-bubble]')].map((el) => (el.innerText || '').trim());`);
 
@@ -697,6 +742,23 @@ export const transcriptArc = {
                 JSON.stringify(compact[1].parts) === JSON.stringify(["plan-review-passed", "never-started", "worker-exited", "quiet"]) &&
                 compact.every((m) => !m.overflows),
             detail: JSON.stringify(compact),
+        });
+
+        await show(h, "quickRun");
+        const centred = (await h.ev(CENTRED)) ?? { rows: [], bubbles: -1 };
+        await h.shot("cdp-shots/transcript-arc-quick-run.png");
+        const [quickBrief, jobEnd, compactLine] = centred.rows;
+        steps.push({
+            step: "a quick run's brief, a job's end line and Arc's /compact draw as centred events, none as a user bubble, the job line's backticks literal",
+            ok:
+                JSON.stringify(centred.rows.map((r) => r.kind)) === JSON.stringify(["brief", "job", "compact"]) &&
+                centred.bubbles === 0 &&
+                centred.rows.every((r) => r.offCentre <= 1 && r.rowShare >= FULL_ROW_PCT) &&
+                hasAll(quickBrief.head, ["Run brief from Arc", QUICK_GOAL]) &&
+                jobEnd.head === JOB_HEAD &&
+                jobEnd.code === 0 &&
+                compactLine.head === "Arc · /compact",
+            detail: JSON.stringify(centred),
         });
 
         const joinedRows = await show(h, "joinedMidTurn");

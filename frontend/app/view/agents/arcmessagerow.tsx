@@ -4,7 +4,8 @@
 // One message Arc typed into an agent's transcript, drawn as an event: a wake (one row per line it holds, with the
 // Waited fold and a passed plan review before it), a brief (folded, opening to its text), a conductor's kickoff (a pill
 // opening to its text), a brainstorm line (the judge's result, the builder check, a pane action, a kickoff's hand off),
-// another agent's message (who sent it, then its body), a worker's finished notice, or the lines owed a conductor.
+// another agent's message (who sent it, then its body), a worker's finished notice, the lines owed a conductor, Arc's
+// /compact (a pill opening to its instructions) or a job's end line (a pill opening to its output's tail).
 // arcmessagemodel.ts reads the text; this words and draws it.
 
 import * as WOS from "@/app/store/wos";
@@ -58,7 +59,7 @@ import { MarkdownMessage } from "./markdownmessage";
 import { KickoffHandedOffRow } from "./renderedkickoff";
 import { fmtDuration } from "./runcompletion";
 import { ensureRunEvents, runEventsAtom } from "./runeventstore";
-import { roleRunId, stageLabel } from "./runlineage";
+import { roleRunId, stageLabel, type RunRole } from "./runlineage";
 import { openRunBeside } from "./runrailsections";
 import { eventText } from "./runtimeline";
 import { datedChars, eventTime } from "./sessionstime";
@@ -112,9 +113,15 @@ async function fetchBriefRun(runId: string): Promise<BriefRun> {
     };
 }
 
+// the role a brief reads as: a quick run's agent has none in the lineage, and its brief reads as a lead's, its run's goal
+function briefRoleOf(ctx: TranscriptContext): RunRole | undefined {
+    return ctx.role ?? (ctx.quickRunId ? { kind: "lead", runId: ctx.quickRunId } : undefined);
+}
+
 // the run a brief and a run-finished wake read their goal and tasks from; keyed so the seam can seed it
 function useBriefRun(ctx: TranscriptContext): WshDataState<BriefRun> {
-    const runId = ctx.role ? roleRunId(ctx.role) : undefined;
+    const role = briefRoleOf(ctx);
+    const runId = role ? roleRunId(role) : undefined;
     return useWshData(runId ? `arc-run:${runId}` : null, () => fetchBriefRun(runId!));
 }
 
@@ -671,8 +678,9 @@ function WakeRow({ message, ts, idleMs, latest, ctx, compact }: ArcMessageRowPro
     );
 }
 
-const BRIEF_LABEL: Record<"lead" | "worker" | "stage", string> = {
+const BRIEF_LABEL: Record<Extract<ArcMessage, { kind: "brief" }>["role"], string> = {
     lead: "Run brief from Arc",
+    quick: "Run brief from Arc",
     worker: "Task brief from Arc",
     stage: "Brief from Arc",
 };
@@ -681,7 +689,8 @@ const BRIEF_LABEL: Record<"lead" | "worker" | "stage", string> = {
 function BriefRow({ message, ctx, compact }: ArcMessageRowProps & { message: Extract<ArcMessage, { kind: "brief" }> }) {
     const [open, setOpen] = useState(false);
     const runState = useBriefRun(ctx);
-    const view = ctx.role ? briefView(ctx.role, message.text, runState.data) : null;
+    const role = briefRoleOf(ctx);
+    const view = role ? briefView(role, message.text, runState.data) : null;
     const subject =
         view?.role === "lead"
             ? view.goal
@@ -929,7 +938,9 @@ function JudgedRow({ path, n, ctx, compact }: { path: string; n?: number; ctx: T
                             <span className={cn("font-semibold", k.pick ? "text-foreground" : "text-secondary")}>
                                 {k.name}
                             </span>
-                            {k.detail ? <span className="[overflow-wrap:anywhere]">{k.detail}</span> : null}
+                            {k.detail ? (
+                                <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{k.detail}</span>
+                            ) : null}
                         </div>
                     ))}
                     {result.dropped.map((d, i) => (
@@ -1056,34 +1067,98 @@ function BrainstormRow({ message, ctx, compact }: ArcMessageRowProps) {
     );
 }
 
-// Arc's kickoff prompt to an initiative's conductor: one pill naming the initiative, opening to the prompt
-function ConductorRow({ message, compact }: { message: Extract<ArcMessage, { kind: "conductor" }>; compact: boolean }) {
+// a message Arc typed as one centred pill, opening to its body when it has one
+function ArcPill({
+    kind,
+    label,
+    body,
+    compact,
+}: {
+    kind: ArcMessage["kind"];
+    label: string;
+    body?: ReactNode;
+    compact: boolean;
+}) {
     const [open, setOpen] = useState(false);
+    const opens = body != null;
     return (
         <div
-            data-arc-message="conductor"
+            data-arc-message={kind}
             className={cn("flex flex-col items-center", compact ? "mb-3 gap-2" : "mb-5 gap-2.5")}
         >
             <button
                 type="button"
-                aria-expanded={open}
+                aria-expanded={opens ? open : undefined}
+                disabled={!opens}
+                title={label}
                 onClick={() => setOpen(!open)}
-                className="max-w-full cursor-pointer truncate rounded-full border-0 bg-pill px-3 py-1 font-sans text-[12px] text-muted hover:text-ink-mid"
+                className={cn(
+                    "max-w-full truncate rounded-full border-0 bg-pill px-3 py-1 font-sans text-[12px] text-muted",
+                    opens && "cursor-pointer hover:text-ink-mid"
+                )}
             >
-                Arc · kickoff for {message.title}
+                {label}
             </button>
-            {open ? (
+            {opens && open ? (
                 <div
-                    data-conductor-text
                     className={cn(
                         "w-full rounded-[8px] border border-edge-faint bg-surface font-sans text-secondary",
                         compact ? "px-2.5 py-2 text-[12px] leading-[1.5]" : "px-3.5 py-3 text-[13px] leading-[1.55]"
                     )}
                 >
-                    <MarkdownMessage text={message.text} />
+                    {body}
                 </div>
             ) : null}
         </div>
+    );
+}
+
+// Arc's kickoff prompt to an initiative's conductor: one pill naming the initiative, opening to the prompt
+function ConductorRow({ message, compact }: { message: Extract<ArcMessage, { kind: "conductor" }>; compact: boolean }) {
+    return (
+        <ArcPill
+            kind="conductor"
+            label={`Arc · kickoff for ${message.title}`}
+            body={
+                <div data-conductor-text>
+                    <MarkdownMessage text={message.text} />
+                </div>
+            }
+            compact={compact}
+        />
+    );
+}
+
+// a /compact Arc typed (a lead's handoff, a conductor's chunk boundary): the command, opening to its instructions
+function CompactRow({ message, compact }: { message: Extract<ArcMessage, { kind: "compact" }>; compact: boolean }) {
+    return (
+        <ArcPill
+            kind="compact"
+            label="Arc · /compact"
+            body={<div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</div>}
+            compact={compact}
+        />
+    );
+}
+
+// a job's end line as Arc typed it: its head line, literal (a command's backticks are not markdown), opening to the
+// output's tail when the line carries one
+function JobEndRow({ message, compact }: { message: Extract<ArcMessage, { kind: "job" }>; compact: boolean }) {
+    const [head, ...tail] = message.text.split("\n");
+    const output = tail.join("\n").trim();
+    return (
+        <ArcPill
+            kind="job"
+            label={head}
+            body={
+                output !== "" ? (
+                    <div className="font-mono text-[11.5px] whitespace-pre-wrap text-ink-mid [overflow-wrap:anywhere]">
+                        {output}
+                    </div>
+                ) : undefined
+            }
+            compact={compact}
+        />
     );
 }
 
@@ -1120,6 +1195,8 @@ function WorkerDoneRow({
     const { model } = ctx;
     const agents = useAtomValue(model?.agentsAtom ?? NO_AGENTS);
     const name = agents.find((a) => a.id === message.tabId)?.name || message.sender;
+    // the worker's tab may be gone: its initiative's record finds its session
+    const effortId = ctx.conductorOf?.effortId ?? ctx.effortId;
     return (
         <div data-arc-message="worker" className={compact ? "my-2" : "mt-1 mb-4"}>
             <EventHead
@@ -1131,7 +1208,9 @@ function WorkerDoneRow({
                         <LinkButton
                             label="Open agent"
                             onClick={() =>
-                                fireAndForget(() => openTarget(model, { kind: "agent", tabId: message.tabId }))
+                                fireAndForget(() =>
+                                    openTarget(model, { kind: "agent", tabId: message.tabId, effortId })
+                                )
                             }
                             compact={compact}
                         />
@@ -1226,5 +1305,9 @@ export function ArcMessageRow(props: ArcMessageRowProps) {
             return <WorkerDoneRow message={message} ctx={props.ctx} compact={props.compact} />;
         case "initiative":
             return <InitiativeRow message={message} compact={props.compact} />;
+        case "compact":
+            return <CompactRow message={message} compact={props.compact} />;
+        case "job":
+            return <JobEndRow message={message} compact={props.compact} />;
     }
 }

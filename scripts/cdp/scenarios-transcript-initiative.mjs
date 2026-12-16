@@ -73,6 +73,7 @@ const SIEM_CHUNKS = [
     "Point out what stands out against the tenant's usual traffic",
     "Verify on .236 with the three screenshots' searches",
 ];
+const BLOCK_NOTE = "an example from David of the answer he expects for one of the three searches";
 const SIEM = effort({
     oid: "siem1748",
     title: "AI Chatbot improvements",
@@ -215,14 +216,20 @@ export const fixtures = {
             user("block chunk 1 until David sends the example", T0),
             bash({
                 description: "Block chunk 1",
-                command: cmd(`chunk status siem1748 1 blocked --note "an example from David of the answer he expects for one of the three searches"`),
+                command: cmd(`chunk status siem1748 1 blocked --note "${BLOCK_NOTE}"`),
                 output: "ok",
                 ts: T0 + 2 * S,
                 durationMs: 220,
             }),
             prose("Chunk 1 waits on David.", T0 + 4 * S),
         ],
-        seed: { "effort:siem1748": SIEM },
+        // a numeric chunk ref takes its label from the record's chunk-status event nearest the call
+        seed: {
+            "effort:siem1748": {
+                ...SIEM,
+                events: [{ ts: T0 + 2 * S, kind: "chunk-status", label: SIEM_CHUNKS[0], text: BLOCK_NOTE }],
+            },
+        },
     },
     "var-resolved": {
         entries: [

@@ -89,7 +89,7 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
     const actions: TimelineActions = {
         onChunk: (n) => updateWorkspaceTab(HUB_PANE, key, { view: "plan", open: n }),
         onOpenRun: (runId) => openHubTab({ kind: "run", runId, view: "activity" }),
-        onOpenAgent: (tabId) => fireAndForget(() => openTarget(model, { kind: "agent", tabId })),
+        onOpenAgent: (tabId) => fireAndForget(() => openTarget(model, { kind: "agent", tabId, effortId: effort.oid })),
     };
     const plan = chunkCount({
         done: effort.chunks.filter((c) => c.status === "done").length,

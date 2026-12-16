@@ -495,9 +495,9 @@ export const AUTO_TILE_SCENARIOS = [
             const work = b[ID.work];
             const we = eff(ID.work);
             rec(
-                "working: the initiative's title and project, the Working chip with its scan line, Pause in the header, no card",
+                "working: named 'Conductor: <initiative>' as its tree row is, the initiative's project, the Working chip with its scan line, Pause in the header, no card",
                 work?.conductor === "auto" &&
-                    work.name === we.title &&
+                    work.name === `Conductor: ${we.title}` &&
                     work.project === we.project &&
                     work.chip === "Working" &&
                     work.scan &&

@@ -325,14 +325,14 @@ function isWork(item: LayoutItem): boolean {
     return item.kind === "steps" || item.kind === "card";
 }
 
-// a typed prompt, an Arc message, a typed slash command or a notification of its own record starts a turn, unless it
-// was queued while the agent worked; a model's own Skill call is an action
+// a typed prompt, an Arc message, a typed slash command (Arc's /compact included) or a notification of its own record
+// starts a turn, unless it was queued while the agent worked; a model's own Skill call is an action
 function startsTurn(entries: AgentEntry[], item: LayoutItem): boolean {
     if (item.kind === "command" || (item.kind === "notification" && !item.notice)) {
         return true;
     }
     const e = item.kind === "user" || item.kind === "arc" ? entries[item.index] : undefined;
-    return e?.kind === "user" && !e.queued;
+    return e?.kind === "command" || (e?.kind === "user" && !e.queued);
 }
 
 function itemStart(item: LayoutItem): number {
@@ -508,6 +508,20 @@ function echoesMonitor(e: Extract<AgentEntry, { kind: "notification" }>, prev: L
     return prev.steps.some((s) => s.action.verb === "monitor" && s.action.target === desc);
 }
 
+// what `wsh jarvis dag submit` prints: on a refusal, cobra's "Error: " before the error (wsh's rootCmd in
+// cmd/wsh/cmd/wshcmd-root.go silences usage, not errors); once a plan landed, dagSubmittedLines' "dag <id> submitted ("
+// (cmd/wsh/cmd/wshcmd-jarvisdag.go)
+const SUBMIT_ERROR = /^Error: /m;
+const SUBMIT_LANDED = /^dag \S+ submitted \(/m;
+
+// a submit the engine refused, inside a chained command whose last part exited 0: no plan landed, so it is no card
+function refusedSubmit(a: AgentActionEntry, wsh: { key: WshKey } | null): boolean {
+    if (wsh?.key !== "dag-submit" || a.detail?.kind !== "bash") {
+        return false;
+    }
+    return SUBMIT_ERROR.test(a.detail.output) && !SUBMIT_LANDED.test(a.detail.output);
+}
+
 // a `wsh job start` is its job's row only when its result names the job; a start that printed none is its plain step
 function namesJob(a: AgentActionEntry): boolean {
     return a.detail?.kind === "bash" && startedJob(a.detail.output) != null;
@@ -567,7 +581,8 @@ function layoutItems(entries: AgentEntry[], opts: LayoutOpts): LayoutItem[] {
         if (e.kind === "action") {
             const wsh = firstWshCall(actionCommand(e));
             const at = { interruptedLater: lastInterrupted > i, last: i === lastAction, active: opts.active };
-            const step: Step = { index: i, action: e, wsh, status: stepStatus(e, at, opts.runningSubagents) };
+            const status = refusedSubmit(e, wsh) ? "fail" : stepStatus(e, at, opts.runningSubagents);
+            const step: Step = { index: i, action: e, wsh, status };
             const prev = run[run.length - 1];
             if (wsh && isCardKey(wsh.key) && step.status === "ok" && (wsh.key !== "job-start" || namesJob(e))) {
                 flush();
@@ -596,9 +611,22 @@ function layoutItems(entries: AgentEntry[], opts: LayoutOpts): LayoutItem[] {
                 }
                 return;
             }
-            case "command":
-                items.push({ kind: "command", name: e.name, args: e.args, isSkill: e.isSkill, output: e.output, index: i });
+            case "command": {
+                const message = arcMessageOf(e, false, opts.ctx);
+                if (message) {
+                    items.push({ kind: "arc", index: i, message, ts: e.ts, latest: false });
+                } else {
+                    items.push({
+                        kind: "command",
+                        name: e.name,
+                        args: e.args,
+                        isSkill: e.isSkill,
+                        output: e.output,
+                        index: i,
+                    });
+                }
                 return;
+            }
             case "compaction":
                 items.push({
                     kind: "compaction",

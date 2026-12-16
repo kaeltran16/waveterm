@@ -5,6 +5,7 @@ import { layoutTranscript } from "../../../frontend/app/view/agents/transcriptla
 import { projectTranscript } from "../../../frontend/app/view/agents/transcriptprojection";
 import {
     addLines,
+    arcLabel,
     chatLayout,
     chatTab,
     composerFor,
@@ -342,6 +343,16 @@ describe("liveElapsed", () => {
         expect(liveElapsed(NOW, NOW + 48_000)).toBe("48s");
         expect(liveElapsed(NOW, NOW + 130_000)).toBe("2m 10s");
         expect(liveElapsed(NOW, NOW - 5_000)).toBe("1s");
+    });
+});
+
+describe("arcLabel", () => {
+    it.each([
+        [{ kind: "brief", role: "quick", text: "Fix the flaky test" }, "Run brief from Arc"],
+        [{ kind: "compact", text: "Keep: the interfaces." }, "Arc · /compact"],
+        [{ kind: "job", text: "job 1a2b3c4d exited 0 after 42s: npm test" }, "Job ended"],
+    ])("labels Arc's %o as its own kind", (message, label) => {
+        expect(arcLabel(message)).toBe(label);
     });
 });
 
