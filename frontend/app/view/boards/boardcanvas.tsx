@@ -423,6 +423,12 @@ export default function BoardCanvas({
             escape.unregister();
             escapeRef.current = null;
             ready.reject(new Error("the board closed"));
+            // a canvas that leaves holds no selection, and the one that replaces it starts with none, which it never
+            // reports: the ask box would keep naming shapes no canvas has selected
+            if (selectionRef.current !== "") {
+                selectionRef.current = "";
+                cbRef.current.onSelection([]);
+            }
         };
     }, [channelId, boardId]);
 

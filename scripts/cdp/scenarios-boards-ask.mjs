@@ -1059,6 +1059,42 @@ export const boardsAsk = {
             return { ok, detail: q({ ack, landed, factsAfter, lastCard, undone }) };
         });
 
+        await run("4e. W3-53 the ask box follows the canvas: a shape selected, then Ask something new and Esc, leaves nothing selected, no Selected label, and Ask sends no ids", async () => {
+            const made = ctx.talkMade;
+            const id = ctx.boards.talk.id;
+            const hintExpr = text(`${ASK_BOX}?.querySelector("[data-board-ask-hint]")`);
+            // Edit is still on from 4d's undo
+            await page(h, `app().updateScene({ appState: { selectedElementIds: { ${q(made.byLabel.wavesrv)}: true } }, captureUpdate: "NEVER" }); return true;`);
+            const before = await polishWaitFor(h, `${hintExpr} === "Selectedwavesrv"`, 5000);
+            await askSomethingNew(h);
+            await pressEscapeOn(h, `${FORM}?.querySelector("[data-board-form-cancel]")`);
+            await polishWaitFor(h, `!${FORM} && !!${canvasOf(id)} && !!${ASK_BOX}`, 20_000);
+            await settle(h, 800);
+            const selected = await page(h, `return selection();`);
+            const hint = await h.ev(hintExpr);
+            await h.shot(SHOT("W3-53", "after-esc"));
+
+            await h.ev(setTextareaExpr(`${ASK_BOX}?.querySelector("textarea")`, QUESTION));
+            const asksBefore = (await calls(h, "ask")).length;
+            await h.ev(`[...(${ASK_BOX}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Ask")?.click()`);
+            await polishWaitFor(h, `(window.__boardsAskFx?.calls.ask?.length ?? 0) > ${asksBefore}`, WAIT_MS);
+            const asked = (await calls(h, "ask")).at(-1);
+            // the board's talk as later steps read it: this ask's turn is taken back
+            await page(h, `const t = fx.talks[${q(id)}];
+                t.turns = t.turns.filter((x) => x.id !== ${q(`asked-${asksBefore + 1}`)});
+                await feed({ boardid: ${q(id)}, what: "talk" });
+                return true;`);
+            await polishWaitFor(h, `${itemsOf("working")}.length === 0`, WAIT_MS);
+            const ok =
+                before &&
+                q(selected) === "[]" &&
+                hint === "Select shapes to ask about them" &&
+                asked?.question === QUESTION &&
+                asked.on == null &&
+                asked.selectedids == null;
+            return { ok, detail: q({ before, selected, hint, asked }) };
+        });
+
         await run("5. B4 answering: Answering N s under the question, and Stop in Ask's place until the answer lands", async () => {
             const made = await makeBoard(h, ctx, SLOW_BOARD, {
                 talk: () => ({ turns: [{ id: "s1", ts: Date.now() - 12 * SEC, question: "Why is the judge slow?", state: "answering" }] }),
