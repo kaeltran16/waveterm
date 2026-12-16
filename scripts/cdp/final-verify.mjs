@@ -492,17 +492,22 @@ export function parseFinalArgs(argv) {
     };
 }
 
-// builds the stand-in claude into the store and returns the env that puts it first on PATH. Built from this script's
-// own checkout, which holds the go module
-function stubClaudeEnv(store) {
-    const dir = join(store, "stub-claude");
-    execFileSync("go", ["build", "-o", join(dir, "claude.exe"), "./scripts/cdp/fixtures/stub-claude"], {
+// built from this script's own checkout, which holds the go module
+function buildStubClaude(exe) {
+    execFileSync("go", ["build", "-o", exe, "./scripts/cdp/fixtures/stub-claude"], {
         cwd: fileURLToPath(new URL("../..", import.meta.url)),
         stdio: ["ignore", "inherit", "inherit"],
     });
+}
+
+// builds the stand-in claude into the store and returns what puts it first on the PATH of `env`. The build is a
+// parameter so the test never compiles
+export function stubClaudeEnv(store, env = process.env, build = buildStubClaude) {
+    const dir = join(store, "stub-claude");
+    build(join(dir, "claude.exe"));
     // the variable keeps its own spelling (Path on windows): two that differ only in case leave the child's PATH to chance
-    const name = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-    return { [name]: `${dir}${delimiter}${process.env[name] ?? ""}` };
+    const name = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    return { [name]: `${dir}${delimiter}${env[name] ?? ""}` };
 }
 
 // the stage's exit code and, when it has one, its last stdout line. `close` is closeMainWindow's result, read only

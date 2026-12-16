@@ -32,6 +32,8 @@ const SUMMARY = "The drill ran to its end";
 const POLL_MS = 500;
 // a page reaction to a press, or an RPC's
 const UI_MS = 20_000;
+// Hub's first load reads every run, transcript and vault file: at 99% CPU it still showed its placeholders after 20 s
+const HUB_LOAD_MS = 90_000;
 // one turn of an agent: the stand-in's takes seconds, a model's a minute or two
 const TURN_MS = 240_000;
 // a start: past the minute tick that retries it, with room for a busy machine to free CPU or memory
@@ -183,7 +185,7 @@ const BAND = `${initiativeTabOf(TITLE)}?.querySelector("[data-jarvis-autonomy-ba
 
 async function openHub(h) {
     await h.goto("jarvis");
-    await need("the initiative's tab in Hub", () => openInitiativeTab(h, TITLE), UI_MS);
+    await need("the initiative's tab in Hub", () => openInitiativeTab(h, TITLE), HUB_LOAD_MS);
 }
 
 const bandNow = (h) =>

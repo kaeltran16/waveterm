@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, 
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
@@ -22,6 +22,7 @@ import {
     pickVitePort,
     prebuiltExe,
     releaseDevApp,
+    stubClaudeEnv,
     sweepStaleStores,
     tauriSourceKey,
     timingLine,
@@ -66,9 +67,6 @@ const TWO_STAGE_CHILD_MS = 60_000;
 // boot budget for a fake dev app that exits on its own: the wait ends at the fake's exit, so this only bounds a start
 // slowed by a loaded machine (3 s once ran out under a full vitest run). stays under run's 30 s default kill
 const EXITING_FAKE_BOOT_MS = "20000";
-// --stub-claude compiles a Go program first
-const CLAUDE_CHILD_MS = 120_000;
-const goCache = process.env.GOCACHE || join(process.env.LOCALAPPDATA || join(homedir(), ".cache"), "go-build");
 
 // spawn the real CLI: the engine only sees the exit code and the last stdout line. Never in this process's cwd: the
 // CLI unlinks the build junctions in its cwd, which in a run tree are the ones Setup made for the merged result's build
@@ -255,7 +253,7 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
             fakeDev,
             `const fs = require("fs"), path = require("path"), c = process.env.CLAUDE_CONFIG_DIR, store = process.env.ARC_DEV_DATA_DIR;
 const claude = process.env.PATH.split(path.delimiter).map((d) => path.join(d, "claude.exe")).find((f) => fs.existsSync(f)) ?? "";
-const standIn = claude.startsWith(store) ? require("child_process").execFileSync(claude, ["--version"], { encoding: "utf8" }).trim() : null;
+const standIn = claude.startsWith(store) ? claude : null;
 fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, store, exists: c ? fs.existsSync(c) : false, standIn }));
 `
         );
@@ -267,12 +265,9 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
                 ARC_FINAL_BOOT_MS: EXITING_FAKE_BOOT_MS,
                 ARC_FINAL_DEV_CMD: `node "${fakeDev}"`,
                 ARC_FINAL_VITE_PORT: String(await freePort()),
-                // the build the flag runs would otherwise start cold in the LOCALAPPDATA above
-                GOCACHE: goCache,
             },
             args,
-            dir,
-            CLAUDE_CHILD_MS
+            dir
         );
         expect(r.code).toBe(EXIT_UNVERIFIED);
         return JSON.parse(readFileSync(envFile, "utf8"));
@@ -294,14 +289,6 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
         expect(passed.dir).toBe(callerDir);
         expect(unset.dir).toBeNull();
     }, 30_000);
-
-    // alone, the flag isolates too: the stand-in's transcripts never reach the caller's own config dir
-    it.runIf(process.platform === "win32")("with --stub-claude, starts the stand-in built in its store as the app's claude, with an isolated config dir", async () => {
-        const withCallerDir = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), "caller-claude") };
-        const stubbed = await runRecordingClaudeDir(["--stub-claude", "conductor-life"], withCallerDir);
-        expect(stubbed.standIn).toContain("stub-claude");
-        expect(stubbed.dir).toBe(join(stubbed.store, "claude"));
-    }, CLAUDE_CHILD_MS + 30_000);
 });
 
 describe("parseFinalArgs", () => {
@@ -312,6 +299,28 @@ describe("parseFinalArgs", () => {
         ["both", ["--stub-claude", "--isolate-claude-config", "a", "b"], { isolateClaudeConfig: true, stubClaude: true }],
     ])("passes on the scenarios alone: %s", (_what, argv, flags) => {
         expect(parseFinalArgs(argv)).toEqual({ scenarios: ["a", "b"], ...flags });
+    });
+});
+
+// the build is handed in: the final stage itself proves that the stand-in compiles and runs
+describe("stubClaudeEnv", () => {
+    const store = join(tmpdir(), "stub-store");
+    const standInDir = join(store, "stub-claude");
+    const callerPath = ["first", "second"].join(delimiter);
+
+    it.each(["Path", "PATH"])("puts the stand-in built in the store first on the app's one %s", (name) => {
+        const caller = { HOME: "home", [name]: callerPath };
+        const built = [];
+        const app = { ...caller, ...stubClaudeEnv(store, caller, (exe) => built.push(exe)) };
+        expect(app).toEqual({ HOME: "home", [name]: [standInDir, callerPath].join(delimiter) });
+        expect(built).toEqual([join(standInDir, "claude.exe")]);
+    });
+
+    it("throws when the build fails, so the app never starts on the real claude", () => {
+        const build = () => {
+            throw new Error("go build failed");
+        };
+        expect(() => stubClaudeEnv(store, { PATH: callerPath }, build)).toThrow("go build failed");
     });
 });
 
