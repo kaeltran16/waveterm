@@ -9,6 +9,7 @@ import {
     MODELS_VIEWPORT,
     openWaitingTray,
     releaseRpc,
+    seedAutonomyRuns,
 } from "./scenarios-shared.mjs";
 
 const setFixture = (h, name) =>
@@ -33,6 +34,7 @@ export const autoHub = {
         await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
         await h.goto("jarvis");
         await setFixture(h, "autonomy");
+        await seedAutonomyRuns(h, {});
 
         // 1. the Waiting tray holds the five initiative cards and the parked chunk, each with its buttons
         await openWaitingTray(h);
@@ -82,9 +84,13 @@ export const autoHub = {
         await h.shot("cdp-shots/auto-hub-1-waiting.png");
         await closeWaitingTray(h);
 
-        // 2. Initiatives: the auto row with the conductor's latest move, the paused row with what is finishing, and an
-        // ordinary row whose hover brings Run autonomously
+        // 2. Initiatives: the auto row with the conductor's latest move, the paused row with the run that finishes, the
+        // closed conductor's row with the run it waits for (past its project's cap, so the group opens for it and closes
+        // after), and an ordinary row whose hover brings Run autonomously
         const rowsExpr = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')]`;
+        const moreInitiatives = (which) =>
+            h.ev(`document.querySelectorAll('[data-jarvis-group-more="${which}"]').forEach((b) => b.click())`);
+        await moreInitiatives("more");
         const box = await lookEval(h, `
             const fx = ${FIXTURE};
             const r = ${rowsExpr}.find((el) => flat(el).includes(fx.ordinary));
@@ -113,11 +119,11 @@ export const autoHub = {
                     runShown: run != null && getComputedStyle(acts).opacity === "1",
                 };
             };
-            return { auto: row(fx.auto), paused: row(fx.paused), ordinary: row(fx.ordinary) };
+            return { auto: row(fx.auto), paused: row(fx.paused), closed: row(fx.closed), ordinary: row(fx.ordinary) };
         `);
-        const { auto, paused, ordinary } = initiatives;
+        const { auto, paused, closed, ordinary } = initiatives;
         steps.push({
-            step: "2. an auto row reads the conductor's latest move, a paused row what finishes, an ordinary row Run autonomously",
+            step: "2. an auto row reads the conductor's latest move, a paused row and a closed conductor's row the run each waits for, an ordinary row Run autonomously",
             ok:
                 auto?.state === "auto" &&
                 auto.line.startsWith("conductor") &&
@@ -125,13 +131,18 @@ export const autoHub = {
                 !auto.run &&
                 paused?.state === "paused" &&
                 paused.line.startsWith("paused by you") &&
-                paused.line.includes("run 77a0 finishing; nothing new starts") &&
+                paused.line.endsWith(`run “${fx.pausedRun}” finishing; nothing new starts`) &&
                 !paused.run &&
+                closed?.state === "waiting" &&
+                closed.line.startsWith("tab closed") &&
+                closed.line.endsWith(`waits for run “${fx.closedRun}”`) &&
+                !closed.run &&
                 ordinary?.state === null &&
                 ordinary.runShown,
             detail: JSON.stringify(initiatives),
         });
         await h.shot("cdp-shots/auto-hub-2-initiatives.png");
+        await moreInitiatives("less");
         await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
 
         // 3. Keep going on the check-in, with the RPC held: the payload names the initiative and the action
@@ -194,13 +205,13 @@ export const autoHub = {
         `);
         await h.shot("cdp-shots/auto-hub-4-waiting-for-cpu.png");
         steps.push({
-            step: "4. an auto initiative whose start was refused: its row reads waiting and the conductor waiting for CPU, its band Waiting for CPU with Pause still there",
+            step: "4. an auto initiative whose start was refused: its row reads waiting and the conductor waiting for CPU, its band Waiting for CPU with Stop and Pause still there",
             ok:
                 gated.row.state === "waiting" &&
                 gated.row.line.startsWith("conductor") &&
                 gated.row.line.endsWith("waiting for CPU") &&
                 gated.band.text === "Waiting for CPU" &&
-                JSON.stringify(gated.band.controls) === JSON.stringify(["pause"]),
+                JSON.stringify(gated.band.controls) === JSON.stringify(["stop", "pause"]),
             detail: JSON.stringify(gated),
         });
         await lookEval(h, `
@@ -245,15 +256,15 @@ export const autoHub = {
         `);
         await h.shot("cdp-shots/auto-hub-5-stopped.png");
         const ENDED = "topped, 0 of 3 done clauses met";
-        const reportFirst = (c, acts) =>
-            JSON.stringify(acts) === JSON.stringify(["Report", "Merge"]) && JSON.stringify(c.primary) === JSON.stringify(["Report"]);
+        const reportFirst = (c, acts, want) =>
+            JSON.stringify(acts) === JSON.stringify(want) && JSON.stringify(c.primary) === JSON.stringify(["Report"]);
         steps.push({
-            step: "5. a stopped initiative with no clause met: its waiting card and its band read Stopped, 0 of 3 done clauses met, with Report primary and Merge not, and the band is not green",
+            step: "5. a stopped initiative with no clause met: its waiting card and its band read Stopped, 0 of 3 done clauses met, with Report primary and Merge not, the band's Continue between them, and the band is not green",
             ok:
                 waiting.stopped?.text.includes(`s${ENDED}`) &&
-                reportFirst(waiting.stopped, waiting.stopped.acts) &&
+                reportFirst(waiting.stopped, waiting.stopped.acts, ["Report", "Merge"]) &&
                 band.text.startsWith(`S${ENDED}`) &&
-                reportFirst(band, band.controls) &&
+                reportFirst(band, band.controls, ["Report", "Continue", "Merge"]) &&
                 !band.green,
             detail: JSON.stringify({ card: waiting.stopped, band }),
         });
@@ -269,8 +280,11 @@ export const autoHub = {
             });
         `);
 
-        await setFixture(h, null);
         return steps;
+    },
+    async teardown(h) {
+        await seedAutonomyRuns(h, null).catch(() => {});
+        await setFixture(h, null).catch(() => {});
     },
 };
 

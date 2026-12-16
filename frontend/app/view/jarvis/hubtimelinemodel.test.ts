@@ -64,7 +64,6 @@ const input = (over: Partial<TimelineInput>): TimelineInput => ({
     effort: effort([]),
     runs: [],
     workers: [],
-    conductorTab: "con",
     seenTs: null,
     now: NOW,
     runWaits: {},
@@ -285,6 +284,18 @@ describe("hubTimeline: workers", () => {
         ]);
     });
 
+    it("keeps its conductor's entries and its pinned workers once the conductor's tab is closed", () => {
+        const events = [ev(40, "worker-started", "w1 scout", "b"), ev(8, "auto-paused")];
+        const closed = {
+            ...e(events),
+            autonomy: { state: "auto", workspace: "ws-1" },
+        };
+        const workers = [agent("w1", { initiativeId: "e1" }), agent("x", { initiativeId: "e2" })];
+        const i = input({ effort: closed, workers });
+        expect(hubTimeline(i).pinned.map((p) => p.id)).toEqual(["w1"]);
+        expect(feed(i).map((x) => x.kind)).toEqual(["paused", "worker"]);
+    });
+
     it.each([
         ["orphaned", "w1 orphaned", "orphaned", null],
         ["closed", "w1 closed", "closed", null],
@@ -366,13 +377,21 @@ describe("hubTimeline: initiative events", () => {
             ev(20, "chunk-status", "", "b"),
             ev(15, "checkin-raised", "2 4"),
             ev(12, "checkin-answered", "keep going"),
+            ev(11, "checkin-answered", "cleared"),
             ev(8, "auto-paused"),
             ev(6, "auto-resumed"),
+            ev(5, "auto-stopped"),
             ev(4, "effort-note", "ignored", "a"),
+            ev(3, "auto-continued", "fix the pager first"),
+            ev(2, "auto-continued"),
         ];
         expect(feed(input({ effort: effort(chunks, events) }))).toEqual([
+            { kind: "continued", ts: at(2), next: null },
+            { kind: "continued", ts: at(3), next: "fix the pager first" },
+            { kind: "stopped", ts: at(5) },
             { kind: "resumed", ts: at(6) },
             { kind: "paused", ts: at(8) },
+            { kind: "checkin", ts: at(11), answer: "cleared" },
             { kind: "checkin", ts: at(12), answer: "keep going" },
             { kind: "checkin", ts: at(15), answer: "raised", from: 2, to: 4 },
             { kind: "parked", ts: at(20), chunk: 2, label: "b" },
@@ -400,7 +419,7 @@ describe("hubTimeline: initiative events", () => {
             ev(30, "worker-started", "w1 scout", "a"),
         ];
         const r = run("r1", { conductoreffort: undefined, effortref: { effortoid: "e1", chunklabel: "a" } });
-        const entries = feed(input({ effort: effort(chunks, events, null), runs: [r], conductorTab: null }));
+        const entries = feed(input({ effort: effort(chunks, events, null), runs: [r] }));
         expect(entries.map((x) => x.kind)).toEqual(["call", "run"]);
     });
 

@@ -80,6 +80,7 @@ func TestOrchestrationRulesNameRunSpecPlanAndCommands(t *testing.T) {
 		"wsh jarvis dag approve <task>",
 		"wsh jarvis dag status",
 		"wsh jarvis dag report <task> [section]",
+		"wsh effort show <effort> --brief",
 		"wsh effort chunk add <effort>",
 		"wsh effort create",
 		"wsh jarvis complete --report <file>",

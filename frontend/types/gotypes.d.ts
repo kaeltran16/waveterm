@@ -983,6 +983,17 @@ declare global {
         path: string;
     };
 
+    // wshrpc.CommandConductorCloseCheckData
+    type CommandConductorCloseCheckData = {
+        tabid: string;
+    };
+
+    // wshrpc.CommandConductorCloseCheckRtnData
+    type CommandConductorCloseCheckRtnData = {
+        outcome: string;
+        state: string;
+    };
+
     // wshrpc.CommandConsultData
     type CommandConsultData = {
         channelid: string;
@@ -1208,6 +1219,7 @@ declare global {
     type CommandEffortAutoData = {
         effortoid: string;
         action: string;
+        next?: string;
         workspaceid?: string;
         runtime?: string;
         landing?: string;

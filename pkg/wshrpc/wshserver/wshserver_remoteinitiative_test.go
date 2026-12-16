@@ -85,6 +85,7 @@ func TestRemoteInitiativeRefusals(t *testing.T) {
 	}
 	cleanupEffort(t, ordinary.OID)
 	auto := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, 1).OID
+	paused := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, 1).OID
 	gone := uuid.NewString()
 	cases := []struct {
 		name, oid, action string
@@ -92,6 +93,10 @@ func TestRemoteInitiativeRefusals(t *testing.T) {
 	}{
 		{"answered at the desk meanwhile", auto, "keepgoing", true},
 		{"not finished", auto, "ack", true},
+		// the desk's Stop takes both; the phone's only answers a check-in
+		{"a stop once the check-in was answered", auto, "stop", true},
+		{"a stop while paused", paused, "stop", true},
+		{"continue", gone, "continue", false},
 		{"no longer autonomous", ordinary.OID, "stop", true},
 		{"gone", gone, "stop", true},
 		// a missing initiative would read as ErrState, so these show the action is refused before it is read
@@ -110,5 +115,8 @@ func TestRemoteInitiativeRefusals(t *testing.T) {
 	}
 	if a := mustEffort(t, auto).Autonomy; a.State != waveobj.EffortAuto_Auto || len(*starts) != 0 || len(*posted) != 0 {
 		t.Fatalf("refusals left state %s, starts %+v, posted %q", a.State, *starts, *posted)
+	}
+	if a := mustEffort(t, paused).Autonomy; a.State != waveobj.EffortAuto_Paused {
+		t.Fatalf("a refused stop left state %s", a.State)
 	}
 }

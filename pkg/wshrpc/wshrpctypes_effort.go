@@ -21,6 +21,20 @@ type EffortCommands interface {
 	EffortMergeCommand(ctx context.Context, data CommandEffortMergeData) (*waveobj.RunLand, error)
 	EffortRegroundCommand(ctx context.Context, data CommandEffortRegroundData) (*CommandEffortRegroundRtnData, error)
 	EffortChangeMapCommand(ctx context.Context, data CommandEffortChangeMapData) (*EffortChangeMap, error)
+	ConductorCloseCheckCommand(ctx context.Context, data CommandConductorCloseCheckData) (*CommandConductorCloseCheckRtnData, error)
+}
+
+// CommandConductorCloseCheckData asks what closing a tab would do to the initiative it conducts.
+type CommandConductorCloseCheckData struct {
+	TabId string `json:"tabid"`
+}
+
+// CommandConductorCloseCheckRtnData: Outcome is "runs-on" (an event opens a conductor again), "pauses", "stays"
+// (paused, at a check-in, in review or done: the close changes no state) or "none" (the tab is no initiative's
+// current conductor). State is the initiative's state.
+type CommandConductorCloseCheckRtnData struct {
+	Outcome string `json:"outcome"`
+	State   string `json:"state"`
 }
 
 type CommandEffortCreateData struct {
@@ -39,7 +53,9 @@ type CommandEffortCreateData struct {
 // CommandEffortAutoData is one action on an initiative's Autonomy record.
 type CommandEffortAutoData struct {
 	EffortOID string `json:"effortoid"`
-	Action    string `json:"action"` // start | handoff | pause | resume | keepgoing | stop | finish | standing | ack | leave | reopen
+	Action    string `json:"action"` // start | handoff | pause | resume | keepgoing | stop | continue | finish | standing | ack | leave | reopen
+	// continue: what to do next, one line; empty carries on from where it stopped
+	Next string `json:"next,omitempty"`
 	// start
 	WorkspaceId string `json:"workspaceid,omitempty"`
 	Runtime     string `json:"runtime,omitempty"`

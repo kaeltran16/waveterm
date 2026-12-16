@@ -27,6 +27,19 @@ func gateWait() *waveobj.EffortGateWait {
 	return &waveobj.EffortGateWait{Resource: "cpu", Project: "c:\\proj", Role: "worker", Ts: 5}
 }
 
+// finished is a stopped, reported or merged initiative with every field an end writes.
+func finished(state string) waveobj.EffortAutonomy {
+	return waveobj.EffortAutonomy{State: state, Landing: Landing_Branch, Branch: "wave/x", Worktree: "c:/wt/x", Kickoff: "k.md", Done: "it ships",
+		Baseline: 6, HandoffTs: 3, CheckInTs: 4, StoppedTs: 5, NoCommits: true, Report: "r.md", Summary: "half of it", ReportData: &waveobj.EffortReport{Ts: 6},
+		Merge: &waveobj.RunLand{State: "landed"}, Acked: true, GateWait: gateWait()}
+}
+
+// continued is finished back at work: what the kickoff settled, and nothing of the end.
+func continued(baseline int) waveobj.EffortAutonomy {
+	return waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Branch, Branch: "wave/x", Worktree: "c:/wt/x", Kickoff: "k.md", Done: "it ships",
+		Baseline: baseline, HandoffTs: 3}
+}
+
 func TestApplyAllowedTransitions(t *testing.T) {
 	handoff := Facts{Chunks: 6, Landing: Landing_Branch, Done: "it ships", Now: now}
 	cases := []struct {
@@ -45,8 +58,13 @@ func TestApplyAllowedTransitions(t *testing.T) {
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: now}, ""},
 		{"pause a usage wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Usage, UsageResetTs: 9}, Action_Pause, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Usage, PausedTs: now, UsageResetTs: 9}, ""},
+		// a conductor closed mid-turn before its report
+		{"pause a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: 7}, Action_Pause, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Stopped, PausedTs: now, StoppedTs: 7}, ""},
 		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: 5}, Action_Resume, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, "initiative: resumed"},
+		{"resume to a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Stopped, PausedTs: 5, StoppedTs: 7}, Action_Resume, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: 7}, "initiative: resumed"},
 		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_KeepGoing, Facts{Chunks: 12, Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 12}, "initiative: check-in: keep going"},
 		{"stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_Stop, Facts{Now: now},
@@ -68,6 +86,18 @@ func TestApplyAllowedTransitions(t *testing.T) {
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: now}, "initiative: check-in: stop"},
 		{"finish drops the gate wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Main, GateWait: gateWait()}, Action_Finish, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: Landing_Main}, ""},
+		{"stop from auto", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 6, GateWait: gateWait()}, Action_Stop, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Baseline: 6, StoppedTs: now}, "initiative: stop"},
+		{"stop while paused", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: 5, GateWait: gateWait()}, Action_Stop, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: now}, "initiative: stop"},
+		{"stop while paused from a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Stopped, PausedTs: 5, StoppedTs: 4}, Action_Stop, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: now}, "initiative: stop"},
+		{"stop while paused from a usage wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Usage, PausedTs: 5, UsageResetTs: 9}, Action_Stop, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: now}, "initiative: stop"},
+		{"continue a stop", finished(waveobj.EffortAuto_Stopped), Action_Continue, Facts{Chunks: 12, Now: now}, continued(12), "initiative: continue"},
+		{"continue a review", finished(waveobj.EffortAuto_Review), Action_Continue, Facts{Chunks: 12, Now: now, Next: " \n "}, continued(12), "initiative: continue"},
+		{"continue what is done, with what to do next", finished(waveobj.EffortAuto_Done), Action_Continue,
+			Facts{Chunks: 12, Now: now, Next: " add the \"fr\"\n\nlocale,  then stop "}, continued(12), `initiative: continue: add the "fr" locale, then stop`},
 		{"ack", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done}, Action_Ack, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Acked: true}, ""},
 		// the whole status is replaced: the old point and risk go, the server's time is stamped over the sent one
@@ -98,10 +128,11 @@ func TestApplyAllowedTransitions(t *testing.T) {
 func TestApplyRefusesFromOtherStates(t *testing.T) {
 	allowed := map[string][]string{
 		Action_Handoff:   {waveobj.EffortAuto_Kickoff},
-		Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage},
+		Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped},
 		Action_Resume:    {waveobj.EffortAuto_Paused},
 		Action_KeepGoing: {waveobj.EffortAuto_CheckIn},
-		Action_Stop:      {waveobj.EffortAuto_CheckIn},
+		Action_Stop:      {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn},
+		Action_Continue:  {waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done},
 		Action_Finish:    {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Stopped},
 		Action_Ack:       {waveobj.EffortAuto_Done},
 		Action_Standing: {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn, waveobj.EffortAuto_Usage,
@@ -128,6 +159,52 @@ func TestApplyRefusesFromOtherStates(t *testing.T) {
 	a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}
 	if _, err := Apply(&a, "explode", Facts{}); err == nil {
 		t.Fatal("an unknown action was accepted")
+	}
+}
+
+func TestStopRefusals(t *testing.T) {
+	cases := []struct {
+		name  string
+		a     waveobj.EffortAutonomy
+		facts Facts
+	}{
+		// no kickoff file to report against yet
+		{"paused in the kickoff", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Kickoff, PausedTs: 5}, Facts{Now: now}},
+		{"a check-in's answer once it was answered", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, Facts{Now: now, CheckInOnly: true}},
+		{"a check-in's answer while paused", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, Facts{Now: now, CheckInOnly: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := c.a
+			if _, err := Apply(&a, Action_Stop, c.facts); !errors.Is(err, ErrState) || !reflect.DeepEqual(a, c.a) {
+				t.Fatalf("err = %v leaving %+v, want ErrState and nothing changed", err, a)
+			}
+		})
+	}
+}
+
+// the conductor may still be writing its report when the user continues
+func TestFinishWaitsForTheContinueLine(t *testing.T) {
+	a := &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Landing: Landing_Main, StoppedTs: 5}
+	for _, next := range []string{"", "the docs"} {
+		a.State, a.StoppedTs = waveobj.EffortAuto_Stopped, 5
+		line, err := Apply(a, Action_Continue, Facts{Chunks: 2, Now: now, Next: next})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Pending = []string{Line("run r1 landed"), line}
+		before := a.Clone()
+		if _, err := Apply(a, Action_Finish, Facts{Chunks: 2, Now: now}); err == nil || !strings.HasPrefix(err.Error(), "EC-AUTO-CONTINUED: ") || !reflect.DeepEqual(a, before) {
+			t.Fatalf("err = %v leaving %+v, want a refusal that changes nothing", err, a)
+		}
+		// delivered
+		a.Pending = []string{Line("run r1 landed")}
+		if _, err := Apply(a, Action_Finish, Facts{Chunks: 2, Now: now}); err != nil {
+			t.Fatal(err)
+		}
+		if a.State != waveobj.EffortAuto_Done || a.StoppedTs != 0 {
+			t.Fatalf("finished after a continue = %+v, want done and not stopped", a)
+		}
 	}
 }
 
@@ -357,6 +434,11 @@ func TestNoteChunksRaisesTheCheckInAtEachDoubling(t *testing.T) {
 	if NoteChunks(paused, now) || len(paused.Events) != 0 {
 		t.Fatal("a paused initiative raised the check-in")
 	}
+	closed := &waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 1},
+		Chunks: []waveobj.EffortChunk{{Status: "done"}, {Status: "deferred"}}}
+	if NoteChunks(closed, now) {
+		t.Fatal("an initiative with nothing open raised the check-in")
+	}
 }
 
 // the actions the timeline tells record one event each; a refused one records none
@@ -365,6 +447,9 @@ func TestApplyToRecordsTheActionsEvent(t *testing.T) {
 		action, from string
 		want         []waveobj.EffortEvent
 	}{
+		{Action_Stop, waveobj.EffortAuto_Auto, []waveobj.EffortEvent{{Ts: now, Kind: "auto-stopped"}}},
+		{Action_Stop, waveobj.EffortAuto_Paused, []waveobj.EffortEvent{{Ts: now, Kind: "auto-stopped"}}},
+		{Action_Continue, waveobj.EffortAuto_Done, []waveobj.EffortEvent{{Ts: now, Kind: "auto-continued", Text: "the docs next"}}},
 		{Action_Pause, waveobj.EffortAuto_Auto, []waveobj.EffortEvent{{Ts: now, Kind: "auto-paused"}}},
 		{Action_Resume, waveobj.EffortAuto_Paused, []waveobj.EffortEvent{{Ts: now, Kind: "auto-resumed"}}},
 		{Action_KeepGoing, waveobj.EffortAuto_CheckIn, []waveobj.EffortEvent{{Ts: now, Kind: "checkin-answered", Text: "keep going"}}},
@@ -376,7 +461,7 @@ func TestApplyToRecordsTheActionsEvent(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.action+" from "+c.from, func(t *testing.T) {
 			e := &waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: c.from, PausedFrom: waveobj.EffortAuto_Auto}}
-			_, err := ApplyTo(e, c.action, Facts{Now: now})
+			_, err := ApplyTo(e, c.action, Facts{Now: now, Next: "the docs\nnext"})
 			if refused := c.want == nil && c.action != Action_Finish; refused != (err != nil) {
 				t.Fatalf("err = %v, want refused = %v", err, refused)
 			}
@@ -429,11 +514,81 @@ func TestGateRunShapesEachMode(t *testing.T) {
 }
 
 func TestUnblockedLines(t *testing.T) {
-	before := []waveobj.EffortChunk{{Label: "a", Status: "blocked"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "active"}}
-	after := []waveobj.EffortChunk{{Label: "a", Status: "active"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "blocked"}}
-	got := Unblocked(before, after)
-	if want := []string{"initiative: chunk unblocked: a"}; !slices.Equal(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
+	status := func(text string) waveobj.EffortNote { return waveobj.EffortNote{Text: text, Author: "you"} }
+	parked := waveobj.EffortNote{Text: "marked blocked · amend the line, or drop the chunk?", Author: "agent"}
+	long := strings.Repeat("é", 1001)
+	cases := []struct {
+		name, label, from, to string
+		added                 []waveobj.EffortNote
+		want                  []string
+	}{
+		{"no note", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending")}, []string{"initiative: chunk unblocked: a"}},
+		{"a blank note", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending ·  \n ")}, []string{"initiative: chunk unblocked: a"}},
+		{"an answer", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending · drop it")},
+			[]string{`initiative: chunk unblocked: a (the user answered: "drop it")`}},
+		{"an answer on several lines", "a", "blocked", "active", []waveobj.EffortNote{status("marked active · drop it,\n\nthen  go on")},
+			[]string{`initiative: chunk unblocked: a (the user answered: "drop it, then go on")`}},
+		{"an answer of 1001 characters", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending · " + long)},
+			[]string{`initiative: chunk unblocked: a (the user answered: "` + strings.Repeat("é", 999) + `…")`}},
+		{"an answer with a later note in its batch", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending · drop it"), status("owner set to soc")},
+			[]string{`initiative: chunk unblocked: a (the user answered: "drop it")`}},
+		// another agent's reason is not the user's word
+		{"an agent's note", "a", "blocked", "active", []waveobj.EffortNote{{Text: "marked active · taking this", Author: "agent"}}, []string{"initiative: chunk unblocked: a"}},
+		{"still blocked", "a", "blocked", "blocked", []waveobj.EffortNote{status("more detail")}, nil},
+		{"was not blocked", "a", "active", "pending", []waveobj.EffortNote{status("marked pending · later")}, nil},
+		{"now blocked", "a", "active", "blocked", []waveobj.EffortNote{status("marked blocked · which?")}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := []waveobj.EffortChunk{{Label: "other", Status: "active"}, {Label: c.label, Status: c.from, Notes: []waveobj.EffortNote{parked}}}
+			after := []waveobj.EffortChunk{{Label: "other", Status: "active"}, {Label: c.label, Status: c.to, Notes: append([]waveobj.EffortNote{parked}, c.added...)}}
+			if got := Unblocked(before, after); !slices.Equal(got, c.want) {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// a check-in raised at 6 of a baseline of 3
+func TestClearCheckIn(t *testing.T) {
+	cases := []struct {
+		name, state string
+		statuses    []string
+		want        bool
+	}{
+		{"under the threshold", waveobj.EffortAuto_CheckIn, []string{"done", "done", "done", "active", "pending"}, true},
+		{"nothing open", waveobj.EffortAuto_CheckIn, []string{"done", "done", "skipped", "deferred", "done", "done"}, true},
+		{"one pending", waveobj.EffortAuto_CheckIn, []string{"done", "done", "done", "done", "done", "pending"}, false},
+		{"one parked", waveobj.EffortAuto_CheckIn, []string{"done", "done", "done", "done", "done", "blocked"}, false},
+		{"not at a check-in", waveobj.EffortAuto_Paused, []string{"done"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := &waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: c.state, Baseline: 3, CheckInTs: 5}}
+			for i, s := range c.statuses {
+				e.Chunks = append(e.Chunks, waveobj.EffortChunk{Label: fmt.Sprint(i), Status: s})
+			}
+			line := ClearCheckIn(e, now)
+			if !c.want {
+				if line != "" || e.Autonomy.State != c.state || e.Autonomy.CheckInTs != 5 || len(e.Events) != 0 {
+					t.Fatalf("owed %q leaving %+v with events %+v, want nothing changed", line, e.Autonomy, e.Events)
+				}
+				return
+			}
+			want := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 3}
+			if line != "initiative: check-in: cleared" || !reflect.DeepEqual(*e.Autonomy, want) {
+				t.Fatalf("owed %q leaving %+v, want %+v", line, e.Autonomy, want)
+			}
+			if events := []waveobj.EffortEvent{{Ts: now, Kind: "checkin-answered", Text: "cleared"}}; !reflect.DeepEqual(e.Events, events) {
+				t.Fatalf("events %+v, want %+v", e.Events, events)
+			}
+			if again := ClearCheckIn(e, now); again != "" || len(e.Events) != 1 {
+				t.Fatalf("cleared twice: %q", again)
+			}
+		})
+	}
+	if got := ClearCheckIn(&waveobj.Effort{}, now); got != "" {
+		t.Fatalf("an ordinary initiative owed %q", got)
 	}
 }
 

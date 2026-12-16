@@ -1,11 +1,13 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { globalStore } from "@/app/store/jotaiStore";
 import { describe, expect, it, vi } from "vitest";
 import type { QueueRow } from "./briefingmodel";
 import { buildAttentionQueue, queueActions, type QueueAct } from "./briefingmodel";
 import { ackAll, actOnQueue, openQueueRow, startAutonomy } from "./briefqueueactions";
 import { queueLine, type BriefLine } from "./briefrows";
+import { unblockFieldsAtom } from "./chunkunblockstore";
 
 // briefqueueactions takes only a constant from petactrun, whose router import is most of this file's import time
 vi.mock("./openref", () => ({}));
@@ -164,6 +166,7 @@ describe("a blocked chunk's row", () => {
     const chunk = { effortOref: "effort:e1", label: "S6 soak", needs: "needs: a DEV soak" };
     const blocked = row({ wireKind: "chunk-blocked", channelId: "", runId: null, chunk });
     const act = (kind: QueueAct["kind"]) => queueActions(blocked).find((a) => a.kind === kind)!;
+    const key = "chunk:effort:e1:S6 soak";
 
     it("offers Unblock and Done in place of Open", () => {
         expect(queueActions(blocked).map((a) => a.label)).toEqual(["Unblock", "Done"]);
@@ -186,6 +189,19 @@ describe("a blocked chunk's row", () => {
         );
     });
 
+    // decision 16: the tab's field is the one place that takes the answer
+    it("a parked chunk's Unblock opens its initiative on the open answer field and writes nothing; Done still writes", async () => {
+        const parked = row({ ...blocked, chunk: { ...chunk, parked: true } });
+        const deps = fakeDeps();
+        await actOnQueue(deps, parked, line(null), act("unblock-chunk"));
+        expect(deps.openLine).toHaveBeenCalledWith({ queue: { kind: "oref", oref: "effort:e1" } });
+        expect([...globalStore.get(unblockFieldsAtom).keys()]).toEqual([key]);
+        expect(deps.rpc.setChunkStatus).not.toHaveBeenCalled();
+        expect(deps.settle).not.toHaveBeenCalled();
+        await actOnQueue(deps, parked, line(null), act("done-chunk"));
+        expect(deps.rpc.setChunkStatus).toHaveBeenCalledWith("effort:e1", "S6 soak", "done");
+    });
+
     it("marks done", async () => {
         const deps = fakeDeps();
         await actOnQueue(deps, blocked, line(null), act("done-chunk"));
@@ -201,7 +217,6 @@ describe("a blocked chunk's row", () => {
     });
 
     // F14: the row and the initiative's count leave at the click, not on the next reload
-    const key = "chunk:effort:e1:S6 soak";
     it("settles the chunk before the write goes out", async () => {
         for (const kind of ["unblock-chunk", "done-chunk"] as const) {
             const deps = fakeDeps();

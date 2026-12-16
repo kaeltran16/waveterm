@@ -5,7 +5,8 @@
 // into the object store, as loadDevMockRoster does at boot. Conductor tabs are named as the conductor names them
 // ("Conductor: <initiative title>"). The focused agent is the user's plain agent, so no conductor row reads selected.
 //
-// Steps: main, main-acting, main-menu, main-close, main-landed, main-fold, main-focus-seeds, main-open-beside,
+// Steps: main, main-acting, main-menu, main-close, main-close-pauses, main-close-changed,
+// main-close-unknown, main-landed, main-fold, main-focus-seeds, main-open-beside,
 // pane-no-run-tabs, pane-file-joins, main-open, states, waits, cases-asking, cases-long, cases-leadless, gone.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
@@ -20,6 +21,7 @@ const FOCUS = "user-agent";
 const STARTED = "cond-work-agent";
 const LIVE_LEAD = "cond-work-lead";
 const LANDED_LEADS = ["cond-work-landed-1", "cond-work-landed-2", "cond-work-landed-3"];
+const LIVE_RUN = "Pause gate on run and worker starts";
 const LIVE_WORKERS = ["Surface the gate in the run log", "Test the gate end to end"];
 const USER_LEAD = "user-lead";
 // the row padding agenttree.tsx's levelPad puts a row's leading column at: ROW_PAD_PX + LEVEL_PX * depth
@@ -127,6 +129,61 @@ const clickRow = (h, sel) =>
     agentPage(h, `const el = document.querySelector(${JSON.stringify(sel)}); el?.click(); return el != null;`);
 const CHIP = `[data-agent-tree] [data-tree-agent="${COND}"] button[aria-label$=" runs"]`;
 const LANDED = `[data-agent-tree] [data-tree-row="landed"] > div`;
+
+// Opens the conductor's close dialog with the server's close check answered in the page: each answer once, the last one
+// again ({ error } refuses it). The closes it sends are recorded, not sent, since the fixture's tabs are in no store,
+// and the fixture's runs go into the loaded runs, where the dialog finds the live one. Returns the dialog's message.
+const openClose = (h, f, answers) =>
+    agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const { WorkspaceService } = await mod("app/store/services.ts");
+        const { cockpitRunsAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        const { confirmCloseSession } = await mod("app/view/agents/agentactions.ts");
+        const answers = ${JSON.stringify(answers)};
+        const closed = (window.__condTreeClosed = []);
+        RpcApi.ConductorCloseCheckCommand = async () => {
+            const a = answers.length > 1 ? answers.shift() : answers[0];
+            if (a.error) throw new Error(a.error);
+            return a;
+        };
+        RpcApi.AgentsCloseCommand = async (_c, d) => void closed.push(d.tab);
+        WorkspaceService.CloseTab = async (_ws, id) => void closed.push(id);
+        globalStore.set(cockpitRunsAtom, (prev) => ({ ...prev, byChannel: { ...prev.byChannel, ${JSON.stringify(NAME)}: ${JSON.stringify(f.runs)} } }));
+        const model = agentsModel();
+        confirmCloseSession(globalStore.get(model.agentsAtom).find((a) => a.id === "${COND}"), model);
+        const message = () => document.body.innerText.match(/End the session for.*/)?.[0] ?? null;
+        await until(() => message() != null, ${WAIT_MS});
+        return message();`
+    );
+// confirms the open dialog and waits for what `done` (over the message and the closes sent) looks for
+const confirmClose = (h, done) =>
+    agentPage(
+        h,
+        `const message = () => document.body.innerText.match(/End the session for.*/)?.[0] ?? null;
+        [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Close conductor"))?.click();
+        const ok = await until(() => (${done})(message(), window.__condTreeClosed), ${WAIT_MS});
+        return { ok, message: message(), closed: window.__condTreeClosed };`
+    );
+// puts the calls and the runs back and drops a dialog still open
+const endClose = (h) =>
+    agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const { WorkspaceService } = await mod("app/store/services.ts");
+        const { cockpitRunsAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        const { modalsModel } = await mod("app/store/modalmodel.ts");
+        while (modalsModel.isModalOpen("ConfirmModal")) modalsModel.popModal();
+        delete RpcApi.ConductorCloseCheckCommand;
+        delete RpcApi.AgentsCloseCommand;
+        delete WorkspaceService.CloseTab;
+        delete window.__condTreeClosed;
+        globalStore.set(cockpitRunsAtom, (prev) => {
+            const { ${JSON.stringify(NAME)}: _fixture, ...byChannel } = prev.byChannel;
+            return { ...prev, byChannel };
+        });
+        return true;`
+    );
 
 export const CONDUCTOR_TREE_SCENARIOS = [
     {
@@ -245,44 +302,57 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 JSON.stringify(menu)
             );
 
-            // main-close: the closes are recorded, not sent, since the fixture's tabs are in no store
+            // main-close
             await roster(h, f, { [STARTED]: { state: "idle", stopped: true } });
             await waitFor(h, `(rows) => rows.some((r) => r.id === ${JSON.stringify(STARTED)})`);
-            const asked = await agentPage(
-                h,
-                `const { confirmCloseSession } = await mod("app/view/agents/agentactions.ts");
-                const model = agentsModel();
-                confirmCloseSession(globalStore.get(model.agentsAtom).find((a) => a.id === "${COND}"), model);
-                const button = () => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Close conductor"));
-                return { shown: await until(() => button() != null, 2000) };`
-            );
+            const RUNS_ON = { outcome: "runs-on", state: "auto" };
+            const PAUSES = { outcome: "pauses", state: "auto" };
+            const RUNS_ON_LINE = `The initiative keeps running. Arc opens a conductor again for run “${LIVE_RUN}”.`;
+            const PAUSES_LINE = "It is at work, so closing it pauses the initiative. Resume continues it.";
+            const asked = await openClose(h, f, [RUNS_ON]);
             await h.shot(SHOT(11, "main-close"));
-            const closing = await agentPage(
-                h,
-                `const { RpcApi } = await mod("app/store/wshclientapi.ts");
-                const { WorkspaceService } = await mod("app/store/services.ts");
-                const closed = [];
-                const message = document.body.innerText.match(/End the session for.*/)?.[0] ?? null;
-                RpcApi.AgentsCloseCommand = async (_c, d) => void closed.push(d.tab);
-                WorkspaceService.CloseTab = async (_ws, id) => void closed.push(id);
-                try {
-                    [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Close conductor"))?.click();
-                    await until(() => closed.includes("${COND}"), 2000);
-                } finally {
-                    delete RpcApi.AgentsCloseCommand;
-                    delete WorkspaceService.CloseTab;
-                }
-                return { message, closed };`
-            );
+            const closing = await confirmClose(h, `(_message, closed) => closed.includes("${COND}")`);
+            await endClose(h);
             rec(
-                "main-close: closing the conductor names its 3 finished runs and 1 finished agent, closes those and then its own tab, and leaves the live run",
-                asked?.shown &&
-                    closing?.message?.includes("3 finished runs and 1 finished agent") &&
-                    closing.closed.at(-1) === COND &&
+                "main-close: closing the conductor at its prompt names its 3 finished runs and 1 finished agent and says the initiative keeps running and which live run opens a conductor again; it closes the finished ones and then its own tab, and leaves the live run",
+                asked?.includes("3 finished runs and 1 finished agent") &&
+                    asked.endsWith(RUNS_ON_LINE) &&
+                    closing?.closed.at(-1) === COND &&
                     closing.closed[0] === STARTED &&
                     LANDED_LEADS.every((id) => closing.closed.includes(id)) &&
                     !closing.closed.includes(LIVE_LEAD),
-                JSON.stringify(closing)
+                JSON.stringify({ asked, closing })
+            );
+
+            // main-close-pauses
+            const pauses = await openClose(h, f, [PAUSES]);
+            await h.shot(SHOT(12, "main-close-pauses"));
+            await endClose(h);
+            rec(
+                "main-close-pauses: closing a conductor at work says it pauses the initiative and that Resume continues it",
+                pauses?.includes(PAUSES_LINE),
+                JSON.stringify(pauses)
+            );
+
+            // main-close-changed
+            const before = await openClose(h, f, [RUNS_ON, PAUSES]);
+            const changed = await confirmClose(h, `(message) => message?.includes(${JSON.stringify(PAUSES_LINE)})`);
+            await h.shot(SHOT(13, "main-close-changed"));
+            await endClose(h);
+            rec(
+                "main-close-changed: a conductor that starts a turn while its dialog is open gets the dialog again at the confirm, with the pausing line, and nothing is closed",
+                before?.endsWith(RUNS_ON_LINE) && changed?.ok && changed.closed.length === 0,
+                JSON.stringify({ before, changed })
+            );
+
+            // main-close-unknown
+            const unknown = await openClose(h, f, [{ error: "the store is busy" }]);
+            await h.shot(SHOT(14, "main-close-unknown"));
+            await endClose(h);
+            rec(
+                "main-close-unknown: a close check that fails says Arc could not tell, and why",
+                unknown?.includes("Arc could not tell what this does to the initiative: the store is busy."),
+                JSON.stringify(unknown)
             );
             await roster(h, f);
 
@@ -718,6 +788,7 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 // a fixture session focused on the Agent surface keeps the start error wavesrv's refusal of its block
                 // left, which reads it idle in a later arrange
                 await clearStartErrors(h, f);
+                await endClose(h);
             } catch (e) {
                 console.error(`${NAME}: clearing the fixture state failed: ${e?.message ?? e}`);
             }

@@ -80,7 +80,8 @@ func seedWorkspace(t *testing.T, tabIds ...string) string {
 	return ws.OID
 }
 
-// autoEffort is an initiative in the mode, in state, with n chunks.
+// autoEffort is an initiative in the mode, in state, with n chunks. A workspace and no conductor is one whose
+// conductor's tab was closed.
 func autoEffort(t *testing.T, a waveobj.EffortAutonomy, n int) *waveobj.Effort {
 	t.Helper()
 	if a.Conductor != "" && a.Workspace == "" {
@@ -95,7 +96,7 @@ func autoEffort(t *testing.T, a waveobj.EffortAutonomy, n int) *waveobj.Effort {
 		t.Fatal(err)
 	}
 	cleanupEffort(t, e.OID)
-	if a.Conductor != "" {
+	if a.Conductor != "" || a.Workspace != "" {
 		return e
 	}
 	// a live conductor, so an answer is typed to it rather than starting a new one
@@ -583,6 +584,200 @@ func TestPauseAndResumeOweTheResumedLine(t *testing.T) {
 	}
 }
 
+func TestStopWhileARunIsLive(t *testing.T) {
+	ctx := context.Background()
+	for _, from := range []waveobj.EffortAutonomy{
+		{State: waveobj.EffortAuto_Auto}, {State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: 1},
+	} {
+		t.Run(from.State, func(t *testing.T) {
+			_, posted := stubConductor(t, nil)
+			e := autoEffort(t, from, 1)
+			run := &waveobj.Run{OID: uuid.NewString(), Status: jarvis.RunStatus_Executing, EffortRef: &waveobj.RunEffortRef{EffortOID: e.OID}}
+			mustAct(t, wstore.DBInsert(ctx, run))
+			t.Cleanup(func() { wstore.DBDelete(ctx, waveobj.OType_Run, run.OID) })
+
+			mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Stop}))
+			if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Stopped || a.StoppedTs == 0 || a.PausedFrom != "" {
+				t.Fatalf("stop left %+v", a)
+			}
+			if got := initiativeEvents(t, e.OID); !slices.Equal(*posted, []string{"initiative: stop"}) || !slices.Equal(got, []string{"auto-stopped|"}) {
+				t.Fatalf("posted %q, events %q", *posted, got)
+			}
+			if got, err := wstore.DBMustGet[*waveobj.Run](ctx, run.OID); err != nil || got.Status != jarvis.RunStatus_Executing {
+				t.Fatalf("the live run is %+v, %v; want it left running", got, err)
+			}
+		})
+	}
+}
+
+// stoppedOnABranch is an initiative handed off on the branch landing, stopped, with one commit main lacks.
+func stoppedOnABranch(t *testing.T) (e *waveobj.Effort, tip string, git func(...string) string) {
+	t.Helper()
+	e, branch, git := keptBranchEffort(t)
+	mustAct(t, handoffOn(t, e.OID, effortauto.Landing_Branch))
+	git("-C", mustEffort(t, e.OID).Autonomy.Worktree, "commit", "-q", "--allow-empty", "-m", "landed work")
+	mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Stop}))
+	return mustEffort(t, e.OID), git("rev-parse", branch), git
+}
+
+// mergedAway leaves e as a merge of its branch does: done, with the branch and its tree removed.
+func mergedAway(t *testing.T, e *waveobj.Effort, git func(...string) string) {
+	t.Helper()
+	git("merge", "-q", "--no-ff", "-m", "merge", e.Autonomy.Branch)
+	git("worktree", "remove", "--force", e.Autonomy.Worktree)
+	git("branch", "-q", "-D", e.Autonomy.Branch)
+	mustAct(t, effortstore.Update(context.Background(), e.OID, func(s *waveobj.Effort) error {
+		s.Status, s.Autonomy.State, s.Autonomy.Worktree = "done", waveobj.EffortAuto_Done, "c:/a tree no longer there"
+		s.Autonomy.Merge = &waveobj.RunLand{State: orchestrate.LandState_Landed}
+		return nil
+	}))
+}
+
+func TestContinueOnTheBranchLanding(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("merged %v", merged), func(t *testing.T) {
+			e, tip, git := stoppedOnABranch(t)
+			if merged {
+				mergedAway(t, e, git)
+				tip = git("rev-parse", "main")
+			}
+			_, posted := stubConductor(t, nil)
+			addChunk := wshrpc.CommandEffortMutateData{EffortOID: e.OID, Ops: []wshrpc.EffortOp{{Op: "addChunk", Label: "c3"}}}
+			if _, err := (&WshServer{}).EffortMutateCommand(context.Background(), addChunk); err != nil {
+				t.Fatal(err)
+			}
+
+			mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Continue, Next: "the docs"}))
+			got := mustEffort(t, e.OID)
+			a := got.Autonomy
+			if a.State != waveobj.EffortAuto_Auto || got.Status != "active" || a.Baseline != 3 || a.StoppedTs != 0 || a.Merge != nil {
+				t.Fatalf("continue left status %s, autonomy %+v", got.Status, a)
+			}
+			if a.Kickoff != e.Autonomy.Kickoff || a.Done != e.Autonomy.Done || a.Landing != effortauto.Landing_Branch || a.Branch != e.Autonomy.Branch {
+				t.Fatalf("continue changed what the kickoff settled: %+v, from %+v", a, e.Autonomy)
+			}
+			if on, head := git("-C", a.Worktree, "rev-parse", "--abbrev-ref", "HEAD"), git("-C", a.Worktree, "rev-parse", "HEAD"); on != a.Branch || head != tip {
+				t.Fatalf("the recorded tree %s is on %s at %s, want %s at %s", a.Worktree, on, head, a.Branch, tip)
+			}
+			if !slices.Equal(*posted, []string{"initiative: continue: the docs"}) {
+				t.Fatalf("posted %q", *posted)
+			}
+			if evs := initiativeEvents(t, e.OID); evs[len(evs)-1] != "auto-continued|the docs" {
+				t.Fatalf("events %q, want the last to keep what to do next", evs)
+			}
+		})
+	}
+}
+
+// one that cannot open its conductor removes the branch it made, and not one it took up
+func TestAContinueThatFailsLeavesTheInitiativeAsItWas(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("merged %v", merged), func(t *testing.T) {
+			e, tip, git := stoppedOnABranch(t)
+			if merged {
+				mergedAway(t, e, git)
+				tip = ""
+			}
+			stubConductor(t, errors.New("no memory"))
+			mustAct(t, effortstore.Update(context.Background(), e.OID, func(s *waveobj.Effort) error {
+				s.Autonomy.Conductor, s.Autonomy.Workspace = "", seedWorkspace(t)
+				return nil
+			}))
+			before := mustEffort(t, e.OID)
+			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Continue, WorkspaceId: "ws-1"})
+			if err == nil || !strings.Contains(err.Error(), "no memory") {
+				t.Fatalf("err = %v, want the start's error", err)
+			}
+			if got := mustEffort(t, e.OID); !reflect.DeepEqual(got.Autonomy, before.Autonomy) || got.Status != before.Status {
+				t.Fatalf("the failed continue left status %s, %+v; want %s, %+v", got.Status, got.Autonomy, before.Status, before.Autonomy)
+			}
+			if got := git("for-each-ref", "--format=%(objectname)", "refs/heads/"+e.Autonomy.Branch); got != tip {
+				t.Fatalf("the branch is at %q, want %q", got, tip)
+			}
+			tree := filepath.Join(orchestrate.WorktreeRoot(), orchestrate.InitiativeKey(e.OID))
+			if _, serr := os.Stat(tree); (serr == nil) == merged {
+				t.Fatalf("the tree is on disk: %v, want %v", serr == nil, !merged)
+			}
+		})
+	}
+}
+
+func TestContinueRefusalsMakeNoBranch(t *testing.T) {
+	cases := []struct {
+		name    string
+		a       waveobj.EffortAutonomy
+		wantErr string
+	}{
+		{"in auto", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, "EC-AUTO-STATE"},
+		{"paused from a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Stopped}, "EC-AUTO-STATE"},
+		{"its conductor on another machine", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Conductor: "tab:" + uuid.NewString(), Workspace: uuid.NewString()}, "another machine"},
+		{"its conductor closed on another machine", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Workspace: uuid.NewString()}, "another machine"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, _, git := keptBranchEffort(t)
+			starts, posted := stubConductor(t, nil)
+			c.a.Landing = effortauto.Landing_Branch
+			e := autoEffort(t, c.a, 1)
+			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Continue, WorkspaceId: "ws-1"})
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("err = %v, want %s", err, c.wantErr)
+			}
+			if got := mustEffort(t, e.OID).Autonomy; !reflect.DeepEqual(got, e.Autonomy) || len(*starts) != 0 || len(*posted) != 0 {
+				t.Fatalf("the refused continue left %+v, starts %+v, posted %q", got, *starts, *posted)
+			}
+			if out := git("branch", "--list", "wave/*"); out != "" {
+				t.Fatalf("the refused continue made %s", out)
+			}
+		})
+	}
+}
+
+// a finish that arrives between the continue and the line it owes would end what the user just continued
+func TestAFinishDuringAContinueIsRefused(t *testing.T) {
+	stubConductor(t, nil)
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Landing: effortauto.Landing_Main}, 1)
+	tab, err := wstore.DBMustGet[*waveobj.Tab](context.Background(), strings.TrimPrefix(e.Autonomy.Conductor, "tab:"))
+	mustAct(t, err)
+	report := filepath.Join(t.TempDir(), "report.md")
+	mustAct(t, os.WriteFile(report, []byte("# What landed\n"), 0o644))
+	finish := func() error {
+		return autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Finish, Report: report,
+			Summary: "stopped", SourceBlock: "block:" + tab.BlockIds[0]})
+	}
+	var during error
+	conductor.Post = func(context.Context, string, string) { during = finish() }
+	mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Continue}))
+	if a := mustEffort(t, e.OID).Autonomy; during == nil || a.State != waveobj.EffortAuto_Auto || a.Report != "" {
+		t.Fatalf("a finish during the continue: err = %v leaving %+v, want it refused", during, a)
+	}
+	mustAct(t, finish())
+}
+
+func TestResumeReopensAKickoffsClosedConductor(t *testing.T) {
+	starts, posted := stubConductor(t, nil)
+	tabId, _ := seedConductorTab(t, uuid.NewString(), nil)
+	var reopened []string
+	prev := reopenConductor
+	reopenConductor = func(_ context.Context, oid, workspaceId string) (string, error) {
+		reopened = append(reopened, oid+" "+workspaceId)
+		return tabId, nil
+	}
+	t.Cleanup(func() { reopenConductor = prev })
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Kickoff, Session: "sess-1", Workspace: seedWorkspace(t)}, 1)
+
+	mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Resume, WorkspaceId: "ws-1"}))
+	if !slices.Equal(reopened, []string{e.OID + " ws-1"}) || len(*starts) != 0 {
+		t.Fatalf("reopened %q, started %+v; want the closed session reopened and no new one", reopened, *starts)
+	}
+	if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Kickoff || a.Conductor != "tab:"+tabId || a.Workspace != "ws-1" {
+		t.Fatalf("resume left %+v", a)
+	}
+	if !slices.Equal(*posted, []string{"initiative: resumed"}) {
+		t.Fatalf("posted %q", *posted)
+	}
+}
+
 func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 	closed := "tab:" + uuid.NewString()
 	cases := []struct {
@@ -593,12 +788,18 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 		wantLine  string // "" when no new conductor starts
 		wantErr   string
 		elsewhere bool // the conductor runs on another machine: the line is owed to it there
+		cleared   bool // the close cleared the record, as each does now; an older one still names the closed tab
 	}{
-		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "ws-1", "initiative: resumed", "", false},
-		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", false},
-		{"an action owing no line", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Pause, "", "", "", false},
-		{"resume without a workspace", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "", "", "EC-AUTO-WORKSPACE", false},
-		{"keep going, the conductor on another machine", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", true},
+		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "ws-1", "initiative: resumed", "", false, false},
+		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", false, false},
+		{"keep going after a close that cleared the record", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", false, true},
+		{"stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Stop, "ws-1", "initiative: stop", "", false, true},
+		{"continue", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: effortauto.Landing_Main}, effortauto.Action_Continue, "ws-1", "initiative: continue", "", false, true},
+		{"resume after the kickoff, its session recorded", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, Session: "sess-1"}, effortauto.Action_Resume, "ws-1", "initiative: resumed", "", false, true},
+		{"resume the kickoff, its session not recorded", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Kickoff}, effortauto.Action_Resume, "ws-1", "initiative: resumed", "", false, true},
+		{"an action owing no line", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Pause, "", "", "", false, false},
+		{"resume without a workspace", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "", "", "EC-AUTO-WORKSPACE", false, false},
+		{"keep going, the conductor on another machine", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", true, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -607,6 +808,9 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 			if c.elsewhere {
 				// a workspace this store does not have
 				c.a.Workspace = uuid.NewString()
+			}
+			if c.cleared {
+				c.a.Conductor, c.a.Workspace = "", seedWorkspace(t)
 			}
 			e := autoEffort(t, c.a, 1)
 			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: c.action, WorkspaceId: c.workspace})
@@ -787,6 +991,12 @@ func TestPauseAndResumeDuringTheFirstStartStartOneConductor(t *testing.T) {
 }
 
 func TestAResumeBeforeTheFirstStartStartsTheOnlyConductor(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closed since %v", closed), func(t *testing.T) { resumeBeforeTheFirstStart(t, closed) })
+	}
+}
+
+func resumeBeforeTheFirstStart(t *testing.T, closed bool) {
 	starts, _ := stubConductor(t, nil)
 	e := &waveobj.Effort{Title: "Not started yet", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}}
 	if err := effortstore.Create(context.Background(), e); err != nil {
@@ -795,6 +1005,15 @@ func TestAResumeBeforeTheFirstStartStartsTheOnlyConductor(t *testing.T) {
 	cleanupEffort(t, e.OID)
 	for _, action := range []string{effortauto.Action_Pause, effortauto.Action_Resume} {
 		if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: action, WorkspaceId: "ws-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if closed {
+		// as the close leaves it
+		if err := effortstore.Update(context.Background(), e.OID, func(s *waveobj.Effort) error {
+			s.Autonomy.Conductor = ""
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

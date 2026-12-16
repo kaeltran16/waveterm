@@ -110,14 +110,36 @@ func firstLine(text string) string {
 // conductor's through ConductorNotice, any other parent's typed when canType. False when neither took it: the words
 // then stay for the notice that does go out.
 func sendNoticeLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, parentTabId, parentBlock string,
-	notice func(workerName, workerTabId string, said []string) string, canType bool) bool {
-	unsaid := readUnsaid(ctx, tab, block)
-	text := notice(tab.Name, tab.OID, unsaid.texts)
-	if ConductorNotice == nil || !ConductorNotice(ctx, parentTabId, text) {
-		if !canType {
-			return false
+	notice noticeText, canType bool) bool {
+	return quoteUnsaidLocked(ctx, tab, block, notice, func(text string) bool {
+		if ConductorNotice != nil && ConductorNotice(ctx, parentTabId, text) {
+			return true
 		}
-		deliverNotice(parentBlock, text)
+		if canType {
+			deliverNotice(parentBlock, text)
+		}
+		return canType
+	})
+}
+
+// oweInitiativeLocked hands the notice of a conductor's worker whose conductor's tab is gone to its initiative, with the
+// user's words as sendNoticeLocked does. False when no initiative takes it.
+func oweInitiativeLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, notice noticeText) bool {
+	return initiativeTakes(ctx, tab) && quoteUnsaidLocked(ctx, tab, block, notice, func(text string) bool {
+		return InitiativeNotice(ctx, tab, text)
+	})
+}
+
+func initiativeTakes(ctx context.Context, tab *waveobj.Tab) bool {
+	return InitiativeTakes != nil && tab.Meta.HasKey(MetaWorkerInitiative) && InitiativeTakes(ctx, tab)
+}
+
+// quoteUnsaidLocked words the notice with what the user told the worker since the last one and hands it to take. Once
+// taken, no later notice quotes those words.
+func quoteUnsaidLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, notice noticeText, take func(text string) bool) bool {
+	unsaid := readUnsaid(ctx, tab, block)
+	if !take(notice(tab.Name, tab.OID, unsaid.texts)) {
+		return false
 	}
 	if unsaid.coveredTs != 0 {
 		if err := setBlockMeta(ctx, block.OID, metaToldTs, unsaid.coveredTs); err != nil {
@@ -135,7 +157,7 @@ func owesForUser(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block) bo
 		return false
 	}
 	parentId := ParentOf(tab)
-	if parentTab, _ := loadTab(ctx, parentId); parentGone(parentTab, parentId) {
+	if parentTab, _ := loadTab(ctx, parentId); parentGone(parentTab, parentId) && !initiativeTakes(ctx, tab) {
 		return false
 	}
 	return len(readUnsaid(ctx, tab, block).texts) > 0

@@ -8,6 +8,7 @@ import { queueAction, type QueueAct, type QueueRow } from "./briefingmodel";
 import type { UndoOps } from "./briefmutations";
 import type { BriefLine, LineTarget } from "./briefrows";
 import { chunkKey } from "./briefundo";
+import { openUnblock } from "./chunkunblockstore";
 import { mergeNotice } from "./effortmerge";
 import { LAND_STATE_LANDED } from "./petactrun";
 
@@ -59,8 +60,9 @@ export function openQueueRow(
     }
 }
 
-// Retry acts on the exact task the server named, Unblock and Done on the row's chunk, Retry land, Fix with agent and
-// Dismiss on its run, an orphaned worker's Acknowledge on its tab, and anything else opens the row
+// Retry acts on the exact task the server named, Unblock and Done on the row's chunk (a parked one's Unblock opens its
+// initiative on the chunk's answer field instead), Retry land, Fix with agent and Dismiss on its run, an orphaned
+// worker's Acknowledge on its tab, and anything else opens the row
 export async function actOnQueue(
     deps: QueueActionDeps,
     q: QueueRow,
@@ -123,6 +125,12 @@ export async function actOnQueue(
                 return;
             }
             const done = act.kind === "done-chunk";
+            // a conductor unblocked with no answer parks the chunk again, so the initiative's tab asks for one
+            if (!done && chunk.parked) {
+                openUnblock(chunk.effortOref, chunk.label);
+                deps.openLine({ queue: { kind: "oref", oref: chunk.effortOref } });
+                return;
+            }
             // the row leaves at the click; a refused write brings it back
             deps.settle(key, true);
             return run(

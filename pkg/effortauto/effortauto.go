@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
@@ -30,6 +31,7 @@ const (
 	Action_Resume    = "resume"
 	Action_KeepGoing = "keepgoing"
 	Action_Stop      = "stop"
+	Action_Continue  = "continue"
 	Action_Finish    = "finish"
 	Action_Standing  = "standing"
 	Action_Ack       = "ack"
@@ -45,11 +47,17 @@ const (
 	LinePrefix = "initiative: "
 
 	defaultHarness = "claude"
+	// noteAuthorAgent is waveobj.EffortNote.Author of a note an agent wrote
+	noteAuthorAgent = "agent"
 	// the check-in is raised when the chunk total reaches this multiple of the baseline
 	checkInFactor = 2
 	// the check-in's answers, as the conductor's line and the initiative's event say them
 	checkInKeepGoing = "keep going"
 	checkInStop      = "stop"
+	// the check-in cleared by itself, said as its answer would be
+	checkInCleared = "cleared"
+	// a Continue's line, which what to do next follows
+	lineContinue = LinePrefix + "continue"
 
 	// the conductor's status is a card, not a report: these keep it short
 	standingMaxPoints = 3
@@ -77,12 +85,15 @@ var ErrState = errors.New("EC-AUTO-STATE")
 
 // allowedFrom is the states each action may start from.
 var allowedFrom = map[string][]string{
-	Action_Handoff:   {waveobj.EffortAuto_Kickoff},
-	Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage},
+	Action_Handoff: {waveobj.EffortAuto_Kickoff},
+	// from stopped only when a conductor is closed mid-turn before its report; no control offers it
+	Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped},
 	Action_Resume:    {waveobj.EffortAuto_Paused},
 	Action_KeepGoing: {waveobj.EffortAuto_CheckIn},
-	Action_Stop:      {waveobj.EffortAuto_CheckIn},
-	Action_Finish:    {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Stopped},
+	// not one paused in the kickoff (applyStop)
+	Action_Stop:     {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn},
+	Action_Continue: {waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done},
+	Action_Finish:   {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Stopped},
 	// every state with a conductor at work: not the kickoff, which holds no status yet, and not done
 	Action_Standing: {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn, waveobj.EffortAuto_Usage,
 		waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review},
@@ -94,6 +105,9 @@ type Facts struct {
 	Chunks  int    // the initiative's chunk total
 	Landing string // handoff
 	Done    string // handoff: the done line
+	Next    string // continue: what to do next, "" to carry on from where it stopped
+	// CheckInOnly is a stop that only answers the check-in, so a stale one cannot stop an initiative that moved on
+	CheckInOnly bool
 	// Standing is the status a standing action sets; Apply keeps a trimmed copy stamped with Now
 	Standing *waveobj.EffortStanding
 	// ReportData is a finish's report, nil from a wsh that files none; Apply keeps a trimmed copy stamped with Now
@@ -148,9 +162,14 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		a.State, a.Baseline, a.CheckInTs = waveobj.EffortAuto_Auto, f.Chunks, 0
 		return Line("check-in: " + checkInKeepGoing), nil
 	case Action_Stop:
-		a.State, a.StoppedTs, a.GateWait = waveobj.EffortAuto_Stopped, f.Now, nil
-		return Line("check-in: " + checkInStop), nil
+		return applyStop(a, f)
+	case Action_Continue:
+		applyContinue(a, f)
+		return continueLine(f.Next), nil
 	case Action_Finish:
+		if slices.ContainsFunc(a.Pending, isContinueLine) {
+			return "", fmt.Errorf("EC-AUTO-CONTINUED: the user continued the initiative, so it is not finished: end your turn, and the `%s` line follows", lineContinue)
+		}
 		if f.ReportData != nil {
 			r, err := checkReport(f.ReportData, f.Chunks)
 			if err != nil {
@@ -168,6 +187,44 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 	}
 	return "", nil
 }
+
+func applyStop(a *waveobj.EffortAutonomy, f Facts) (string, error) {
+	if f.CheckInOnly && a.State != waveobj.EffortAuto_CheckIn {
+		return "", fmt.Errorf("%w: the check-in was answered; the initiative is %s", ErrState, a.State)
+	}
+	if a.State == waveobj.EffortAuto_Paused && a.PausedFrom == waveobj.EffortAuto_Kickoff {
+		return "", fmt.Errorf("%w: cannot stop an initiative that is paused in its kickoff", ErrState)
+	}
+	line := Line(checkInStop)
+	if a.State == waveobj.EffortAuto_CheckIn {
+		line = Line("check-in: " + checkInStop)
+	}
+	a.State, a.StoppedTs, a.GateWait = waveobj.EffortAuto_Stopped, f.Now, nil
+	a.PausedFrom, a.PausedTs, a.UsageResetTs = "", 0, 0
+	return line, nil
+}
+
+// applyContinue takes an ended initiative up again: it clears what the end wrote and keeps what the kickoff settled. A
+// merge left as landed would read the branch made next as merged.
+func applyContinue(a *waveobj.EffortAutonomy, f Facts) {
+	a.State, a.Baseline = waveobj.EffortAuto_Auto, f.Chunks
+	a.StoppedTs, a.CheckInTs, a.GateWait = 0, 0, nil
+	a.Report, a.Summary, a.ReportData, a.NoCommits, a.Merge, a.Acked = "", "", nil, false, nil, false
+}
+
+func continueLine(next string) string {
+	if next = asOneLine(next); next != "" {
+		return lineContinue + ": " + next
+	}
+	return lineContinue
+}
+
+func isContinueLine(line string) bool {
+	return line == lineContinue || strings.HasPrefix(line, lineContinue+": ")
+}
+
+// asOneLine is the user's text as Arc types it, where a line break would send it early.
+func asOneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // checkStanding validates a status that came from a model and returns it trimmed, as a copy.
 func checkStanding(in *waveobj.EffortStanding) (*waveobj.EffortStanding, error) {
@@ -373,9 +430,10 @@ func checkHandoff(f Facts) error {
 	return nil
 }
 
-// ApplyTo is Apply on e's record that also records, on e, the initiative event the action makes: a pause, a resume
-// or the check-in's answer. A refusal records nothing.
+// ApplyTo is Apply on e's record that also records, on e, the initiative event the action makes: a pause, a resume,
+// a stop, a continue or the check-in's answer. A refusal records nothing.
 func ApplyTo(e *waveobj.Effort, action string, f Facts) (string, error) {
+	from := e.Autonomy.State
 	line, err := Apply(e.Autonomy, action, f)
 	if err != nil {
 		return "", err
@@ -388,16 +446,30 @@ func ApplyTo(e *waveobj.Effort, action string, f Facts) (string, error) {
 	case Action_KeepGoing:
 		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInAnswered, "", checkInKeepGoing, f.Now)
 	case Action_Stop:
-		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInAnswered, "", checkInStop, f.Now)
+		if from == waveobj.EffortAuto_CheckIn {
+			jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInAnswered, "", checkInStop, f.Now)
+		} else {
+			jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_AutoStopped, "", "", f.Now)
+		}
+	case Action_Continue:
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_AutoContinued, "", asOneLine(f.Next), f.Now)
 	}
 	return line, nil
 }
 
-// NoteChunks raises the check-in on an auto initiative whose chunk total reached twice its baseline, records it on
-// the initiative, and reports whether it did.
+// checkInHolds reports a plan that grew to twice its baseline and has work left: with no open chunk there is nothing to
+// ask about going on with. A parked chunk is open.
+func checkInHolds(e *waveobj.Effort) bool {
+	return len(e.Chunks) >= checkInFactor*e.Autonomy.Baseline && slices.ContainsFunc(e.Chunks, func(c waveobj.EffortChunk) bool {
+		return c.Status != "done" && c.Status != "skipped" && c.Status != "deferred"
+	})
+}
+
+// NoteChunks raises the check-in on an auto initiative whose plan grew to it (checkInHolds), records it on the
+// initiative, and reports whether it did.
 func NoteChunks(e *waveobj.Effort, now int64) bool {
 	a, total := e.Autonomy, len(e.Chunks)
-	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Baseline == 0 || total < checkInFactor*a.Baseline {
+	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Baseline == 0 || !checkInHolds(e) {
 		return false
 	}
 	a.State, a.CheckInTs = waveobj.EffortAuto_CheckIn, now
@@ -405,18 +477,48 @@ func NoteChunks(e *waveobj.Effort, now int64) bool {
 	return true
 }
 
-// Unblocked is the lines owed for each chunk that was blocked before and is not after.
+// ClearCheckIn takes an initiative whose check-in no longer holds back to auto, records it on the initiative, and
+// returns the line owed for it, "" when nothing cleared. The baseline stays, so a chunk added past it asks again.
+func ClearCheckIn(e *waveobj.Effort, now int64) string {
+	a := e.Autonomy
+	if a == nil || a.State != waveobj.EffortAuto_CheckIn || checkInHolds(e) {
+		return ""
+	}
+	a.State, a.CheckInTs = waveobj.EffortAuto_Auto, 0
+	jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInAnswered, "", checkInCleared, now)
+	return Line("check-in: " + checkInCleared)
+}
+
+// Unblocked is the lines owed for each chunk that was blocked before and is not after, each with the answer the user
+// gave as the change's note.
 func Unblocked(before, after []waveobj.EffortChunk) []string {
 	var lines []string
 	for _, c := range after {
 		if c.Status == "blocked" {
 			continue
 		}
-		if i := slices.IndexFunc(before, func(b waveobj.EffortChunk) bool { return b.Label == c.Label }); i >= 0 && before[i].Status == "blocked" {
-			lines = append(lines, Line("chunk unblocked: "+c.Label))
+		i := slices.IndexFunc(before, func(b waveobj.EffortChunk) bool { return b.Label == c.Label })
+		if i < 0 || before[i].Status != "blocked" {
+			continue
 		}
+		line := Line("chunk unblocked: " + c.Label)
+		if answer := agentmsg.Quotable(userReason(c, len(before[i].Notes))); answer != "" {
+			line += fmt.Sprintf(" (the user answered: \"%s\")", answer)
+		}
+		lines = append(lines, line)
 	}
 	return lines
+}
+
+// userReason is the note the user gave with c's change to its status, among its notes from the index from on. An
+// agent's reason is not the user's word.
+func userReason(c waveobj.EffortChunk, from int) string {
+	for i := len(c.Notes) - 1; i >= from; i-- {
+		if reason := jarvis.StatusReason(c.Notes[i].Text, c.Status); reason != "" && c.Notes[i].Author != noteAuthorAgent {
+			return reason
+		}
+	}
+	return ""
 }
 
 // DueWakes clears each chunk wake whose time has come and returns the lines owed for it; a chunk already done or

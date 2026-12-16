@@ -54,6 +54,9 @@ var (
 func init() {
 	Post = post
 	agentworker.ConductorNotice = takeNotice
+	agentworker.InitiativeTakes = initiativeTakes
+	agentworker.InitiativeNotice = initiativeNotice
+	agentworker.InitiativeOwes = OwesNoticeOf
 	agentworker.ConductorTabClosed = tabClosed
 	agentworker.WorkFinished = workFinished
 	agentworker.WorkerStarted = workerStarted
@@ -291,6 +294,10 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 		return true
 	}
 	s := sessionOf(ctx, a.Conductor)
+	// what a closing session is typed is lost with it, though its process still runs
+	if s != nil && agentworker.TabClosing(s.tabId) {
+		s = nil
+	}
 	if s == nil {
 		// the person's held lines stay held: the replacement types them at its first prompt
 		owed := len(a.Pending) + len(a.PersonHeld)
@@ -347,14 +354,15 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	return false
 }
 
-// replaceable reports an initiative that runs on without a conductor, its tab closed at rest: the next line owed
-// opens a new one.
+// replaceable reports an initiative that runs on without a conductor, its tab closed: the next line owed opens a new
+// one, which after a stop writes the report.
 func replaceable(e *waveobj.Effort) bool {
 	a := e.Autonomy
-	return a.Conductor == "" && a.Workspace != "" && a.State == waveobj.EffortAuto_Auto && e.Status == effortActive
+	runsOn := a.State == waveobj.EffortAuto_Auto || a.State == waveobj.EffortAuto_Stopped
+	return a.Conductor == "" && a.Workspace != "" && runsOn && e.Status == effortActive
 }
 
-// hostedHere reports a conductor this Arc runs: its tab, or for one closed at rest the workspace its replacement opens
+// hostedHere reports a conductor this Arc runs: its tab, or once that is closed the workspace its replacement opens
 // in, is in this Arc's store. The vault syncs initiatives between machines but not tabs or workspaces, so another
 // machine's conductor reads as not hosted here, and owing it a wake or holding it for this machine's usage would race
 // that machine's own write (12-05: the merge of two such writes dropped the autonomy record).
@@ -417,6 +425,7 @@ func replaceLocked(ctx context.Context, e *waveobj.Effort) {
 		return
 	}
 	drop(ctx, e.OID, len(lines))
+	takeOverWorkers(ctx)
 }
 
 // resumeLocked restarts a stopped conductor's own session: into a compaction when one is due, since a resume past the
@@ -530,6 +539,12 @@ func takeNotice(ctx context.Context, parentTabId, notice string) bool {
 		log.Printf("conductor: owing a worker notice to initiative %s: %v", oid, err)
 		return false
 	}
+	deliverApart(oid)
+	return true
+}
+
+// deliverApart delivers what the initiative owes outside the caller's locks and context.
+func deliverApart(oid string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), deliverTimeout)
 		defer cancel()
@@ -537,5 +552,4 @@ func takeNotice(ctx context.Context, parentTabId, notice string) bool {
 		defer mu.Unlock()
 		deliverLocked(ctx, oid)
 	}()
-	return true
 }

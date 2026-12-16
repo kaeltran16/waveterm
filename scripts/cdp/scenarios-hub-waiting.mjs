@@ -21,8 +21,11 @@ import {
     hubRest,
     lookEval,
     openWaitingTray,
+    recordMutates,
     releaseRpc,
+    REPLY_LIB,
     setInputExpr,
+    takeMutates,
     teardownFixtureRun,
 } from "./scenarios-shared.mjs";
 
@@ -42,6 +45,8 @@ const GROUPS = [
 ];
 const QUESTION = "Keep the old chart API while the new store fills?";
 const ACKED = "Cockpit thumbs flake";
+const PARKED = "Install on the DEV box";
+const PARKED_NEEDS = "needs a person: install on the DEV box";
 const FILTER = "opal";
 const FILTER_INPUT = `document.querySelector("[data-jarvis-brief-filter]")`;
 const ABSENT = "Nothing is waiting on you. The next gate or ask arrives here.";
@@ -94,6 +99,12 @@ const unseed = (h) =>
         delete window.__hubWaitingCfg;
         // the acknowledged row is hidden for as long as the page lives
         globalStore.set((await mod("app/view/jarvis/briefundo.ts")).settledChunksAtom, new Map());
+        globalStore.set((await mod("app/view/jarvis/chunkunblockstore.ts")).unblockFieldsAtom, new Map());
+        globalStore.set((await mod("app/view/jarvis/effortstore.ts")).effortDetailAtom, (prev) => {
+            const next = new Map(prev);
+            next.delete("effort:" + HUB_FIXTURE.autoOid);
+            return next;
+        });
         globalStore.set(briefingFixtureAtom, null);
         delete BRIEFING_FIXTURES.hubWaiting;
         delete BRIEFING_FIXTURES.hubWaitingUnlisted;
@@ -109,7 +120,7 @@ async function openStep(h) {
         // the popover is the tray's parent: its border counts in the board's 760px
         const t = trayEl()?.parentElement.getBoundingClientRect();
         const unverified = rows().filter((r) => part(r, "kind") === "unverified");
-        const conductor = row("Install on the DEV box");
+        const conductor = row(${JSON.stringify(PARKED)});
         return {
             expanded: chip().getAttribute("aria-expanded"),
             width: Math.round(t?.width ?? 0),
@@ -244,6 +255,55 @@ async function actStep(h) {
             opened.tab &&
             opened.gone,
         detail: JSON.stringify({ acked, nav, closes, opened }),
+    };
+}
+
+// Unblock on a chunk the conductor parked opens its initiative's tab on the answer field, typing straight into it, and
+// writes nothing until that is sent. The fixture holds summaries only, so the initiative's full Effort is seeded.
+async function unblockStep(h) {
+    await lookEval(h, `${TRAY_LIB}
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        const summary = BRIEFING_FIXTURES.hub.load.snapshot.state.efforts.find((e) => e.oref === "effort:" + HUB_FIXTURE.autoOid);
+        const chunks = summary.chunks.map((c) => ({
+            label: c.label,
+            status: c.status,
+            updatedts: summary.updatedts,
+            notes: c.blocked == null ? [] : [{ ts: c.blocked.since, text: "marked blocked · " + c.blocked.needs }, c.blocked.latest],
+        }));
+        globalStore.set(effortDetailAtom, (prev) => new Map(prev).set(summary.oref, {
+            otype: "effort", oid: HUB_FIXTURE.autoOid, version: 1, meta: {}, title: summary.title, project: summary.project, status: "active",
+            chunks, events: [], autonomy: summary.autonomy, createdts: summary.updatedts, updatedts: summary.updatedts,
+        }));
+    `);
+    await recordMutates(h);
+    await openWaitingTray(h);
+    const got = await lookEval(h, `${TRAY_LIB} ${REPLY_LIB}
+        row(${JSON.stringify(PARKED)})?.querySelector('[data-jarvis-queue-act="unblock-chunk"]')?.click();
+        const card = () => document.querySelector('[data-hub-initiative="' + HUB_FIXTURE.autoOid + '"] [data-hub-initiative-parked]');
+        const landed = await until(() => readReply(card()).focused, 8000);
+        const trayGone = await until(() => trayEl() == null, 2000);
+        await nap(600);
+        return { landed, trayGone, chip: flat(chip()), ...readReply(card(), card()?.querySelector("[data-chunk-unblock-needs]")) };
+    `);
+    await h.shot("cdp-shots/hub-waiting-7-unblock.png");
+    const writes = await takeMutates(h);
+    await releaseRpc(h, "EffortMutateCommand");
+    await lookEval(h, `${REPLY_LIB} const el = document.querySelector("[data-hub-initiative-parked]"); if (replyOf(el)) pressReply(el, "Escape");`);
+    await hubRest(h);
+    return {
+        step: "a parked chunk's Unblock lands on its open answer field",
+        ok:
+            got.landed &&
+            got.trayGone &&
+            got.focused &&
+            got.needs === PARKED_NEEDS &&
+            got.needsAbove &&
+            got.inside &&
+            got.text === "" &&
+            // nothing is settled until the answer goes out
+            got.chip === `${WAITING - 1} waiting` &&
+            writes.length === 0,
+        detail: JSON.stringify({ got, writes }),
     };
 }
 
@@ -442,6 +502,7 @@ export const hubWaiting = {
         });
         steps.push(await openStep(h));
         steps.push(await actStep(h));
+        steps.push(await unblockStep(h));
         steps.push(await filterStep(h));
         steps.push(await allClearStep(h));
         steps.push(await stoppedRunStep(h, ctx));
@@ -450,6 +511,7 @@ export const hubWaiting = {
     },
     async teardown(h, ctx) {
         await releaseRpc(h, "AckRunCommand").catch(() => {});
+        await releaseRpc(h, "EffortMutateCommand").catch(() => {});
         await closeWaitingTray(h).catch(() => {});
         await unseed(h).catch(() => {});
         await leaveStoppedHub(h, ctx).catch(() => {});

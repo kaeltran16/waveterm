@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -40,7 +41,9 @@ type sweepCase struct {
 	runs   map[string]sweepRun
 	// efforts are autonomous initiatives by name, each with its state; a tab's conductor meta names one
 	efforts map[string]string
-	kept    []string
+	// owes are initiatives by name, each with the worker tab, by name, whose notice it owes its next conductor
+	owes map[string]string
+	kept []string
 }
 
 func TestSweepDeadTabsKeepRule(t *testing.T) {
@@ -90,6 +93,20 @@ func TestSweepDeadTabsKeepRule(t *testing.T) {
 		}
 		return c
 	}
+	// two stopped workers whose conductor's tab is gone, the first one's notice still owed to the next conductor
+	heard := func(state string, kept bool) sweepCase {
+		of := waveobj.MetaMapType{agentworker.MetaWorkerInitiative: "effort:init"}
+		c := sweepCase{
+			name:    "worker whose notice a " + state + " initiative owes",
+			tabs:    []sweepTab{{name: "w", parent: "gone", tabMeta: of}, {name: "read", parent: "gone", tabMeta: of}},
+			efforts: map[string]string{"init": state},
+			owes:    map[string]string{"init": "w"},
+		}
+		if kept {
+			c.kept = []string{"w"}
+		}
+		return c
+	}
 	cases := []sweepCase{
 		conductor(waveobj.EffortAuto_Auto, true),
 		conductor(waveobj.EffortAuto_Paused, true),
@@ -118,6 +135,8 @@ func TestSweepDeadTabsKeepRule(t *testing.T) {
 		{name: "parent owed a notice", tabs: []sweepTab{agent("p"), owing("w", "p", agentworker.MetaNoticeOwed)}, kept: []string{"p", "w"}},
 		{name: "parent holding a notice", tabs: []sweepTab{agent("p"), owing("w", "p", agentworker.MetaNoticeHeld)}, kept: []string{"p", "w"}},
 		{name: "owing worker whose parent is gone", tabs: []sweepTab{owing("w", "gone", agentworker.MetaNoticeOwed)}, kept: []string{"w"}},
+		heard(waveobj.EffortAuto_Paused, true),
+		heard(waveobj.EffortAuto_Done, false),
 		orchestrator(jarvis.RunStatus_Executing, jarvis.RunStatus_Done, true),
 		orchestrator(jarvis.RunStatus_Planning, jarvis.RunStatus_Done, true),
 		orchestrator(jarvis.RunStatus_Blocked, jarvis.RunStatus_Done, true),
@@ -229,7 +248,11 @@ func seedSweepWorld(t *testing.T, ctx context.Context, c sweepCase) (string, map
 	}
 	t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
 	for name, state := range c.efforts {
-		if err := effortstore.Create(ctx, &waveobj.Effort{OID: name, Title: name, Autonomy: &waveobj.EffortAutonomy{State: state}}); err != nil {
+		a := &waveobj.EffortAutonomy{State: state}
+		if worker := c.owes[name]; worker != "" {
+			a.Pending = []string{agentmsg.WorkerNotice("fix", ids[worker], nil)}
+		}
+		if err := effortstore.Create(ctx, &waveobj.Effort{OID: name, Title: name, Autonomy: a}); err != nil {
 			t.Fatal(err)
 		}
 	}

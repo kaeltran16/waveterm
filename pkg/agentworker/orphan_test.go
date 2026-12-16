@@ -5,13 +5,16 @@ package agentworker
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -47,6 +50,28 @@ func orphanMark(t *testing.T, tabId string) (raised int64, answer string, marked
 	}
 	return int64(tab.Meta.GetFloat(jarvis.MetaWorkerOrphaned, 0)), tab.Meta.GetString(jarvis.MetaWorkerOrphanAnswer, ""),
 		tab.Meta.HasKey(jarvis.MetaWorkerOrphaned)
+}
+
+// initiativeNotices stands in for the initiative a conductor's worker is stamped with: whether it takes notices, and
+// those it was owed.
+type initiativeNotices struct {
+	takes bool
+	owed  []string
+}
+
+func fakeInitiative(t *testing.T, takes bool) *initiativeNotices {
+	t.Helper()
+	in := &initiativeNotices{takes: takes}
+	prevTakes, prevNotice := InitiativeTakes, InitiativeNotice
+	InitiativeTakes = func(context.Context, *waveobj.Tab) bool { return in.takes }
+	InitiativeNotice = func(_ context.Context, _ *waveobj.Tab, notice string) bool {
+		if in.takes {
+			in.owed = append(in.owed, notice)
+		}
+		return in.takes
+	}
+	t.Cleanup(func() { InitiativeTakes, InitiativeNotice = prevTakes, prevNotice })
+	return in
 }
 
 func TestOrphanFinishesItsTurnThenRaisesItsAnswerAndStops(t *testing.T) {
@@ -300,5 +325,79 @@ func TestSettleBetweenTheCloseHookAndTheDeleteTreatsTheParentAsGone(t *testing.T
 	}
 	if blockMeta(t, workerBlock).GetBool(MetaNoticeHeld, false) {
 		t.Error("the notice was held for a parent whose tab is closing")
+	}
+}
+
+// a conductor's worker whose conductor's tab closes owes each of its notices to the initiative, once, whatever it was
+// doing at the close
+func TestConductorsCloseOwesItsWorkersNoticesToTheInitiative(t *testing.T) {
+	plain := func(tab string, said ...string) string { return agentmsg.WorkerNotice("", tab, said) }
+	working := func(t *testing.T, f *lifeFakes, block string) {
+		f.report(t, block, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+	}
+	idle := func(t *testing.T, f *lifeFakes, block string) {
+		f.report(t, block, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+	}
+	held := func(t *testing.T, f *lifeFakes, parentBlock, block string) {
+		f.running[parentBlock] = false
+		working(t, f, block)
+		idle(t, f, block)
+	}
+	cases := []struct {
+		name          string
+		before, after func(t *testing.T, f *lifeFakes, parentBlock, block string, s *sayer)
+		want          func(tab string) []string
+		wantArmed     bool
+	}{
+		{"ends its turn after it", func(t *testing.T, f *lifeFakes, _, block string, _ *sayer) { working(t, f, block) },
+			func(t *testing.T, f *lifeFakes, _, block string, _ *sayer) { idle(t, f, block) },
+			func(tab string) []string { return []string{plain(tab)} }, false},
+		{"already owed", func(t *testing.T, f *lifeFakes, _, block string, _ *sayer) { idle(t, f, block) }, nil,
+			func(tab string) []string { return []string{plain(tab)} }, false},
+		{"already held", func(t *testing.T, f *lifeFakes, parentBlock, block string, _ *sayer) { held(t, f, parentBlock, block) }, nil,
+			func(tab string) []string { return []string{plain(tab)} }, false},
+		{"held, in a turn the user opened", func(t *testing.T, f *lifeFakes, parentBlock, block string, s *sayer) {
+			held(t, f, parentBlock, block)
+			working(t, f, block)
+			s.say(t, said{typed, "keep the old name"})
+		}, func(t *testing.T, f *lifeFakes, _, block string, _ *sayer) { idle(t, f, block) },
+			func(tab string) []string { return []string{plain(tab, "keep the old name"), plain(tab)} }, false},
+		{"standing by past its cache", func(t *testing.T, f *lifeFakes, _, block string, s *sayer) {
+			appendShellTask(t, s.path, "b1")
+			working(t, f, block)
+			appendAnswer(t, s.path, f.now)
+			idle(t, f, block)
+		}, func(t *testing.T, f *lifeFakes, _, _ string, _ *sayer) {
+			f.now = f.now.Add(orchestrate.WorkerCacheTTL)
+			sweepIdle(context.Background())
+			sweepIdle(context.Background())
+		}, func(tab string) []string { return []string{agentmsg.WorkerStandingByNotice("", tab, nil)} }, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fakeLife(t)
+			in := fakeInitiative(t, true)
+			parentTab, parentBlock := f.agent(t, "", false)
+			workerTab, workerBlock := f.agent(t, parentTab, true)
+			stampConductors(t, workerTab)
+			s := newSayer(t, workerTab, workerBlock, "claude", "Fix the parser", f.now)
+			c.before(t, f, parentBlock, workerBlock, s)
+
+			f.closeTab(t, parentTab)
+			if c.after != nil {
+				c.after(t, f, parentBlock, workerBlock, s)
+			}
+
+			if want := c.want(workerTab); !slices.Equal(in.owed, want) {
+				t.Errorf("the initiative is owed %q, want %q", in.owed, want)
+			}
+			if _, _, marked := orphanMark(t, workerTab); marked || len(f.delivered) != 0 {
+				t.Errorf("marked orphaned %v, delivered %+v: want neither", marked, f.delivered)
+			}
+			meta := blockMeta(t, workerBlock)
+			if meta.GetBool(MetaNoticeHeld, false) || meta.GetBool(MetaNoticeOwed, false) != c.wantArmed || armed(t, workerBlock) != c.wantArmed {
+				t.Errorf("held %v, owed %v, armed %v after its notice", meta.GetBool(MetaNoticeHeld, false), meta.GetBool(MetaNoticeOwed, false), armed(t, workerBlock))
+			}
+		})
 	}
 }

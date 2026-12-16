@@ -1,8 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// An autonomous initiative's answers from the Agent and Cockpit surfaces (Pause, Resume, the check-in's Stop and Keep
-// going, the final Merge), shared by the conductor's Cockpit tile and its Conductor tab's wait cards.
+// An autonomous initiative's answers from the Agent and Cockpit surfaces (Pause, Resume, Stop, Keep going, the
+// final Merge), shared by the conductor's Cockpit tile and its Conductor tab's wait cards. Continue and Reopen have
+// their own (effortcontinue.tsx, conductorreopen.ts).
 
 import { pushToast } from "@/app/cockpit/notificationstore";
 import { atoms, globalStore } from "@/app/store/global";
@@ -25,7 +26,7 @@ async function actOnInitiative(oid: string, title: string, action: string): Prom
             }
             return;
         }
-        // the workspace lets Resume start a new conductor when the last one's tab was closed
+        // the workspace lets Resume and Stop start a new conductor when the last one's tab was closed
         await RpcApi.EffortAutoCommand(
             TabRpcClient,
             { effortoid: oid, action, workspaceid: globalStore.get(atoms.workspaceId) },

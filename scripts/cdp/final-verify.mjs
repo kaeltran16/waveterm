@@ -9,13 +9,17 @@
 // Exit 0 passes, verify.mjs's nonzero code fails, and EXIT_UNVERIFIED with the reason as the last stdout line means
 // the UI could not be checked at all.
 //
-//   ARC_FINAL_OUT=<dir> node scripts/cdp/final-verify.mjs [--isolate-claude-config] [--same-page] [scenario...]
+//   ARC_FINAL_OUT=<dir> node scripts/cdp/final-verify.mjs [--isolate-claude-config] [--stub-claude] [--same-page] [scenario...]
 //
 // --same-page passes on to verify.mjs, which then runs the scenarios in one page with no reload between them.
 //
 // --isolate-claude-config gives the dev app CLAUDE_CONFIG_DIR=<store>/claude, so a scenario that switches claude's
 // credential writes there. Without it the env passes through unchanged, and a switch that would write the user's real
 // ~/.claude is refused.
+//
+// --stub-claude builds fixtures/stub-claude into the store as `claude` and puts it first on the app's PATH, so every
+// agent the app starts is that stand-in: no tokens and no wait on a model. It isolates the config dir too, since the
+// stand-in writes its transcripts there.
 //
 // The app starts in two steps: `task dev:prep` builds the backend into the tree's dist/bin, then the slot's exe runs
 // against it. A debug exe is tied to the tree it was built in, so cargo rebuilds it for every new tree (~0.5-2.5 min);
@@ -36,7 +40,7 @@ import { createHash } from "node:crypto";
 import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { attach } from "./attach.mjs";
 
@@ -476,13 +480,34 @@ export async function closeMainWindow(port, waitMs = CLOSE_EXIT_MS, pollMs = POL
 }
 
 const ISOLATE_CLAUDE_CONFIG = "--isolate-claude-config";
+const STUB_CLAUDE = "--stub-claude";
 
-// the flag goes anywhere among the scenario names and is never passed on to verify.mjs as one
+// the flags go anywhere among the scenario names and are never passed on to verify.mjs as one
 export function parseFinalArgs(argv) {
+    const stubClaude = argv.includes(STUB_CLAUDE);
     return {
-        scenarios: argv.filter((a) => a !== ISOLATE_CLAUDE_CONFIG),
-        isolateClaudeConfig: argv.includes(ISOLATE_CLAUDE_CONFIG),
+        scenarios: argv.filter((a) => a !== ISOLATE_CLAUDE_CONFIG && a !== STUB_CLAUDE),
+        isolateClaudeConfig: stubClaude || argv.includes(ISOLATE_CLAUDE_CONFIG),
+        stubClaude,
     };
+}
+
+// built from this script's own checkout, which holds the go module
+function buildStubClaude(exe) {
+    execFileSync("go", ["build", "-o", exe, "./scripts/cdp/fixtures/stub-claude"], {
+        cwd: fileURLToPath(new URL("../..", import.meta.url)),
+        stdio: ["ignore", "inherit", "inherit"],
+    });
+}
+
+// builds the stand-in claude into the store and returns what puts it first on the PATH of `env`. The build is a
+// parameter so the test never compiles
+export function stubClaudeEnv(store, env = process.env, build = buildStubClaude) {
+    const dir = join(store, "stub-claude");
+    build(join(dir, "claude.exe"));
+    // the variable keeps its own spelling (Path on windows): two that differ only in case leave the child's PATH to chance
+    const name = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    return { [name]: `${dir}${delimiter}${env[name] ?? ""}` };
 }
 
 // the stage's exit code and, when it has one, its last stdout line. `close` is closeMainWindow's result, read only
@@ -547,7 +572,7 @@ async function startApp({ start, root, configPath, configText, targetDir, vitePo
 async function main() {
     const out = process.env.ARC_FINAL_OUT;
     if (!out) unverified("ARC_FINAL_OUT is not set");
-    const { scenarios, isolateClaudeConfig } = parseFinalArgs(process.argv.slice(2));
+    const { scenarios, isolateClaudeConfig, stubClaude } = parseFinalArgs(process.argv.slice(2));
     const bootMs = Number(process.env.ARC_FINAL_BOOT_MS) || DEFAULT_BOOT_MS;
     const lockWaitMs = Number(process.env.ARC_FINAL_LOCK_WAIT_MS) || DEFAULT_LOCK_WAIT_MS;
     mkdirSync(FINAL_BASE, { recursive: true });
@@ -586,6 +611,7 @@ async function main() {
         claudeEnv.CLAUDE_CONFIG_DIR = join(store, "claude");
         mkdirSync(claudeEnv.CLAUDE_CONFIG_DIR, { recursive: true });
     }
+    if (stubClaude) Object.assign(claudeEnv, stubClaudeEnv(store));
     // the dev app's output goes to a file so the last stdout line stays ours for the engine to read
     const logPath = join(out, "dev-app.log");
     const log = openSync(logPath, "a");

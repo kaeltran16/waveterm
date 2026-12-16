@@ -39,6 +39,9 @@ const (
 	answerPoll = 250 * time.Millisecond
 	// metaNoticeExited is block meta written with MetaNoticeHeld: the held notice is for a worker whose process exited.
 	metaNoticeExited = "agent:noticeexited"
+	// metaAdoptedTs is tab meta: when a new conductor took the worker over (AdoptWorkers), in UnixMilli. It hears of the
+	// worker's answer only then, so its time to read it counts from there.
+	metaAdoptedTs = "agent:adoptedts"
 )
 
 func init() {
@@ -88,13 +91,26 @@ var (
 // its session takes text, which a booting one does not. Called under lifeMu, so it must not resume the parent itself.
 var ConductorNotice func(ctx context.Context, parentTabId, notice string) bool
 
+// InitiativeTakes and InitiativeNotice, when set (by pkg/conductor), stand in for the parent of a conductor's worker (one
+// stamped MetaWorkerInitiative) whose conductor's tab is gone: whether its initiative still takes its notices, and the
+// hand-over of one, true when the initiative owes it to its next conductor. Called under lifeMu.
+var (
+	InitiativeTakes  func(ctx context.Context, worker *waveobj.Tab) bool
+	InitiativeNotice func(ctx context.Context, worker *waveobj.Tab, notice string) bool
+)
+
+// InitiativeOwes, when set (by pkg/conductor), reports a worker whose notice its initiative still owes to its next
+// conductor. The notice only names the tab to read the answer in, so no sweep closes that tab. Called under lifeMu.
+var InitiativeOwes func(ctx context.Context, worker *waveobj.Tab) bool
+
 // WorkFinished, when set (by pkg/conductor), reports a worker whose parent has settled the work it was started for,
 // so the stopped sweep closes its tab without waiting out stoppedTabTTL. Called under lifeMu.
 var WorkFinished func(ctx context.Context, tab *waveobj.Tab) bool
 
 // WorkerEnded, when set (by pkg/conductor), hears a conductor's worker (one stamped MetaWorkerInitiative) settle:
-// outcome jarvis.WorkerEnd_Done when its notice was delivered or held, jarvis.WorkerEnd_Exited when its process exited
-// on its own first, jarvis.WorkerEnd_Orphaned when its parent was gone, and answer its turn's answer, "" when none was
+// outcome jarvis.WorkerEnd_Done when its notice was delivered, held or owed to its initiative, jarvis.WorkerEnd_Exited
+// when its process exited on its own first, jarvis.WorkerEnd_Orphaned when neither its parent nor its initiative was left
+// to hear it, and answer its turn's answer, "" when none was
 // readable. Called under lifeMu.
 var WorkerEnded func(ctx context.Context, tab *waveobj.Tab, outcome, answer string)
 
@@ -201,10 +217,10 @@ func blockTranscript(blockId string) string {
 	return block.Meta.GetString(waveobj.MetaKey_AgentTranscriptPath, "")
 }
 
-// settleLocked sends an idle worker's owed notice, or raises it as an orphan when its parent's tab is gone, and stops
-// it, once no worker of its own and no background task it started still runs: a stopped worker would have no process
-// to receive their notices, and a stop kills its tasks. A worker with a plain job of its own running is parked: its
-// notice stays owed for the turn the job's line opens. A conductor's worker owes one for a turn the user opened too.
+// settleLocked sends an idle worker's owed notice (notifyParentLocked) and stops it, once no worker of its own and no
+// background task it started still runs: a stopped worker would have no process to receive their notices, and a stop
+// kills its tasks. A worker with a plain job of its own running is parked: its notice stays owed for the turn the job's
+// line opens. A conductor's worker owes one for a turn the user opened too.
 func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 	delete(standingBy, blockId)
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
@@ -222,10 +238,10 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 	notifyParentLocked(ctx, tab, block, false)
 }
 
-// notifyParentLocked clears a worker's owed notice and sends it to its parent, a conductor's through ConductorNotice,
-// holds it for a parent with no process or with a prompt open, or raises it as an orphan when the parent is gone, then
-// stops the worker; a held one stays until its notice goes out, unless its process exited, which exited says. The
-// exited notice tells the parent the turn never ended.
+// notifyParentLocked clears a worker's owed notice and sends it to its parent, a conductor's through ConductorNotice, or
+// holds it for a parent with no process or with a prompt open. With the parent gone it owes the notice to the worker's
+// initiative, or raises the worker as an orphan when none takes it. Then it stops the worker; a held one stays until its
+// notice goes out, unless its process exited, which exited says. The exited notice tells the parent the turn never ended.
 func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, exited bool) {
 	if err := SetNoticeOwed(ctx, block.OID, false); err != nil {
 		logErr("clearing the owed notice of worker %s: %v", tab.OID, err)
@@ -234,17 +250,13 @@ func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Bl
 	parentId := ParentOf(tab)
 	parentTab, parentBlock := loadTab(ctx, parentId)
 	if parentGone(parentTab, parentId) {
-		raiseOrphan(ctx, tab, block)
+		settleParentlessLocked(ctx, tab, block, exited)
 		if err := stopLocked(ctx, tab.OID, false); err != nil {
-			logErr("stopping orphaned worker %s: %v", tab.OID, err)
+			logErr("stopping worker %s, whose parent is gone: %v", tab.OID, err)
 		}
 		return
 	}
-	outcome := jarvis.WorkerEnd_Done
-	if exited {
-		outcome = jarvis.WorkerEnd_Exited
-	}
-	endedLocked(ctx, tab, block, outcome)
+	endedLocked(ctx, tab, block, endOutcome(exited))
 	canType := agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock)
 	if !sendNoticeLocked(ctx, tab, block, parentTab.OID, parentBlock, workerNotice(exited), canType) {
 		held := waveobj.MetaMapType{MetaNoticeHeld: true, metaNoticeExited: exited}
@@ -261,11 +273,21 @@ func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Bl
 	}
 }
 
-func workerNotice(exited bool) func(workerName, workerTabId string, said []string) string {
+// noticeText words a notice: agentmsg.WorkerNotice, WorkerExitNotice or WorkerStandingByNotice.
+type noticeText = func(workerName, workerTabId string, said []string) string
+
+func workerNotice(exited bool) noticeText {
 	if exited {
 		return agentmsg.WorkerExitNotice
 	}
 	return agentmsg.WorkerNotice
+}
+
+func endOutcome(exited bool) string {
+	if exited {
+		return jarvis.WorkerEnd_Exited
+	}
+	return jarvis.WorkerEnd_Done
 }
 
 // endedLocked tells WorkerEnded that a conductor's worker settled with outcome; its answer is read only for one.
@@ -292,20 +314,30 @@ func deliverHeldLocked(ctx context.Context, parentTabId, parentBlock string) {
 			logErr("clearing the held notice of worker %s: %v", child.OID, err)
 			continue
 		}
-		// the words this notice quotes may have opened the turn now running, whose end is still to tell of
-		userMidTurn := turnUnsettled(child.OID, blockId) && owesForUser(ctx, child, block)
-		sendNoticeLocked(ctx, child, block, parentTabId, parentBlock, workerNotice(block.Meta.GetBool(metaNoticeExited, false)), true)
-		if userMidTurn {
-			if err := SetNoticeOwed(ctx, blockId, true); err != nil {
-				logErr("recording the notice worker %s owes for the user's running turn: %v", child.OID, err)
-			}
-		}
+		handHeldLocked(ctx, child, block, func(notice noticeText) bool {
+			return sendNoticeLocked(ctx, child, block, parentTabId, parentBlock, notice, true)
+		})
 		if idleAndStoppable(child, block) {
 			if err := stopLocked(ctx, child.OID, false); err != nil {
 				logErr("stopping worker %s after its held notice: %v", child.OID, err)
 			}
 		}
 	}
+}
+
+// handHeldLocked hands a worker's held notice over through send, and reports whether send took it.
+func handHeldLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, send func(notice noticeText) bool) bool {
+	// the words this notice quotes may have opened the turn now running, whose end is still to tell of
+	userMidTurn := turnUnsettled(tab.OID, block.OID) && owesForUser(ctx, tab, block)
+	if !send(workerNotice(block.Meta.GetBool(metaNoticeExited, false))) {
+		return false
+	}
+	if userMidTurn {
+		if err := SetNoticeOwed(ctx, block.OID, true); err != nil {
+			logErr("recording the notice worker %s owes for the user's running turn: %v", tab.OID, err)
+		}
+	}
+	return true
 }
 
 // StopWorker disarms a worker's block and ends its process; its tab stays (cmd:keeponexit) and its claim is released
@@ -454,10 +486,10 @@ func sweepIdle(ctx context.Context) {
 	}
 }
 
-// tellStandingByLocked sends the parent of a worker standing by past its prompt cache's lifetime its stand-by notice,
-// once per turn: the task may only poll a job that runs elsewhere for hours, which the parent judges, not Arc. The
-// notice stays owed, so the task's finish still sends the usual one. A parent that cannot take it now is retried at
-// the next sweep.
+// tellStandingByLocked sends the parent of a worker standing by past its prompt cache's lifetime, or its initiative once
+// that conductor is gone, its stand-by notice, once per turn: the task may only poll a job that runs elsewhere for
+// hours, which the parent judges, not Arc. The notice stays owed, so the task's finish still sends the usual one. A
+// parent that cannot take it now is retried at the next sweep.
 func tellStandingByLocked(ctx context.Context, tab *waveobj.Tab) {
 	blockId := tab.BlockIds[0]
 	since, standing := standingBy[blockId]
@@ -471,6 +503,7 @@ func tellStandingByLocked(ctx context.Context, tab *waveobj.Tab) {
 	parentId := ParentOf(tab)
 	parentTab, parentBlock := loadTab(ctx, parentId)
 	if parentGone(parentTab, parentId) {
+		standByTold[blockId] = oweInitiativeLocked(ctx, tab, block, agentmsg.WorkerStandingByNotice)
 		return
 	}
 	canType := agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock)
@@ -632,16 +665,21 @@ func deleteWorkerTab(ctx context.Context, tabId string) error {
 	return nil
 }
 
-// closable reports whether nothing keeps a worker's tab (closeBlocker), no job it started runs, no worker tab of its
-// own needs it, and either its work is finished or it last wrote its transcript stoppedTabTTL ago.
+// closable reports whether nothing keeps a worker's tab (closeBlocker, or a notice its initiative still owes), no job it
+// started runs, no worker tab of its own needs it, and either its work is finished or it last wrote its transcript, and
+// any new conductor took it over, stoppedTabTTL ago.
 func closable(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
 	if err != nil || block == nil || closeBlocker(tab, block) != "" || jobRunning(ctx, tab.OID) {
 		return false
 	}
+	if InitiativeOwes != nil && InitiativeOwes(ctx, tab) {
+		return false
+	}
 	if WorkFinished == nil || !WorkFinished(ctx, tab) {
 		written, ok := lastTranscriptWrite(block)
-		if !ok || now().Sub(written) < stoppedTabTTL {
+		adopted := time.UnixMilli(int64(tab.Meta.GetFloat(metaAdoptedTs, 0)))
+		if !ok || now().Sub(written) < stoppedTabTTL || now().Sub(adopted) < stoppedTabTTL {
 			return false
 		}
 	}
@@ -710,6 +748,11 @@ func childTabs(ctx context.Context, tabId string) []*waveobj.Tab {
 		logErr("finding the workers of tab %s: %v", tabId, err)
 		return nil
 	}
+	return loadWorkerTabs(ctx, ids)
+}
+
+// loadWorkerTabs loads the tabs of ids that still exist and have a block.
+func loadWorkerTabs(ctx context.Context, ids []string) []*waveobj.Tab {
 	var out []*waveobj.Tab
 	for _, id := range ids {
 		tab, err := wstore.DBGet[*waveobj.Tab](ctx, id)
