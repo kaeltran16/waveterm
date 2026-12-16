@@ -145,6 +145,20 @@ func TestCommitBefore(t *testing.T) {
 	if got, err := CommitBefore(context.Background(), t.TempDir(), "HEAD", 4000); err != nil || got != "" {
 		t.Fatalf("non-repo = %q, err %v; want empty,nil", got, err)
 	}
+	unborn := t.TempDir()
+	git(t, unborn, "init", "-b", "main")
+	if got, err := CommitBefore(context.Background(), unborn, "HEAD", 4000); err != nil || got != "" {
+		t.Fatalf("unborn HEAD = %q, err %v; want empty,nil", got, err)
+	}
+}
+
+// a git that did not answer must not read as "no commit before that time"
+func TestCommitBeforeTimedOutIsAnError(t *testing.T) {
+	var err error
+	cutShortAtHang(t, "rev-list", func(ctx context.Context) { _, err = CommitBefore(ctx, t.TempDir(), "HEAD", 4000) })
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "git rev-list") || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v, want a timeout naming git rev-list", err)
+	}
 }
 
 func TestGetChanges(t *testing.T) {
