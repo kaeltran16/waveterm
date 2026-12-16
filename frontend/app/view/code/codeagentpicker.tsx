@@ -75,7 +75,7 @@ function useListFocus() {
     return { present, listRef };
 }
 
-// the pick moves the focus while Enter is still down, and its auto-repeat would put lines in the file
+// window-wide, since the focus the repeats would land on has moved by the time they arrive
 function dropEnterUntilReleased() {
     const drop = (e: globalThis.KeyboardEvent) => {
         if (e.key === "Enter" && e.repeat) {
@@ -83,32 +83,32 @@ function dropEnterUntilReleased() {
             e.stopImmediatePropagation();
         }
     };
+    const release = (e: globalThis.KeyboardEvent) => {
+        if (e.key === "Enter") {
+            window.removeEventListener("keydown", drop, true);
+            window.removeEventListener("keyup", release, true);
+        }
+    };
     window.addEventListener("keydown", drop, true);
-    window.addEventListener("keyup", () => window.removeEventListener("keydown", drop, true), {
-        capture: true,
-        once: true,
-    });
+    window.addEventListener("keyup", release, true);
 }
 
-// a held Enter clicks the focused button again on every auto-repeat; true for a repeat, which it stops
-export function dropHeldEnter(e: KeyboardEvent): boolean {
-    const held = e.key === "Enter" && e.repeat;
-    if (held) {
-        e.preventDefault();
+// For the lists' buttons and rows. An Enter there opens a list, closes one or picks from it, and each can move the
+// focus while the key is still down: held, it would toggle the list again or put lines in the file.
+export function dropHeldEnter(e: KeyboardEvent) {
+    if (e.key !== "Enter") {
+        return;
     }
-    return held;
+    if (e.repeat) {
+        e.preventDefault();
+        return;
+    }
+    dropEnterUntilReleased();
 }
 
 // rows are buttons, so Enter picks one by itself
 function onListKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    // still held from opening the list
-    if (dropHeldEnter(e)) {
-        return;
-    }
-    if (e.key === "Enter") {
-        dropEnterUntilReleased();
-        return;
-    }
+    dropHeldEnter(e);
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") {
         return;
     }
