@@ -7,6 +7,7 @@
 
 import { composerReveal, turnTransition } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
+import { ContinueField, useContinue } from "@/app/view/jarvis/effortcontinue";
 import { mergeEffort } from "@/app/view/jarvis/effortmerge";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
@@ -467,7 +468,8 @@ function ChangeMapView({ groups, onDiff }: { groups: ChangeGroupView[]; onDiff: 
     );
 }
 
-// the landing: Merge and Open the diff on a branch in review, the landed check once it is on main
+// the landing: Merge and Open the diff on a branch in review, the landed check once it is on main; and Continue, which
+// takes the initiative up again either way
 export function ReportFooter({
     model,
     effort,
@@ -482,6 +484,7 @@ export function ReportFooter({
 }) {
     const [busy, setBusy] = useState(false);
     const [failed, setFailed] = useState<string | null>(null);
+    const continuing = useContinue(effort);
     const f = report.footer;
     const map = okMap(report);
     const noRange = map != null && !hasRange(map);
@@ -504,59 +507,73 @@ export function ReportFooter({
         <footer
             data-report-footer
             className={cn(
-                "flex flex-none items-center gap-[10px] bg-surface py-[11px]",
+                "flex flex-none flex-col bg-surface py-[11px]",
                 inline ? "rounded-[10px] border border-edge-mid px-[14px]" : "border-t border-border px-[18px]"
             )}
         >
-            {f.landed ? (
-                <CircleCheck
-                    data-report-landed
-                    size={14}
-                    strokeWidth={2.2}
-                    aria-hidden
-                    className="flex-none text-success"
-                />
-            ) : (
-                <GitMerge size={14} aria-hidden className="flex-none text-ink-mid" />
-            )}
-            <span
-                data-report-landing
-                title={failed ?? f.landing}
-                className={cn(
-                    "min-w-0 flex-1 truncate font-mono text-[11.5px]",
-                    failed != null ? "text-error" : "text-ink-mid"
+            <div className="flex items-center gap-[10px]">
+                {f.landed ? (
+                    <CircleCheck
+                        data-report-landed
+                        size={14}
+                        strokeWidth={2.2}
+                        aria-hidden
+                        className="flex-none text-success"
+                    />
+                ) : (
+                    <GitMerge size={14} aria-hidden className="flex-none text-ink-mid" />
                 )}
-            >
-                {failed ?? f.landing}
-            </span>
-            <button
-                type="button"
-                data-report-open-diff
-                disabled={map == null || noRange}
-                title={
-                    map == null
-                        ? report.questions.find((q) => q.key === "break")?.sub
-                        : noRange
-                          ? NO_RANGE_TITLE
-                          : undefined
-                }
-                onClick={() => map && openChangeRange(model, effort, map)}
-                className={cn(SECONDARY_BTN, "flex-none")}
-            >
-                Open the diff
-            </button>
-            {f.canMerge ? (
+                <span
+                    data-report-landing
+                    title={failed ?? f.landing}
+                    className={cn(
+                        "min-w-0 flex-1 truncate font-mono text-[11.5px]",
+                        failed != null ? "text-error" : "text-ink-mid"
+                    )}
+                >
+                    {failed ?? f.landing}
+                </span>
                 <button
                     type="button"
-                    data-report-merge
-                    data-primary={f.mergePrimary ? "" : undefined}
-                    disabled={busy}
-                    onClick={merge}
-                    className={cn(f.mergePrimary ? PRIMARY_BTN : SECONDARY_BTN, "flex-none")}
+                    data-report-open-diff
+                    disabled={map == null || noRange}
+                    title={
+                        map == null
+                            ? report.questions.find((q) => q.key === "break")?.sub
+                            : noRange
+                              ? NO_RANGE_TITLE
+                              : undefined
+                    }
+                    onClick={() => map && openChangeRange(model, effort, map)}
+                    className={cn(SECONDARY_BTN, "flex-none")}
                 >
-                    Merge
+                    Open the diff
                 </button>
-            ) : null}
+                {continuing.open ? null : (
+                    <button
+                        type="button"
+                        data-report-continue
+                        disabled={busy}
+                        onClick={continuing.start}
+                        className={cn(SECONDARY_BTN, "flex-none")}
+                    >
+                        Continue
+                    </button>
+                )}
+                {f.canMerge ? (
+                    <button
+                        type="button"
+                        data-report-merge
+                        data-primary={f.mergePrimary ? "" : undefined}
+                        disabled={busy}
+                        onClick={merge}
+                        className={cn(f.mergePrimary ? PRIMARY_BTN : SECONDARY_BTN, "flex-none")}
+                    >
+                        Merge
+                    </button>
+                ) : null}
+            </div>
+            <ContinueField effort={effort} />
         </footer>
     );
 }

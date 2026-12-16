@@ -7,6 +7,8 @@ import {
     addedChunks,
     autonomyBand,
     autonomyFace,
+    canContinue,
+    canReopen,
     conductorClosed,
     initiativeCard,
     spentSoFar,
@@ -39,6 +41,32 @@ describe("conductorClosed", () => {
         ["never started", { state: "auto" }, false],
     ])("%s", (_, a, want) => {
         expect(conductorClosed(a)).toBe(want);
+    });
+});
+
+describe("canReopen", () => {
+    it.each<[string, EffortAutonomy, boolean]>([
+        ["closed with its session kept", { ...CLOSED, session: "s1" }, true],
+        ["closed in any other state", { ...CLOSED, state: "done", session: "s1" }, true],
+        ["closed with no session recorded", CLOSED, false],
+        ["its tab open, with an earlier close's session", { ...CLOSED, conductor: "tab:t1", session: "s1" }, false],
+    ])("%s", (_, a, want) => {
+        expect(canReopen(a)).toBe(want);
+    });
+});
+
+describe("canContinue", () => {
+    it.each<[string, boolean]>([
+        ["stopped", true],
+        ["review", true],
+        ["done", true],
+        ["kickoff", false],
+        ["auto", false],
+        ["paused", false],
+        ["usage", false],
+        ["checkin", false],
+    ])("%s: %s", (state, want) => {
+        expect(canContinue({ state })).toBe(want);
     });
 });
 
@@ -198,20 +226,43 @@ describe("autonomyBand", () => {
             "auto",
             {},
             ["live", "live", "Started Pause gate on run and worker starts", "2m"],
-            [["Pause", "pause", false]],
+            [
+                ["Stop", "stop", false],
+                ["Pause", "pause", false],
+            ],
         ],
         [
             "paused",
-            { pausedts: PAUSED_AT },
+            { pausedts: PAUSED_AT, pausedfrom: "auto" },
+            ["muted", "paused", "Paused by you. Run “Fix pager” finishes; nothing new starts.", "14:21"],
+            [
+                ["Stop", "stop", false],
+                ["Resume", "resume", true],
+            ],
+        ],
+        [
+            "paused",
+            { pausedts: PAUSED_AT, pausedfrom: "kickoff" },
             ["muted", "paused", "Paused by you. Run “Fix pager” finishes; nothing new starts.", "14:21"],
             [["Resume", "resume", true]],
         ],
-        ["auto", { gatewait: GATE }, ["muted", "dot", "Waiting for CPU", "3m"], [["Pause", "pause", false]]],
+        [
+            "auto",
+            { gatewait: GATE },
+            ["muted", "dot", "Waiting for CPU", "3m"],
+            [
+                ["Stop", "stop", false],
+                ["Pause", "pause", false],
+            ],
+        ],
         [
             "auto",
             { gatewait: { ...GATE, resource: "memory" }, workspace: "ws-1" },
             ["muted", "dot", "Waiting for memory", "3m"],
-            [["Pause", "pause", false]],
+            [
+                ["Stop", "stop", false],
+                ["Pause", "pause", false],
+            ],
         ],
         [
             "usage",
@@ -233,7 +284,7 @@ describe("autonomyBand", () => {
             "stopped",
             {},
             ["muted", null, "Stopped. Run “Fix pager” finishes, then the conductor writes its report.", ""],
-            [],
+            [["Continue", "continue", false]],
         ],
         [
             "review",
@@ -241,6 +292,7 @@ describe("autonomyBand", () => {
             ["ok", "dot", "All 12 chunks landed on the branch. Final passed.", "2m"],
             [
                 ["Report", "report", false],
+                ["Continue", "continue", false],
                 ["Merge", "merge", true],
             ],
         ],
@@ -248,7 +300,10 @@ describe("autonomyBand", () => {
             "done",
             { summary: "done line moved once", report: "C:/v/r.md" },
             ["ok", "dot", "Done line moved once", "2m"],
-            [["Report", "report", false]],
+            [
+                ["Report", "report", false],
+                ["Continue", "continue", false],
+            ],
         ],
     ] as const)("%s reads its text and control", (state, extra, [tone, mark, text, when], controls) => {
         const band = autonomyBand({ state, ...extra }, base);
@@ -282,6 +337,7 @@ describe("autonomyBand", () => {
     ])("says what an initiative with a closed conductor waits for", (waits, wake, waitsFor, meta) => {
         const band = autonomyBand(CLOSED, { ...base, waits, wake });
         expect([band.text, band.meta]).toEqual([`Waiting, conductor tab closed: ${waitsFor}`, meta]);
+        expect(band.controls.map((c) => c.kind)).toEqual(["stop", "pause"]);
     });
 
     it.each([
@@ -297,7 +353,7 @@ describe("autonomyBand", () => {
             base
         );
         expect(band.text).toBe("Merge held: Verify failed");
-        expect(band.controls.map((c) => c.kind)).toEqual(["report", "merge"]);
+        expect(band.controls.map((c) => c.kind)).toEqual(["report", "continue", "merge"]);
     });
 
     const ended = (readings: string[], over: Partial<EffortAutonomy> = {}): Partial<EffortAutonomy> => ({
@@ -336,12 +392,13 @@ describe("autonomyBand", () => {
         const band = autonomyBand({ state: "review", report: "C:/v/r.md", nocommits: true, ...extra }, base);
         expect(band.controls).toEqual([
             { label: "Report", kind: "report", primary: true },
+            { label: "Continue", kind: "continue" },
             { label: "Merge", kind: "merge" },
         ]);
     });
 
     it("offers no Report before the report exists", () => {
-        expect(autonomyBand({ state: "review" }, base).controls.map((c) => c.kind)).toEqual(["merge"]);
+        expect(autonomyBand({ state: "review" }, base).controls.map((c) => c.kind)).toEqual(["continue", "merge"]);
     });
 
     it("falls back to the state's own words before the conductor has written a note", () => {

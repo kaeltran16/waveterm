@@ -77,6 +77,8 @@ export type ConductorTabModel = {
 
 const FEED_MAX = 12;
 const SHORT_ID = 6;
+// as much of what to do next as the stale note quotes; the timeline has it whole
+const NEXT_MAX = 60;
 // past this many live runs and workers the line counts them instead of naming them
 const NAMED_MAX = 2;
 const NOTHING_LIVE = "nothing working yet";
@@ -150,6 +152,8 @@ function lineOf(i: ConductorTabInput): ConductorLine {
 // a newer entry as the stale note says it: like entries share a key and count together, one alone is named
 type Happening = { key: string; weight: number; one: string; many: (n: number) => string };
 
+const clipNext = (s: string) => (s.length > NEXT_MAX ? `${s.slice(0, NEXT_MAX).trimEnd()}…` : s);
+
 // a chunk's number names its run or worker, as the board's "50 started" does
 const byChunk = (chunk: number | null, noun: string, id: string) => (chunk != null ? `${chunk}` : `${noun} ${id}`);
 
@@ -175,12 +179,23 @@ function happening(e: TimelineEntry): Happening {
             return { key: "added", weight: e.count, one: "a chunk added", many: (n) => `${plural(n, "chunk")} added` };
         case "done-line":
             return { key: "done-line", weight: 1, one: "the done line moved", many: () => "the done line moved" };
-        case "checkin":
+        case "checkin": {
+            if (e.answer === "cleared") {
+                const many = (n: number) => `${plural(n, "check-in")} cleared`;
+                return { key: "checkin cleared", weight: 1, one: "a check-in cleared", many };
+            }
             return { key: "checkin", weight: 1, one: "a check-in", many: (n) => plural(n, "check-in") };
+        }
         case "paused":
             return { key: "paused", weight: 1, one: "a pause", many: (n) => plural(n, "pause") };
         case "resumed":
             return { key: "resumed", weight: 1, one: "a resume", many: (n) => plural(n, "resume") };
+        case "stopped":
+            return { key: "stopped", weight: 1, one: "a stop", many: (n) => plural(n, "stop") };
+        case "continued": {
+            const one = e.next != null ? `a continue (“${clipNext(e.next)}”)` : "a continue";
+            return { key: "continued", weight: 1, one, many: (n) => plural(n, "continue") };
+        }
         case "call":
             return { key: "call", weight: 1, one: "a call", many: (n) => plural(n, "call") };
     }

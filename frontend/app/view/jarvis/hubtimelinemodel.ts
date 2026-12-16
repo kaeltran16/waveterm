@@ -35,6 +35,8 @@ export type PinnedLine = {
 };
 export type RunEndState = "landed" | "held" | "failed" | "cancelled" | "done";
 export type WorkerEndState = "done" | "exited" | "orphaned" | "closed";
+// cleared: the plan shrank back, or nothing was left open, so nobody had to answer
+export type CheckinAnswer = "keep going" | "stop" | "cleared";
 export type TimelineEntry =
     | { kind: "call"; ts: number; text: string; why: string | null; chunk: number | null }
     // question: the paired worker-ended's reason, null when the conductor wrote with no unanswered turn end before it
@@ -68,8 +70,10 @@ export type TimelineEntry =
     | { kind: "chunks-added"; ts: number; count: number; chunk: number | null }
     | { kind: "done-line"; ts: number; done: number; total: number; chunk: number | null }
     | { kind: "parked"; ts: number; chunk: number; label: string }
-    | { kind: "checkin"; ts: number; answer: "raised" | "keep going" | "stop"; from?: number; to?: number }
-    | { kind: "paused" | "resumed"; ts: number };
+    | { kind: "checkin"; ts: number; answer: "raised" | CheckinAnswer; from?: number; to?: number }
+    | { kind: "paused" | "resumed" | "stopped"; ts: number }
+    // next: what the user asked for with it
+    | { kind: "continued"; ts: number; next: string | null };
 export type HubTimeline = {
     pinned: PinnedLine[];
     fresh: (TimelineEntry & { isNew: true })[];
@@ -87,13 +91,15 @@ const EV = {
     chunkStatus: "chunk-status",
     paused: "auto-paused",
     resumed: "auto-resumed",
+    stopped: "auto-stopped",
+    continued: "auto-continued",
     checkinRaised: "checkin-raised",
     checkinAnswered: "checkin-answered",
     workerStarted: "worker-started",
     workerEnded: "worker-ended",
     workerAnswered: "worker-answered",
 } as const;
-const CHECKIN_ANSWERS = new Set(["keep going", "stop"]);
+const CHECKIN_ANSWERS: ReadonlySet<string> = new Set<CheckinAnswer>(["keep going", "stop", "cleared"]);
 const AGENT_TEXT: Record<AgentVM["state"], string> = { working: "Working", asking: "Asks you", idle: "Idle" };
 
 // the trail notes effortops stamps on a chunk (pkg/jarvis/effortops.go, jarvisstate.RunFinishedPrefix)
@@ -377,6 +383,10 @@ function autonomyEntries(events: EffortEvent[]): TimelineEntry[] {
                 return [{ kind: "paused", ts: ev.ts }];
             case EV.resumed:
                 return [{ kind: "resumed", ts: ev.ts }];
+            case EV.stopped:
+                return [{ kind: "stopped", ts: ev.ts }];
+            case EV.continued:
+                return [{ kind: "continued", ts: ev.ts, next: text.trim() || null }];
             case EV.checkinRaised: {
                 const m = CHECKIN_RAISED.exec(text);
                 return m
@@ -384,9 +394,7 @@ function autonomyEntries(events: EffortEvent[]): TimelineEntry[] {
                     : [];
             }
             case EV.checkinAnswered:
-                return CHECKIN_ANSWERS.has(text)
-                    ? [{ kind: "checkin", ts: ev.ts, answer: text as "keep going" | "stop" }]
-                    : [];
+                return CHECKIN_ANSWERS.has(text) ? [{ kind: "checkin", ts: ev.ts, answer: text as CheckinAnswer }] : [];
         }
         return [];
     });

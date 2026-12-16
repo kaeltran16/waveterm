@@ -1403,6 +1403,46 @@ export const recordMutates = (h) =>
     `);
 export const takeMutates = (h) => h.ev(`(window.__effortMutates ?? []).splice(0)`);
 
+// Answers EffortAutoCommand in the page until releaseRpc: the first calls are refused with each of `refuse` in turn, then
+// a stop, a continue or a reopen lands on the cached effort as wavesrv writes it (pkg/effortauto). A reopen's conductor
+// comes back in `reopenAs`. takeAuto reads what was sent since.
+export const answerAuto = (h, { refuse = [], reopenAs = null } = {}) =>
+    lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        (window.__heldRpc ??= {}).EffortAutoCommand ??= RpcApi.EffortAutoCommand;
+        window.__effortAutos = [];
+        const refuse = ${JSON.stringify(refuse)};
+        const ends = {
+            stop: ({ pausedfrom, pausedts, gatewait, ...a }, e, ts) => ({ ...a, state: "stopped", stoppedts: ts }),
+            continue: ({ stoppedts, nocommits, report, summary, reportdata, merge, acked, checkints, gatewait, ...a }, e) => ({ ...a, state: "auto", baseline: e.chunks.length }),
+            reopen: (a) => ({ ...a, conductor: "tab:${reopenAs}" }),
+        };
+        const kinds = { stop: "auto-stopped", continue: "auto-continued" };
+        RpcApi.EffortAutoCommand = async (_client, data) => {
+            window.__effortAutos.push(data);
+            // long enough for a second press to find the first one in flight
+            await nap(300);
+            if (refuse.length > 0) throw new Error(refuse.shift());
+            const oref = "effort:" + data.effortoid;
+            const cur = globalStore.get(effortDetailAtom).get(oref);
+            const ts = Date.now();
+            const kind = kinds[data.action];
+            const effort = {
+                ...cur,
+                updatedts: ts,
+                autonomy: ends[data.action](cur.autonomy, cur, ts),
+                events: kind == null ? cur.events : [...(cur.events ?? []), { ts, kind, text: data.next }],
+            };
+            globalStore.set(effortDetailAtom, new Map(globalStore.get(effortDetailAtom)).set(oref, effort));
+            return { effort };
+        };
+    `);
+// what was sent, its workspace, which is whichever the app runs in, read as present or not
+export const takeAuto = async (h) =>
+    (await h.ev(`(window.__effortAutos ?? []).splice(0)`)).map(({ workspaceid, ...sent }) => ({ ...sent, inWorkspace: !!workspaceid }));
+
 // A parked card's answer field, in the page: what it shows, typing in it, a key pressed in it. needs is the element
 // that says what the chunk was parked for.
 export const REPLY_LIB = `
@@ -1418,7 +1458,7 @@ export const REPLY_LIB = `
             needsAbove: el != null && needs != null && needs.getBoundingClientRect().bottom <= el.getBoundingClientRect().top,
             inside: el != null && [...card.querySelectorAll("*")].every((x) => x.getBoundingClientRect().right <= box.right + 1),
             send: flat(card?.querySelector("[data-reply-send]")),
-            error: flat(card?.querySelector("[data-chunk-unblock-error]")),
+            error: flat(card?.querySelector("[data-chunk-unblock-error], [data-effort-continue-error]")),
         };
     };
     const typeReply = (card, text) => {

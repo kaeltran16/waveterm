@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The band atop an opened autonomous initiative's plan (boards InitE3-Both and InitE3-States): what the
-// conductor is doing now, Go to it, the one control the state needs, where the work lands, the check-in
-// threshold and what it has spent. The words and controls are autonomyBand's (autonomymodel.ts).
+// conductor is doing now, Go to it or Reopen, the controls the state needs, where the work lands, the check-in
+// threshold and what it has spent. The words and controls are autonomyBand's (autonomymodel.ts). The Agent surface,
+// which has no band, draws its text and Reopen alone while the conductor is closed (ClosedConductorLine).
 
+import { pushToast } from "@/app/cockpit/notificationstore";
 import { openFileInCode } from "@/app/cockpit/openfilestore";
 import { StepSwap } from "@/app/element/stepswap";
 import { atoms } from "@/app/store/global-atoms";
@@ -17,19 +19,18 @@ import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { GitBranch, Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { autonomyBand, spentSoFar, type AutonomyBand, type BandControl } from "./autonomymodel";
+import { autonomyBand, canReopen, spentSoFar, type AutonomyBand, type BandControl } from "./autonomymodel";
 import { stateRpcTimeoutMs } from "./briefingstore";
 import { MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
+import { conductorTabId, isListed, reopenConductor } from "./conductorreopen";
+import { ContinueField, useContinue } from "./effortcontinue";
 import { mergeEffort, mergeNotice } from "./effortmerge";
 import { nextWake } from "./effortmodel";
 import { initiativeWaitsAtom } from "./initiativewaitsstore";
-import { openAfter, openOrPeek } from "./openref";
+import { openOrPeek } from "./openref";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// how long a reopened conductor gets to reach the roster before its open is tried anyway
-const REOPEN_LISTED_TIMEOUT_MS = 15_000;
-const TAB_PREFIX = "tab:";
 
 const BAND_TONE: Record<AutonomyBand["tone"], string> = {
     live: "border-accent/25 bg-accent/8",
@@ -70,32 +71,6 @@ function useSpent(oid: string, createdts: number): number | null {
     return spent?.oid === oid ? spent.usd : null;
 }
 
-const listed = (model: AgentsViewModel, tabId: string) => globalStore.get(model.agentsAtom).some((a) => a.id === tabId);
-
-// resolves once the agent in tabId is in the roster: a tab the server just opened is listed only once its first
-// status arrives. it rejects on timeout, since opening an unlisted tab would call the reopened session ended
-function whenListed(model: AgentsViewModel, tabId: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-        if (listed(model, tabId)) {
-            resolve();
-            return;
-        }
-        const settle = (finish: () => void) => {
-            clearTimeout(timer);
-            unsub();
-            finish();
-        };
-        const timer = setTimeout(
-            () =>
-                settle(() =>
-                    reject(new Error("the reopened conductor has not reported yet; try Go to it again shortly"))
-                ),
-            REOPEN_LISTED_TIMEOUT_MS
-        );
-        const unsub = globalStore.sub(model.agentsAtom, () => listed(model, tabId) && settle(resolve));
-    });
-}
-
 function BandMark({ band }: { band: AutonomyBand }) {
     if (band.mark === "live") {
         return <span className="h-1.5 w-1.5 flex-none rounded-full bg-accent ring-[3px] ring-accent/20" />;
@@ -107,6 +82,84 @@ function BandMark({ band }: { band: AutonomyBand }) {
         return <span className={cn("h-1.5 w-1.5 flex-none rounded-full", DOT_TONE[band.tone])} />;
     }
     return null;
+}
+
+// the band as autonomyBand words it for what the initiative waits for now
+function useBand(
+    model: AgentsViewModel,
+    effort: Effort,
+    i: { latest?: { text: string; when: string }; spent: number | null }
+): AutonomyBand {
+    const a = effort.autonomy!;
+    const waits = useAtomValue(
+        useMemo(() => initiativeWaitsAtom(model, effort.oid, a.conductor), [model, effort.oid, a.conductor])
+    );
+    return autonomyBand(a, {
+        ...i,
+        waits,
+        wake: nextWake(effort.chunks ?? []),
+        total: effort.chunks?.length ?? 0,
+        now: Date.now(),
+    });
+}
+
+function ReopenButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+    return (
+        <button
+            type="button"
+            data-jarvis-autonomy-reopen
+            disabled={busy}
+            title="Reopen the closed conductor on the same session"
+            onClick={onClick}
+            className={cn(SMALL_BTN, "flex-none font-mono disabled:cursor-default disabled:opacity-50")}
+        >
+            Reopen
+        </button>
+    );
+}
+
+// what an initiative whose conductor's tab is closed waits for, with the way back to it, in an Initiative tab on
+// another agent's pane. Its errors are the app's toast: Hub alone draws the Brief's
+export function ClosedConductorLine({ model, effort }: { model: AgentsViewModel; effort: Effort }) {
+    const band = useBand(model, effort, { spent: null });
+    const [busy, setBusy] = useState(false);
+    const reopen = () => {
+        setBusy(true);
+        fireAndForget(async () => {
+            try {
+                await reopenConductor(model, effort.oid);
+            } catch (e) {
+                pushToast({
+                    title: `Couldn't reopen the conductor of ${effort.title}`,
+                    message: message(e),
+                    level: "error",
+                });
+            } finally {
+                setBusy(false);
+            }
+        });
+    };
+    return (
+        <div
+            data-closed-conductor={effort.autonomy!.state}
+            className={cn(
+                "flex min-w-0 items-center gap-[9px] rounded-[8px] border px-[11px] py-[7px]",
+                BAND_TONE[band.tone]
+            )}
+        >
+            <span className="flex w-3 flex-none justify-center">
+                <BandMark band={band} />
+            </span>
+            <span
+                data-closed-conductor-text
+                title={band.text}
+                className="min-w-0 flex-1 truncate text-[12.5px] text-secondary"
+            >
+                {band.text}
+            </span>
+            {canReopen(effort.autonomy!) ? <ReopenButton busy={busy} onClick={reopen} /> : null}
+        </div>
+    );
 }
 
 export function AutonomyBandView({
@@ -124,18 +177,10 @@ export function AutonomyBandView({
     const a = effort.autonomy!;
     const spent = useSpent(effort.oid, effort.createdts);
     const [busy, setBusy] = useState(false);
-    const waits = useAtomValue(
-        useMemo(() => initiativeWaitsAtom(model, effort.oid, a.conductor), [model, effort.oid, a.conductor])
-    );
-    const band = autonomyBand(a, {
-        latest,
-        waits,
-        wake: nextWake(effort.chunks ?? []),
-        total: effort.chunks?.length ?? 0,
-        spent,
-        now: Date.now(),
-    });
-    const conductorTab = a.conductor?.startsWith(TAB_PREFIX) ? a.conductor.slice(TAB_PREFIX.length) : null;
+    const band = useBand(model, effort, { latest, spent });
+    const continuing = useContinue(effort);
+    const controls = continuing.open ? band.controls.filter((c) => c.kind !== "continue") : band.controls;
+    const conductorTab = conductorTabId(a);
 
     const send = (label: string, call: () => Promise<unknown>) => {
         setBusy(true);
@@ -151,39 +196,22 @@ export function AutonomyBandView({
     };
     const auto = (action: string, label: string) => () =>
         send(label, () =>
-            // the workspace lets Resume start a new conductor when the last one's tab was closed
+            // the workspace lets Resume and Stop start a new conductor when the last one's tab was closed
             RpcApi.EffortAutoCommand(
                 TabRpcClient,
                 { effortoid: effort.oid, action, workspaceid: globalStore.get(atoms.workspaceId) },
                 { timeout: stateRpcTimeoutMs }
             )
         );
-    // a conductor whose tab was closed is reopened in its own session first
+    const reopen = (closedTab?: string) =>
+        send("Reopen the conductor", () => reopenConductor(model, effort.oid, closedTab));
+    // an older record still names a tab that was closed: its conductor is reopened in its own session first
     const goToConductor = (tabId: string, e: React.MouseEvent) => {
-        if (listed(model, tabId)) {
+        if (isListed(model, tabId)) {
             fireAndForget(() => openOrPeek(model, { kind: "agent", tabId }, e));
             return;
         }
-        // the open is taken at the click, so whatever the user opens while the conductor reopens wins over it
-        send("Reopen the conductor", () =>
-            openAfter(model, async () => {
-                const rtn = await RpcApi.EffortAutoCommand(
-                    TabRpcClient,
-                    { effortoid: effort.oid, action: "reopen", workspaceid: globalStore.get(atoms.workspaceId) },
-                    { timeout: stateRpcTimeoutMs }
-                );
-                const conductor = rtn?.effort?.autonomy?.conductor ?? "";
-                if (!conductor.startsWith(TAB_PREFIX)) {
-                    throw new Error("the initiative has no conductor to reopen");
-                }
-                const reopened = conductor.slice(TAB_PREFIX.length);
-                // the same tab is one the server still has open: nothing new to wait for
-                if (reopened !== tabId) {
-                    await whenListed(model, reopened);
-                }
-                return { kind: "agent", tabId: reopened };
-            })
-        );
+        reopen(tabId);
     };
     // it closes the conductor's tab, so it waits out the undo window first
     const leave = () =>
@@ -206,6 +234,7 @@ export function AutonomyBandView({
         "keep-going": auto("keepgoing", "Keep going"),
         "what-it-added": onWhatItAdded,
         report: () => a.report && fireAndForget(() => openFileInCode(model, a.report!)),
+        continue: continuing.start,
         // a merge that holds is not a failed call: the band turns to the hold and says why
         merge: () =>
             send("Merge", async () => briefUndo.notify(mergeNotice(await mergeEffort(effort.oid), effort.title))),
@@ -219,68 +248,80 @@ export function AutonomyBandView({
                 BAND_TONE[band.tone]
             )}
         >
-            <div className="flex min-w-0 items-center gap-[9px]">
-                <span className="flex w-3 flex-none justify-center">
-                    <BandMark band={band} />
+            {/* the text asks for its whole width, so the buttons wrap under it before it is cut */}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-[9px] gap-y-[7px]">
+                <span className="flex max-w-full min-w-0 flex-auto items-center gap-[9px]">
+                    <span className="flex w-3 flex-none justify-center">
+                        <BandMark band={band} />
+                    </span>
+                    <span
+                        data-jarvis-autonomy-band-text
+                        title={band.text}
+                        className="min-w-0 flex-auto truncate text-[12.5px] text-secondary"
+                    >
+                        {band.text}
+                    </span>
+                    {band.when !== "" ? (
+                        <span className="flex-none font-mono text-[10.5px] text-muted">{band.when}</span>
+                    ) : null}
                 </span>
-                <span
-                    data-jarvis-autonomy-band-text
-                    title={band.text}
-                    className="min-w-0 flex-1 truncate text-[12.5px] text-secondary"
-                >
-                    {band.text}
-                </span>
-                {band.when !== "" ? (
-                    <span className="flex-none font-mono text-[10.5px] text-muted">{band.when}</span>
-                ) : null}
-                {/* set apart from the everyday controls: it closes a live session once the undo window passes */}
-                <button
-                    type="button"
-                    disabled={busy}
-                    data-jarvis-autonomy-leave
-                    title="Leave conductor mode: the conductor's tab closes, its workers keep running"
-                    onClick={leave}
-                    className={LEAVE_BTN}
-                >
-                    Make manual
-                </button>
-                <span aria-hidden className="h-3.5 w-px flex-none bg-edge-strong" />
-                {conductorTab != null ? (
+                <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-[9px] gap-y-[6px]">
+                    {/* set apart from the everyday controls: it closes a live session once the undo window passes */}
                     <button
                         type="button"
-                        data-jarvis-autonomy-go
                         disabled={busy}
-                        title="Go to the conductor's session; reopened if its tab was closed"
-                        onClick={(e) => goToConductor(conductorTab, e)}
-                        className={cn(SMALL_BTN, "flex-none font-mono disabled:cursor-default disabled:opacity-50")}
+                        data-jarvis-autonomy-leave
+                        title="Leave conductor mode: the conductor's tab closes, its workers keep running"
+                        onClick={leave}
+                        className={LEAVE_BTN}
                     >
-                        Go to it
+                        Make manual
                     </button>
-                ) : null}
-                {/* the control swapping steps forward, as a sequence does (moment 10) */}
-                <StepSwap stepKey={a.state} dir={1} className="flex flex-none items-center gap-[6px]">
-                    {band.controls.map((c) => (
+                    <span aria-hidden className="h-3.5 w-px flex-none bg-edge-strong" />
+                    {conductorTab != null ? (
                         <button
-                            key={c.kind}
                             type="button"
-                            disabled={busy && c.kind !== "report" && c.kind !== "what-it-added"}
-                            data-jarvis-autonomy-control={c.kind}
-                            data-primary={c.primary ? "" : undefined}
-                            onClick={act[c.kind]}
-                            className={cn(
-                                c.primary ? PRIMARY_BTN : SMALL_BTN,
-                                "flex items-center gap-[5px] font-mono disabled:cursor-default disabled:opacity-50"
-                            )}
+                            data-jarvis-autonomy-go
+                            disabled={busy}
+                            title="Go to the conductor's session; reopened if its tab was closed"
+                            onClick={(e) => goToConductor(conductorTab, e)}
+                            className={cn(SMALL_BTN, "flex-none font-mono disabled:cursor-default disabled:opacity-50")}
                         >
-                            {c.kind === "pause" ? <Pause size={10} aria-hidden /> : null}
-                            {c.kind === "resume" ? <Play size={9} aria-hidden className="fill-current" /> : null}
-                            {c.label}
+                            Go to it
                         </button>
-                    ))}
-                </StepSwap>
+                    ) : canReopen(a) ? (
+                        <ReopenButton busy={busy} onClick={() => reopen()} />
+                    ) : null}
+                    {/* the controls swapping step forward, as a sequence does (moment 10) */}
+                    <StepSwap
+                        stepKey={a.state}
+                        dir={1}
+                        className="flex max-w-full flex-wrap items-center justify-end gap-[6px]"
+                    >
+                        {controls.map((c) => (
+                            <button
+                                key={c.kind}
+                                type="button"
+                                disabled={busy && c.kind !== "report" && c.kind !== "what-it-added"}
+                                data-jarvis-autonomy-control={c.kind}
+                                data-primary={c.primary ? "" : undefined}
+                                onClick={act[c.kind]}
+                                className={cn(
+                                    c.primary ? PRIMARY_BTN : SMALL_BTN,
+                                    "flex items-center gap-[5px] font-mono disabled:cursor-default disabled:opacity-50"
+                                )}
+                            >
+                                {c.kind === "pause" ? <Pause size={10} aria-hidden /> : null}
+                                {c.kind === "resume" ? <Play size={9} aria-hidden className="fill-current" /> : null}
+                                {c.label}
+                            </button>
+                        ))}
+                    </StepSwap>
+                </div>
             </div>
+            <ContinueField effort={effort} />
             {band.lands != null || band.meta.length > 0 ? (
-                <div className={cn("flex min-w-0 items-center gap-3 pl-[21px]", MONO_FAINT)}>
+                <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-[2px] pl-[21px]", MONO_FAINT)}>
                     {band.lands != null ? (
                         <span data-jarvis-autonomy-lands className="flex flex-none items-center gap-[5px]">
                             <GitBranch size={11} aria-hidden />

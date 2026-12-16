@@ -2,8 +2,10 @@
 // docs/superpowers/plans/2026-12-02-autonomous-initiative-pipeline.md, boards InitE3-Both and InitE3-States; the plan
 // that opened in place became the tab with the conductor dashboard, 2026-12-04). The "autonomy" briefing fixture seeds
 // the rows; its plans (briefingfixtures.ts AUTONOMY_PLANS) are put in the effort detail cache, since a fixture oid never
-// reaches EffortGetCommand. The writes, Pause and Make manual, are caught, so no conductor is touched.
-import { lookEval, MODELS_VIEWPORT, releaseRpc, seedAutonomyRuns } from "./scenarios-shared.mjs";
+// reaches EffortGetCommand. The writes are caught, so no conductor is touched; Stop, Continue and Reopen are answered as
+// wavesrv writes them.
+import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { answerAuto, lookEval, MODELS_VIEWPORT, releaseRpc, REPLY_LIB, seedAutonomyRuns, takeAuto, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const FIXTURES = `await mod("app/view/jarvis/briefingfixtures.ts")`;
 
@@ -52,6 +54,7 @@ const openPlan = (h, title) =>
             state: band?.dataset.jarvisAutonomyBand ?? null,
             text: flat(band?.querySelector("[data-jarvis-autonomy-band-text]")),
             go: band?.querySelector("[data-jarvis-autonomy-go]") != null,
+            reopen: band?.querySelector("[data-jarvis-autonomy-reopen]") != null,
             controls: [...(band?.querySelectorAll("[data-jarvis-autonomy-control]") ?? [])].map((b) => b.dataset.jarvisAutonomyControl),
             primary: [...(band?.querySelectorAll("[data-jarvis-autonomy-control][data-primary]") ?? [])].map((b) => b.dataset.jarvisAutonomyControl),
             lands: flat(band?.querySelector("[data-jarvis-autonomy-lands]")),
@@ -144,6 +147,43 @@ const dropKept = (h) =>
         globalStore.set(effortDetailAtom, cache);
     `);
 
+// the fixture's paused initiative
+const PAUSED_OID = "auto-paused";
+const NEXT = "Fix the pager before the sweep.";
+const REFUSED = "EC-AUTO-BUSY: the initiative's branch is being merged; try again once it ends";
+const REOPENED = "fixture-reopened";
+const NARROW_PX = 600;
+
+// sets Hub's pane width; null puts back the one it had before the first set
+const setPaneWidth = (h, px) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const W = await mod("app/view/agents/workspacestore.ts");
+        const px = ${JSON.stringify(px)} ?? window.__autoPlanWidth;
+        window.__autoPlanWidth ??= globalStore.get(W.hubWorkspaceWidthAtom);
+        if (px != null) globalStore.set(W.hubWorkspaceWidthAtom, px);
+        await nap(500);
+    `);
+
+// where the open tab's band puts its text and its buttons
+const bandLayout = (h, title) =>
+    lookEval(h, `
+        ${UNCUT_LIB}
+        ${BAND_OF(title)}
+        const el = band();
+        const box = el.getBoundingClientRect();
+        const text = el.querySelector("[data-jarvis-autonomy-band-text]");
+        const buttons = [...el.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+        return {
+            px: Math.round(tabOf(${JSON.stringify(title)}).getBoundingClientRect().width),
+            text: flat(text),
+            whole: uncut(text),
+            under: buttons.every((b) => b.top >= text.getBoundingClientRect().bottom),
+            inside: buttons.every((b) => b.left >= box.left && b.right <= box.right && b.bottom <= box.bottom),
+            buttons: buttons.length,
+        };
+    `);
+
 // opens the manual initiative's tab from its row and reads its header, and its kept branch once any hold has grown in
 const openKept = (h, title) =>
     lookEval(h, `
@@ -170,6 +210,56 @@ const openKept = (h, title) =>
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// the cached plan of `oid` with its autonomy changed
+const patchAutonomy = (h, oid, over) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        const e = globalStore.get(effortDetailAtom).get("effort:" + ${JSON.stringify(oid)});
+        globalStore.set(effortDetailAtom, (prev) => new Map(prev).set("effort:" + e.oid, { ...e, autonomy: { ...e.autonomy, ...${JSON.stringify(over)} } }));
+    `);
+
+// the open tab's band, inside a lookEval
+const BAND_OF = (title) => `${TAB_OF} const band = () => tabOf(${JSON.stringify(title)})?.querySelector("[data-jarvis-autonomy-band]") ?? null;
+    const controls = () => [...(band()?.querySelectorAll("[data-jarvis-autonomy-control]") ?? [])].map((b) => b.dataset.jarvisAutonomyControl);
+    const look = () => ({ state: band()?.dataset.jarvisAutonomyBand ?? null, text: flat(band()?.querySelector("[data-jarvis-autonomy-band-text]")), controls: controls(), muted: band()?.classList.contains("bg-surface-raised") ?? null });`;
+
+// presses a band control twice in a row and reads the band once it is in `state`
+const pressControl = (h, title, control, state) =>
+    lookEval(h, `
+        ${BAND_OF(title)}
+        const press = () => band()?.querySelector('[data-jarvis-autonomy-control="${control}"]')?.click();
+        press();
+        await nap(50);
+        press();
+        await until(() => band()?.dataset.jarvisAutonomyBand === ${JSON.stringify(state)} && controls().length > 0, 4000);
+        await nap(700);
+        return look();
+    `);
+
+// opens the band's Continue field, reads it, types `text`, presses Enter twice and reads the field and the band
+// once the send is `refused`, or once it took and the band is back in auto. A null text sends what the field still holds
+const continueWith = (h, title, text, refused = false) =>
+    lookEval(h, `
+        ${BAND_OF(title)}
+        ${REPLY_LIB}
+        band()?.querySelector('[data-jarvis-autonomy-control="continue"]')?.click();
+        await until(() => readReply(band()).focused, 3000);
+        await nap(500);
+        const opened = { ...readReply(band()), controls: controls() };
+        if (!opened.open) return { opened, field: opened, band: look() };
+        if (${text != null}) typeReply(band(), ${JSON.stringify(text)});
+        await nap(50);
+        pressReply(band(), "Enter");
+        await nap(50);
+        if (replyOf(band()) != null) pressReply(band(), "Enter");
+        // the last refusal's line is still leaving as the next send goes out, so each outcome waits for its own signs
+        const taken = () => band()?.dataset.jarvisAutonomyBand === "auto" && replyOf(band()) == null && controls().includes("pause");
+        await until(() => (${refused} ? readReply(band()).error !== "" : taken()), 8000);
+        await nap(700);
+        return { opened, field: readReply(band()), band: look() };
+    `);
+
 export const autoPlan = {
     name: "auto-plan",
     surface: "jarvis",
@@ -194,12 +284,14 @@ export const autoPlan = {
         const live = await openPlan(h, fx.auto);
         const parked = live?.parked.find((c) => c.text.includes(fx.parked));
         steps.push({
-            step: "1. the auto initiative's tab: its row selected, the band reads Pause and its landing, the parked chunk is a card with Unblock, and Plan is read-only",
+            step: "1. the auto initiative's tab: its row selected, the band offers Stop and Pause and reads its landing, the parked chunk is a card with Unblock, and Plan is read-only",
             ok:
                 live?.selected === true &&
                 live.state === "auto" &&
-                same(live.controls, ["pause"]) &&
+                same(live.controls, ["stop", "pause"]) &&
+                live.primary.length === 0 &&
                 live.go &&
+                !live.reopen &&
                 live.lands === "lands on the initiative branch" &&
                 live.band.includes("checks in past 24 chunks") &&
                 parked?.unblock === true &&
@@ -210,13 +302,13 @@ export const autoPlan = {
         });
         await h.shot("cdp-shots/auto-plan-1-auto.png");
 
-        // 2. paused: Resume, and Plan's status menus are back
+        // 2. paused: Stop and Resume, and Plan's status menus are back
         const paused = await openPlan(h, fx.paused);
         steps.push({
-            step: "2. a paused initiative's band names the run that finishes and offers Resume, and every Plan row's status menu is back",
+            step: "2. a paused initiative's band names the run that finishes and offers Stop and Resume, and every Plan row's status menu is back",
             ok:
                 paused?.state === "paused" &&
-                same(paused.controls, ["resume"]) &&
+                same(paused.controls, ["stop", "resume"]) &&
                 same(paused.primary, ["resume"]) &&
                 paused.text === `Paused by you. Run “${fx.pausedRun}” finishes; nothing new starts.` &&
                 !paused.locked &&
@@ -255,13 +347,13 @@ export const autoPlan = {
             h.ev(`document.querySelectorAll('[data-jarvis-group-more="${which}"]').forEach((b) => b.click())`);
         await moreInitiatives("more");
 
-        // 4. review: Report and Merge, Merge primary
+        // 4. review: Report, Continue and Merge, Merge primary
         const review = await openPlan(h, fx.review);
         steps.push({
-            step: "4. in review the band offers Report and Merge",
+            step: "4. in review the band offers Report, Continue and Merge",
             ok:
                 review?.state === "review" &&
-                same(review.controls, ["report", "merge"]) &&
+                same(review.controls, ["report", "continue", "merge"]) &&
                 same(review.primary, ["merge"]),
             detail: JSON.stringify(review),
         });
@@ -272,8 +364,8 @@ export const autoPlan = {
         const doneMenu = await menuItems(h, fx.done);
         await moreInitiatives("less");
         steps.push({
-            step: "5. a done initiative's Plan is editable again and its header menu offers Pause",
-            ok: done?.state === "done" && !done.locked && doneMenu.includes("Pause"),
+            step: "5. a done initiative's band offers Report and Continue, its Plan is editable again and its header menu offers Pause",
+            ok: done?.state === "done" && same(done.controls, ["report", "continue"]) && !done.locked && doneMenu.includes("Pause"),
             detail: JSON.stringify({ done, doneMenu }),
         });
 
@@ -314,17 +406,18 @@ export const autoPlan = {
         await moreInitiatives("less");
         const WAKE = /next wake \w{3} \d+ \d{4} 09:00$/;
         steps.push({
-            step: "7. with its idle conductor's tab closed, the row and band name the live run, then the next wake once it has landed, with Pause and no Go to it, and the Timeline lists the chunks the conductor added",
+            step: "7. with its idle conductor's tab closed, the row and band name the live run, then the next wake once it has landed, with Stop and Pause, and Reopen in Go to it's place, and the Timeline lists the chunks the conductor added",
             ok:
-                same(waiting?.controls, ["pause"]) &&
+                same(waiting?.controls, ["stop", "pause"]) &&
                 !waiting.go &&
+                waiting.reopen &&
                 onRun?.band === `Waiting, conductor tab closed: run “${fx.closedRun}”` &&
                 onRun.state === "waiting" &&
                 onRun.row === `tab closedwaits for run “${fx.closedRun}”` &&
                 WAKE.test(onWake?.band ?? "") &&
                 WAKE.test(onWake.row) &&
                 [onRun, onWake].every((r) => r.entries.includes("chunks-added")),
-            detail: JSON.stringify({ controls: waiting?.controls, go: waiting?.go, onRun, onWake }),
+            detail: JSON.stringify({ controls: waiting?.controls, go: waiting?.go, reopen: waiting?.reopen, onRun, onWake }),
         });
 
         // 8. Make manual waits out the undo window: Undo sends nothing, and the commit sends leave, with the RPC caught
@@ -471,6 +564,142 @@ export const autoPlan = {
             ok: held?.hold === `Merge held: ${HOLD}` && held.holdHeight > 0 && held.merge === true,
             detail: JSON.stringify(held),
         });
+
+        // 14. Stop from auto and from paused: one request each, though pressed twice, and the band reads Stopped with
+        // Continue alone. Paused in the kickoff there is nothing to report against, so Resume is all it offers
+        const stopSent = (oid) => [{ effortoid: oid, action: "stop", inWorkspace: true }];
+        await answerAuto(h);
+        await openPlan(h, fx.auto);
+        const stopAuto = { band: await pressControl(h, fx.auto, "stop", "stopped"), sent: await takeAuto(h) };
+        await h.shot("cdp-shots/auto-plan-14-stopped.png");
+        await patchAutonomy(h, PAUSED_OID, { pausedfrom: "kickoff" });
+        const inKickoff = await openPlan(h, fx.paused);
+        await patchAutonomy(h, PAUSED_OID, { pausedfrom: "auto" });
+        await openPlan(h, fx.paused);
+        const stopPaused = { band: await pressControl(h, fx.paused, "stop", "stopped"), sent: await takeAuto(h) };
+        const stopped = (r, oid) => r.band.state === "stopped" && r.band.text.startsWith("Stopped. ") && same(r.band.controls, ["continue"]) && same(r.sent, stopSent(oid));
+        steps.push({
+            step: "14. Stop, pressed twice, sends one stop with the workspace from auto and from paused, and the band reads Stopped with Continue; paused in the kickoff it offers Resume alone",
+            ok: stopped(stopAuto, fx.plan.oid) && stopped(stopPaused, PAUSED_OID) && same(inKickoff?.controls, ["resume"]),
+            detail: JSON.stringify({ stopAuto, stopPaused, inKickoff: inKickoff?.controls }),
+        });
+
+        // 15. Continue on the initiative step 14 stopped, refused once: its reason is drawn beside the kept line, and the
+        // second send, of what the field still holds, puts the band back in auto
+        await openPlan(h, fx.auto);
+        await answerAuto(h, { refuse: [REFUSED] });
+        const refused = await continueWith(h, fx.auto, NEXT, true);
+        await h.shot("cdp-shots/auto-plan-15-continue-refused.png");
+        const resent = await continueWith(h, fx.auto, null);
+        await h.shot("cdp-shots/auto-plan-15-continued.png");
+        const asked = (oid, next) => ({ effortoid: oid, action: "continue", next, inWorkspace: true });
+        const sentStopped = await takeAuto(h);
+        const backInAuto = (r, text) =>
+            r.band.state === "auto" && same(r.band.controls, ["stop", "pause"]) && !r.band.muted && !r.field.open && !/stopped/i.test(r.band.text) && !r.band.text.includes(text);
+        const timeline = await lookEval(h, `
+            ${TAB_OF}
+            const tab = () => tabOf(${JSON.stringify(fx.auto)});
+            tab()?.querySelector('[data-hub-initiative-switch="timeline"]')?.click();
+            const cards = () => [...(tab()?.querySelectorAll("[data-hub-timeline-card]") ?? [])].map(flat);
+            await until(() => cards().length > 1, 3000);
+            return cards();
+        `);
+        steps.push({
+            step: "15. on a stopped initiative Continue opens a field in its own place; a refused one shows the reason and keeps the line, and the next sends it, one request a press, and the band is back in auto; the Timeline tells both, the line with the second",
+            ok:
+                refused.opened.focused &&
+                refused.opened.inside &&
+                refused.opened.send === "Continue" &&
+                refused.opened.controls.length === 0 &&
+                refused.field.text === NEXT &&
+                refused.field.error === REFUSED &&
+                refused.field.focused &&
+                refused.band.state === "stopped" &&
+                backInAuto(resent, "final report") &&
+                same(sentStopped, [asked(fx.plan.oid, NEXT), asked(fx.plan.oid, NEXT)]) &&
+                timeline[0]?.includes("Continued") &&
+                timeline[0].includes(NEXT) &&
+                timeline[1]?.includes("Stopped"),
+            detail: JSON.stringify({ refused, resent, sentStopped, timeline: timeline.slice(0, 3) }),
+        });
+
+        // 16. Continue on a review and on a done initiative: the report's words and buttons go with it
+        await moreInitiatives("more");
+        await answerAuto(h);
+        await openPlan(h, fx.review);
+        const fromReview = await continueWith(h, fx.review, NEXT);
+        await openPlan(h, fx.done);
+        const fromDone = await continueWith(h, fx.done, NEXT);
+        await h.shot("cdp-shots/auto-plan-16-done-continued.png");
+        const sentFinished = await takeAuto(h);
+        await releaseRpc(h, "EffortAutoCommand");
+        steps.push({
+            step: "16. Continue on a reviewed and on a done initiative sends its line, and the band is back in auto with no report",
+            ok:
+                same(fromReview.opened.controls, ["report", "merge"]) &&
+                backInAuto(fromReview, "chunks landed") &&
+                same(fromDone.opened.controls, ["report"]) &&
+                backInAuto(fromDone, "Done line moved") &&
+                same(sentFinished, [asked("auto-review", NEXT), asked("auto-done", NEXT)]),
+            detail: JSON.stringify({ fromReview, fromDone, sentFinished }),
+        });
+
+        // 17. at 600px the text keeps its line whole and the buttons wrap under it, none past the band's edge: the closed
+        // conductor's band, whose text is the longest, and the review's, which has the most buttons
+        await seedPlans(h, true);
+        await seedAutonomyRuns(h, {});
+        await setPaneWidth(h, NARROW_PX);
+        const narrow = {};
+        for (const title of [fx.closed, fx.review]) {
+            await openPlan(h, title);
+            narrow[title] = await bandLayout(h, title);
+            await h.shot(`cdp-shots/auto-plan-17-narrow-${title === fx.closed ? "closed" : "review"}.png`);
+        }
+        await setPaneWidth(h, null);
+        steps.push({
+            step: "17. in a 600px pane the closed and the reviewed initiative's bands show their text whole, with every button under it and inside the band",
+            ok: Object.values(narrow).every((b) => b.px <= NARROW_PX && b.whole && b.under && b.inside && b.buttons >= 4),
+            detail: JSON.stringify(narrow),
+        });
+
+        // 18. Reopen on the closed conductor: one request, the app stays until the reopened tab reports, then lands on it
+        await answerAuto(h, { reopenAs: REOPENED });
+        await openPlan(h, fx.closed);
+        const before = await lookEval(h, `
+            ${BAND_OF(fx.closed)}
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const press = () => band()?.querySelector("[data-jarvis-autonomy-reopen]")?.click();
+            press();
+            await nap(50);
+            press();
+            await until(() => band()?.querySelector("[data-jarvis-autonomy-go]") != null, 4000);
+            return { go: band()?.querySelector("[data-jarvis-autonomy-go]") != null, reopen: band()?.querySelector("[data-jarvis-autonomy-reopen]") != null, hub: band() != null };
+        `);
+        await h.shot("cdp-shots/auto-plan-18-reopening.png");
+        await setRoster(h, [{ id: REOPENED, name: "Conductor: " + fx.closed, task: fx.closed, state: "idle", agent: "claude", model: "", activity: "" }]);
+        const landed = await lookEval(h, `
+            const tree = () => document.querySelector('[data-tree-agent="${REOPENED}"]');
+            await until(() => tree()?.offsetParent != null, 8000);
+            return { row: tree()?.offsetParent != null };
+        `);
+        const focus = await agentPage(h, `const m = agentsModel(); return { id: globalStore.get(m.focusIdAtom), surface: globalStore.get(m.surfaceAtom) };`);
+        await h.shot("cdp-shots/auto-plan-18-reopened.png");
+        const sentReopen = await takeAuto(h);
+        await releaseRpc(h, "EffortAutoCommand");
+        steps.push({
+            step: "18. Reopen on a closed conductor sends one reopen with the workspace, Go to it takes its place, and the app lands on the reopened tab once it is in the roster",
+            ok:
+                before.hub &&
+                before.go &&
+                !before.reopen &&
+                landed.row &&
+                focus.surface === "agent" &&
+                focus.id === REOPENED &&
+                same(sentReopen, [{ effortoid: fx.closedOid, action: "reopen", inWorkspace: true }]),
+            detail: JSON.stringify({ before, landed, focus, sentReopen }),
+        });
+        await h.goto("jarvis");
+        await moreInitiatives("less");
         return steps;
     },
     async teardown(h) {
@@ -478,6 +707,8 @@ export const autoPlan = {
         await releaseRpc(h, "EffortMutateCommand").catch(() => {});
         await releaseRpc(h, "EffortMergeCommand").catch(() => {});
         await dropKept(h).catch(() => {});
+        await setPaneWidth(h, null).catch(() => {});
+        await restoreRoster(h).catch(() => {});
         // Hub's tabs outlive the surface, so the fixture's close before it goes
         await lookEval(
             h,

@@ -44,6 +44,16 @@ const timeOf = (ts: number | undefined, now: number) => (ts ? eventTime(ts, now)
 // the conductor's tab was closed here: the record keeps the workspace it ran in, and no tab
 export const conductorClosed = (a: EffortAutonomy): boolean => !a.conductor && !!a.workspace;
 
+// the closed conductor's own talk can be brought back; without its session Arc can only start another
+export const canReopen = (a: EffortAutonomy): boolean => conductorClosed(a) && !!a.session;
+
+// a kickoff has no file yet to report against or continue from: Make manual ends it
+export const canStop = (a: EffortAutonomy): boolean =>
+    a.state === "auto" || (a.state === "paused" && a.pausedfrom !== "kickoff");
+
+export const canContinue = (a: EffortAutonomy): boolean =>
+    a.state === "stopped" || a.state === "review" || a.state === "done";
+
 // an auto initiative whose idle conductor's tab was closed: Arc opens a new one for the next event
 const waiting = (a: EffortAutonomy) => a.state === "auto" && conductorClosed(a);
 
@@ -185,7 +195,15 @@ export function initiativeCard(kind: string, noCommits = false): { word: Initiat
 
 // --- the opened plan: its band ----------------------------------------------------------------------------
 
-export type BandControlKind = "pause" | "resume" | "what-it-added" | "stop" | "keep-going" | "report" | "merge";
+export type BandControlKind =
+    | "pause"
+    | "resume"
+    | "what-it-added"
+    | "stop"
+    | "keep-going"
+    | "report"
+    | "continue"
+    | "merge";
 export type BandControl = { label: string; kind: BandControlKind; primary?: boolean };
 
 export type AutonomyBand = {
@@ -194,7 +212,7 @@ export type AutonomyBand = {
     mark: "live" | "paused" | "dot" | null;
     text: string;
     when: string;
-    // the one control the state needs (a check-in needs three)
+    // what the state needs, the primary one last
     controls: BandControl[];
     // where the work lands, null before the kickoff settles it
     lands: string | null;
@@ -202,7 +220,9 @@ export type AutonomyBand = {
 };
 
 const PAUSE: BandControl = { label: "Pause", kind: "pause" };
+const STOP: BandControl = { label: "Stop", kind: "stop" };
 const REPORT: BandControl = { label: "Report", kind: "report" };
+const CONTINUE: BandControl = { label: "Continue", kind: "continue" };
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -233,6 +253,7 @@ export function autonomyBand(
         text: i.latest?.text ? capitalize(i.latest.text) : fallback,
         when: i.latest?.when ?? "",
     });
+    const stop = canStop(a) ? [STOP] : [];
     const report = a.report ? [REPORT] : [];
     const missed = shortfall(a);
     const endTone = a.stoppedts ? "muted" : "ok";
@@ -248,20 +269,20 @@ export function autonomyBand(
             case "auto":
                 if (gate != null) {
                     const when = formatAge(i.now - a.gatewait!.ts);
-                    return { tone: "muted", mark: "dot", text: capitalize(gate), when, controls: [PAUSE] };
+                    return { tone: "muted", mark: "dot", text: capitalize(gate), when, controls: [...stop, PAUSE] };
                 }
                 if (waiting(a)) {
                     const text = `Waiting, conductor tab closed: ${waitsText(i.waits) || wakeText(i.wake, i.now)}`;
-                    return { tone: "muted", mark: "dot", text, when: "", controls: [PAUSE] };
+                    return { tone: "muted", mark: "dot", text, when: "", controls: [...stop, PAUSE] };
                 }
-                return { tone: "live", mark: "live", ...latest("Working"), controls: [PAUSE] };
+                return { tone: "live", mark: "live", ...latest("Working"), controls: [...stop, PAUSE] };
             case "paused":
                 return {
                     tone: "muted",
                     mark: "paused",
                     text: pausedText(i.waits),
                     when: timeOf(a.pausedts, i.now),
-                    controls: [{ label: "Resume", kind: "resume", primary: true }],
+                    controls: [...stop, { label: "Resume", kind: "resume", primary: true }],
                 };
             case "usage": {
                 const resets = timeOf(a.usageresetts, i.now);
@@ -281,7 +302,7 @@ export function autonomyBand(
                     when: a.checkints ? formatAge(i.now - a.checkints) : "",
                     controls: [
                         { label: "What it added", kind: "what-it-added" },
-                        { label: "Stop", kind: "stop" },
+                        STOP,
                         { label: "Keep going", kind: "keep-going", primary: true },
                     ],
                 };
@@ -291,7 +312,7 @@ export function autonomyBand(
                     mark: null,
                     text: stoppedText(i.waits),
                     when: "",
-                    controls: [],
+                    controls: [CONTINUE],
                 };
             case "review": {
                 const held = a.merge != null && a.merge.state !== "landed";
@@ -303,8 +324,8 @@ export function autonomyBand(
                         : finished(`all ${i.total} chunks landed`),
                     when: i.latest?.when ?? "",
                     controls: a.nocommits
-                        ? [...report.map((c) => ({ ...c, primary: true })), { label: "Merge", kind: "merge" }]
-                        : [...report, { label: "Merge", kind: "merge", primary: true }],
+                        ? [...report.map((c) => ({ ...c, primary: true })), CONTINUE, { label: "Merge", kind: "merge" }]
+                        : [...report, CONTINUE, { label: "Merge", kind: "merge", primary: true }],
                 };
             }
             case "done":
@@ -313,7 +334,7 @@ export function autonomyBand(
                     mark: "dot",
                     text: finished("done"),
                     when: i.latest?.when ?? "",
-                    controls: report,
+                    controls: [...report, CONTINUE],
                 };
             default:
                 return { tone: "muted", mark: null, text: a.state, when: "", controls: [] };

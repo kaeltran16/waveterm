@@ -17,8 +17,11 @@ import {
 } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import * as WOS from "@/app/store/wos";
+import { ClosedConductorLine } from "@/app/view/jarvis/autonomyband";
+import { canStop, conductorClosed } from "@/app/view/jarvis/autonomymodel";
 import { UnblockField, useUnblock } from "@/app/view/jarvis/chunkunblock";
 import type { UnblockUndo } from "@/app/view/jarvis/chunkunblockstore";
+import { ContinueField, useContinue } from "@/app/view/jarvis/effortcontinue";
 import { openTarget } from "@/app/view/jarvis/openref";
 import { ChunkSegments } from "@/app/view/jarvis/peek/chunksegments";
 import { cn, fireAndForget } from "@/util/util";
@@ -188,6 +191,18 @@ export function InitiativeOverviewView({
             <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-[18px] py-[16px]">
                 <Header o={o} />
                 <AnimatePresence initial={false}>
+                    {effort.autonomy != null && conductorClosed(effort.autonomy) ? (
+                        <motion.div
+                            key="conductor-closed"
+                            variants={cardVariants}
+                            initial="initial"
+                            animate="animate"
+                            exit="exit"
+                            className="flex-none"
+                        >
+                            <ClosedConductorLine model={model} effort={effort} />
+                        </motion.div>
+                    ) : null}
                     {cards.map((c) => (
                         <motion.div
                             key={cardKey(c)}
@@ -402,6 +417,7 @@ export function WaitCardView({
     onHub: () => void;
 }) {
     const { busy, act } = useInitiativeAct(effort.oid, effort.title);
+    const continuing = useContinue(effort);
     switch (card.kind) {
         case "ask":
             return (
@@ -439,6 +455,11 @@ export function WaitCardView({
                     text="Runs already going keep going. Nothing new starts until you resume."
                 >
                     <div className="flex gap-1.5">
+                        {effort.autonomy != null && canStop(effort.autonomy) ? (
+                            <CardButton act="stop" disabled={busy} onClick={() => act("stop")}>
+                                Stop
+                            </CardButton>
+                        ) : null}
                         <CardButton act="resume" primary disabled={busy} onClick={() => act("resume")}>
                             Resume
                         </CardButton>
@@ -476,6 +497,11 @@ export function WaitCardView({
                         <CardLink onClick={() => onFile(card.report!)}>Open the full report</CardLink>
                     ) : null}
                     <div className="flex gap-1.5">
+                        {continuing.open ? null : (
+                            <CardButton act="continue" disabled={busy} onClick={continuing.start}>
+                                Continue
+                            </CardButton>
+                        )}
                         <CardButton
                             act="merge"
                             primary={card.mergePrimary}
@@ -485,6 +511,7 @@ export function WaitCardView({
                             Merge
                         </CardButton>
                     </div>
+                    <ContinueField effort={effort} />
                 </WaitFrame>
             );
     }

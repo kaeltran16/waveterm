@@ -205,13 +205,13 @@ export const autoHub = {
         `);
         await h.shot("cdp-shots/auto-hub-4-waiting-for-cpu.png");
         steps.push({
-            step: "4. an auto initiative whose start was refused: its row reads waiting and the conductor waiting for CPU, its band Waiting for CPU with Pause still there",
+            step: "4. an auto initiative whose start was refused: its row reads waiting and the conductor waiting for CPU, its band Waiting for CPU with Stop and Pause still there",
             ok:
                 gated.row.state === "waiting" &&
                 gated.row.line.startsWith("conductor") &&
                 gated.row.line.endsWith("waiting for CPU") &&
                 gated.band.text === "Waiting for CPU" &&
-                JSON.stringify(gated.band.controls) === JSON.stringify(["pause"]),
+                JSON.stringify(gated.band.controls) === JSON.stringify(["stop", "pause"]),
             detail: JSON.stringify(gated),
         });
         await lookEval(h, `
@@ -256,15 +256,15 @@ export const autoHub = {
         `);
         await h.shot("cdp-shots/auto-hub-5-stopped.png");
         const ENDED = "topped, 0 of 3 done clauses met";
-        const reportFirst = (c, acts) =>
-            JSON.stringify(acts) === JSON.stringify(["Report", "Merge"]) && JSON.stringify(c.primary) === JSON.stringify(["Report"]);
+        const reportFirst = (c, acts, want) =>
+            JSON.stringify(acts) === JSON.stringify(want) && JSON.stringify(c.primary) === JSON.stringify(["Report"]);
         steps.push({
-            step: "5. a stopped initiative with no clause met: its waiting card and its band read Stopped, 0 of 3 done clauses met, with Report primary and Merge not, and the band is not green",
+            step: "5. a stopped initiative with no clause met: its waiting card and its band read Stopped, 0 of 3 done clauses met, with Report primary and Merge not, the band's Continue between them, and the band is not green",
             ok:
                 waiting.stopped?.text.includes(`s${ENDED}`) &&
-                reportFirst(waiting.stopped, waiting.stopped.acts) &&
+                reportFirst(waiting.stopped, waiting.stopped.acts, ["Report", "Merge"]) &&
                 band.text.startsWith(`S${ENDED}`) &&
-                reportFirst(band, band.controls) &&
+                reportFirst(band, band.controls, ["Report", "Continue", "Merge"]) &&
                 !band.green,
             detail: JSON.stringify({ card: waiting.stopped, band }),
         });
