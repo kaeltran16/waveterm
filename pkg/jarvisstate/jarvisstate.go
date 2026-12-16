@@ -57,6 +57,15 @@ func isDagWorker(r *waveobj.Run) bool {
 	return (r.DagORef != "" && r.Mode != "orchestrator") || jarvis.IsBrainstormSession(r)
 }
 
+// landUnsettled reports a done run whose branch has not yet reached its base: still pending, or held and
+// not dropped by the human. Its work is not in the base, so the ledger keeps it. A cancelled run never lands.
+func landUnsettled(r *waveobj.Run) bool {
+	if r.Status != "done" || r.Land == nil {
+		return false
+	}
+	return r.Land.State == "pending" || (r.Land.State == "held" && !r.Land.Dismissed)
+}
+
 func ActiveWork(runs []*waveobj.Run, sessions []agentsessions.SessionInfo, attention []wshrpc.AttentionItem, dossiers []jarvisdossier.Dossier) []wshrpc.ActiveWorkItem {
 	// a worker's tabs ride on its lead's row, which is what keeps them from surfacing as direct agents
 	crewTabs := map[string][]string{}
@@ -67,7 +76,7 @@ func ActiveWork(runs []*waveobj.Run, sessions []agentsessions.SessionInfo, atten
 	}
 	var out []wshrpc.ActiveWorkItem
 	for _, r := range runs {
-		if runTerminalStatuses[r.Status] || isDagWorker(r) {
+		if (runTerminalStatuses[r.Status] && !landUnsettled(r)) || isDagWorker(r) {
 			continue
 		}
 		tabs := workerORefsFor(r)
@@ -79,8 +88,12 @@ func ActiveWork(runs []*waveobj.Run, sessions []agentsessions.SessionInfo, atten
 			// a run stored before the field: nothing else records when it entered its state
 			statusTs = r.CreatedTs
 		}
+		title := r.Title
+		if title == "" {
+			title = r.Goal
+		}
 		out = append(out, wshrpc.ActiveWorkItem{
-			Project: r.ProjectPath, Kind: "run", Title: r.Goal,
+			Project: r.ProjectPath, Kind: "run", Title: title,
 			Detail: "status: " + r.Status, Ts: r.CreatedTs, NavTarget: "run:" + r.OID,
 			WorkerORefs: tabs, Mode: r.Mode, StatusTs: statusTs, ChannelOID: r.ChannelOID, ConductorEffort: r.ConductorEffort,
 		})

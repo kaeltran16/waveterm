@@ -365,6 +365,48 @@ func TestApplyOpsAttachWork(t *testing.T) {
 	}
 }
 
+func TestApplyOpsAttachWorkActivatesOnlyAPendingChunk(t *testing.T) {
+	cases := []struct{ from, want string }{
+		{"pending", "active"},
+		{"active", "active"},
+		{"done", "done"},
+		{"blocked", "blocked"},
+		{"deferred", "deferred"},
+		{"skipped", "skipped"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.from, func(t *testing.T) {
+			e := mkEffort()
+			e.Chunks[2].Status = tc.from
+			op := wshrpc.EffortOp{Op: "attachWork", Chunk: "Phase 3", Kind: "agent", ORef: "agent:tab-1"}
+			if err := ApplyEffortOps(e, []wshrpc.EffortOp{op}, "", effortNow); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.Chunks[2].Status; got != tc.want {
+				t.Fatalf("status after attach = %q, want %q", got, tc.want)
+			}
+			notes := e.Chunks[2].Notes
+			activated := len(notes) == 2 && notes[0].Text == "activated"
+			if activated != (tc.from == "pending") {
+				t.Fatalf("notes = %+v, want the activated note only for a pending chunk", notes)
+			}
+		})
+	}
+}
+
+func TestApplyOpsDetachWorkKeepsTheChunkStatus(t *testing.T) {
+	e := mkEffort()
+	e.Chunks[2].Status = "pending"
+	attach := wshrpc.EffortOp{Op: "attachWork", Chunk: "Phase 3", Kind: "agent", ORef: "agent:tab-1"}
+	detach := wshrpc.EffortOp{Op: "detachWork", Chunk: "Phase 3", ORef: "agent:tab-1"}
+	if err := ApplyEffortOps(e, []wshrpc.EffortOp{attach, detach}, "", effortNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Chunks[2].Status; got != "active" {
+		t.Fatalf("status after attach then detach = %q, want active", got)
+	}
+}
+
 func TestApplyOpsWorkNotesNameTheShortID(t *testing.T) {
 	const runID = "5f2d916b-1111-2222-3333-444455556666"
 	e := mkEffort()
