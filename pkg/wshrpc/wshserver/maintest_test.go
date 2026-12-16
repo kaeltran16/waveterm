@@ -82,6 +82,8 @@ func TestMain(m *testing.M) {
 	orchestrate.SetWorkerGoneForTest(func(context.Context, *waveobj.Run) bool { return false })
 	// the memory gate would read this machine's free memory and hold the fixtures' workers
 	memgate.UncapForTest()
+	// a claude worker spawn registers folder trust in claude's config
+	jarvis.UseClaudeConfigForTest(filepath.Join(dir, ".claude.json"))
 	// a backstop for a test that makes trees without a repo fixture: none may land in the real user cache dir
 	defer orchestrate.UseWorktreeRootForTest(filepath.Join(dir, "arc-wt"))()
 	code := m.Run()
