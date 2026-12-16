@@ -151,7 +151,7 @@ export default (kit) => {
             NAME,
             {
                 topic: TOPIC,
-                project: join("arc-wt", WORKTREE),
+                project: join("arc-work", "wt", WORKTREE),
                 canvas: CANVAS,
                 boards: ["Main.dc.html"],
                 file: RUN_FILE,
@@ -242,7 +242,7 @@ export default (kit) => {
                         r.kind === "gone" &&
                         !r.row &&
                         r.head === `Brainstorm ${REMOVED_TITLE}` &&
-                        r.body.startsWith(`It lived in a run's worktree (arc-wt\\${WORKTREE}), which has been removed.`) &&
+                        r.body.startsWith(`It lived in a run's worktree (arc-work\\wt\\${WORKTREE}), which has been removed.`) &&
                         r.body.includes("The answers above stay in the transcript.") &&
                         r.body.endsWith(ctx.file) &&
                         r.inside === true &&

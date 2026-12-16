@@ -36,9 +36,9 @@ const REDIRECT_REASON =
     "shows; a redirect to a file leaves it empty. Drop the stdout redirect, and read or grep the output file " +
     "once the task ends.";
 
-// a tree the engine made for a run: <user cache dir>/arc-wt/<key>, or the legacy
-// <project>/.waveterm/worktrees/<run or task key>
-const ENGINE_TREE = /[\\/](?:\.waveterm[\\/]worktrees|arc-wt)[\\/][^\\/]+/;
+// a tree the engine made for a run: <user cache dir>/arc-work/wt/<key>, or the legacy <user cache dir>/arc-wt/<key>
+// and <project>/.waveterm/worktrees/<run or task key>. pkg/wavebase/scratch.go defines the cache dir layout
+const ENGINE_TREE = /[\\/](?:\.waveterm[\\/]worktrees|arc-work[\\/]wt|arc-wt)[\\/][^\\/]+/;
 
 // git, past the options that come before its subcommand
 const GIT = String.raw`\bgit(?:\s+-[cC]\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+`;

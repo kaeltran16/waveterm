@@ -6,6 +6,8 @@ const TASK_TREE = "C:\\Users\\k\\proj\\.waveterm\\worktrees\\b74faed0-t-1";
 const POSIX_TASK_TREE = "/home/k/proj/.waveterm/worktrees/b74faed0-t-1/pkg";
 const CACHE_TASK_TREE = "C:\\Users\\k\\AppData\\Local\\arc-wt\\b74faed0-t-1\\pkg";
 const POSIX_CACHE_TASK_TREE = "/home/k/.cache/arc-wt/b74faed0-t-1";
+const SCRATCH_TASK_TREE = "C:\\Users\\k\\AppData\\Local\\arc-work\\wt\\1a2b3c4d-t-1";
+const POSIX_SCRATCH_TASK_TREE = "/home/k/.cache/arc-work/wt/1a2b3c4d-t-1/pkg";
 
 describe("denial: stopping Arc by image name", () => {
     it.each([
@@ -61,13 +63,17 @@ describe("denial: a run's worktree", () => {
         ["git push", /pushed/],
         ["git worktree add ../scratch", /worktrees/],
         ["git switch main", /stay on it/],
-    ])("refuses %s under the user cache dir's arc-wt", (command, why) => {
-        expect(denial(command, CACHE_TASK_TREE)).toMatch(why);
-        expect(denial(command, POSIX_CACHE_TASK_TREE)).toMatch(why);
+    ])("refuses %s under the user cache dir's run-tree roots", (command, why) => {
+        for (const tree of [SCRATCH_TASK_TREE, POSIX_SCRATCH_TASK_TREE, CACHE_TASK_TREE, POSIX_CACHE_TASK_TREE]) {
+            expect(denial(command, tree)).toMatch(why);
+        }
     });
 
-    it("holds none of this against a directory that only contains arc-wt in its name", () => {
-        const lookalike = "C:\\Users\\k\\my-arc-wtx\\repo";
+    it.each([
+        "C:\\Users\\k\\my-arc-wtx\\repo",
+        "C:\\Users\\k\\AppData\\Local\\arc-workx\\wt\\x",
+        "C:\\Users\\k\\AppData\\Local\\arc-work\\worktrees\\repo-1a2b3c4d\\wave-x",
+    ])("holds none of this against %s", (lookalike) => {
         expect(denial("git push", lookalike)).toBeNull();
         expect(denial("git worktree add ../scratch", lookalike)).toBeNull();
         expect(denial("git switch main", lookalike)).toBeNull();
