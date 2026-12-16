@@ -2,6 +2,7 @@ package jarvis
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -162,6 +163,37 @@ func TestABlockedDagWaitsBehindItsLeadsOwnQuestion(t *testing.T) {
 	} {
 		if got := itemKeys(BuildAttention(c.in)); got != c.want {
 			t.Errorf("%s: items = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Hub lists only what this list holds, so a lead's run that reads blocked, by itself or through its dag, must have an
+// item here, which says so when the lead has it.
+func TestEveryBlockedLeadRunHasAnItem(t *testing.T) {
+	failed := func(r *waveobj.Run, dagORef string) *waveobj.Run {
+		next, err := FailPhase(*r, 0, 600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.DagORef = dagORef
+		return &next
+	}
+	exited := &waveobj.RunLeadDown{Ts: 900, State: "exited"}
+	for name, c := range map[string]struct {
+		in      AttentionInput
+		leadHas bool
+	}{
+		"its lead exited before a plan":                 {attentionFor(nil, failed(leadRun(nil), "")), false},
+		"its lead exited before a plan, and is down":    {attentionFor(nil, failed(leadRun(exited), "")), false},
+		"its lead was gone with nothing left to run":    {attentionFor(dagWithStatus("running"), failed(leadRun(exited), "dag-1")), false},
+		"its dag is blocked":                            {attentionFor(dagWithStatus("blocked"), leadRun(nil)), true},
+		"its dag is blocked and its lead is down":       {attentionFor(dagWithStatus("blocked"), leadRun(exited)), false},
+		"its dag is blocked and its lead asks the user": {withAsk(attentionFor(dagWithStatus("blocked"), leadRun(nil)), "tab:lead", ""), false},
+	} {
+		items := BuildAttention(c.in)
+		i := slices.IndexFunc(items, func(it wshrpc.AttentionItem) bool { return it.RunId == "run-1" })
+		if i < 0 || items[i].LeadHas != c.leadHas {
+			t.Errorf("%s: items = %+v, want one of the run's with leadhas %v", name, items, c.leadHas)
 		}
 	}
 }

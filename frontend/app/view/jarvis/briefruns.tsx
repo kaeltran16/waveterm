@@ -176,7 +176,7 @@ export function RunRowView({
     onOpenChunk,
     onAnswer,
     onOpenAgent,
-    onStop,
+    onCancel,
 }: {
     line: BriefLine;
     face: RunRowFace;
@@ -189,7 +189,7 @@ export function RunRowView({
     onOpenChunk: () => void;
     onAnswer: () => void;
     onOpenAgent: () => void;
-    onStop: () => void;
+    onCancel: () => void;
 }) {
     const stop = (fn: () => void) => (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -234,7 +234,7 @@ export function RunRowView({
                         title={line.detail || line.title}
                         className={cn(
                             "min-w-0 truncate text-[13px]",
-                            face.stopped ? "text-ink-mid" : "text-ink-hi",
+                            face.cancelled ? "text-ink-mid" : "text-ink-hi",
                             face.type === "conductor" && "font-semibold"
                         )}
                     >
@@ -245,14 +245,6 @@ export function RunRowView({
                     <span className="flex-none whitespace-nowrap">
                         {[face.meta, face.elapsed].filter(Boolean).join(" · ")}
                     </span>
-                    {face.downWords !== "" ? (
-                        <span
-                            data-jarvis-run-down
-                            className={cn("flex-none whitespace-nowrap font-semibold", TONE_TEXT[face.stateTone])}
-                        >
-                            {face.downWords}
-                        </span>
-                    ) : null}
                     {line.fold != null ? (
                         <FoldChip
                             label={line.fold.label}
@@ -305,19 +297,19 @@ export function RunRowView({
                     ) : null}
                 </AnimatePresence>
                 <AnimatePresence initial={false}>
-                    {face.canStop ? (
+                    {face.canCancel ? (
                         <motion.button
-                            key="stop"
+                            key="cancel"
                             type="button"
-                            title="Stop this session"
+                            title="Cancel run"
                             variants={microFade}
                             initial="initial"
                             animate="animate"
                             exit="exit"
-                            onClick={stop(onStop)}
+                            onClick={stop(onCancel)}
                             className={cn(SMALL_BTN, "text-ink-mid hover:border-error/50 hover:text-error")}
                         >
-                            Stop
+                            Cancel
                         </motion.button>
                     ) : null}
                 </AnimatePresence>
@@ -325,9 +317,12 @@ export function RunRowView({
                     Open
                 </button>
             </div>
+            {/* the width of "lead wrapping up", so the buttons line up; a wait's owner runs past it */}
             <span
+                data-jarvis-run-state
+                title={face.state}
                 className={cn(
-                    "w-[62px] flex-none text-right font-mono text-[11px] font-semibold",
+                    "min-w-[108px] max-w-[45%] flex-none truncate text-right font-mono text-[11px] font-semibold",
                     TONE_TEXT[face.stateTone]
                 )}
             >
@@ -402,7 +397,7 @@ export function BriefRunRow({
                     onOpenSheet?.();
                 }
             }}
-            onStop={() => run != null && confirmCancelRun(run.channeloid ?? "", run.id, liveCount, briefUndo.error)}
+            onCancel={() => run != null && confirmCancelRun(run.channeloid ?? "", run.id, liveCount, briefUndo.error)}
         />
     );
 }

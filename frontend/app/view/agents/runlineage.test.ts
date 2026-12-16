@@ -170,6 +170,11 @@ describe("run facts", () => {
         expect(runTitle({ goal: `Fix every chunk of initiative effort:${EFFORT}\nmore` } as Run, undefined)).toBe(
             "Fix every chunk of initiative"
         );
+        // a goal pasted from a document names its run by its first line of text, without the heading's mark
+        expect(runTitle({ goal: "\n\n#\n## Port the importer\nKeep the API." } as Run, undefined)).toBe(
+            "Port the importer"
+        );
+        expect(runTitle({ goal: "#42 crashes the tray" } as Run, undefined)).toBe("#42 crashes the tray");
     });
 
     it("stripEffortRefs", () => {

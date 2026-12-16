@@ -100,6 +100,13 @@ describe("actOnQueue", () => {
         ["a run's ask", { channelid: "ch1", runid: "r1" }, "t1", "Answer"],
         ["a direct agent's ask", { oref: "tab:t1" }, "t1", "Answer"],
         ["a run's ask whose agent left", { channelid: "ch1", runid: "r1", key: "ask:block:gone" }, null, "Open"],
+        [
+            "a run's agent at a permission prompt",
+            { kind: "agent-permission", channelid: "ch1", runid: "r1", key: "permission:block:b1", oref: "tab:t1" },
+            "t1",
+            "Answer",
+        ],
+        ["a brainstorm", { kind: "brainstorm", key: "brainstorm:t1:1", oref: "brainstorm:tally" }, null, "Open"],
     ])("answers %s, from its button and from the row", async (_, over, agentId, label) => {
         const q = buildAttentionQueue({
             attention: [

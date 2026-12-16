@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { buildAttentionQueue, type BlockerRow, type RunRow } from "./briefingmodel";
+import { buildAttentionQueue, type BlockerRow } from "./briefingmodel";
 import { waitingTray } from "./briefwaitingtray";
 import { buildEffortCard } from "./effortmodel";
 
@@ -46,55 +46,68 @@ const effort = (oid: string, chunks: EffortChunkSummary[], autonomy?: EffortAuto
         autonomy,
     } as EffortSummary);
 
-const run = (oid: string, over: Partial<RunRow> = {}): RunRow => ({
-    oref: "run:" + oid,
-    oid,
-    goal: `goal of ${oid}`,
-    project: "C:/Users/dev/waveterm",
-    status: "blocked",
-    workerOrefs: [],
-    mode: "orchestrator",
-    ts: NOW - 2 * DAY,
-    statusTs: NOW - 2 * HOUR,
-    channelId: "c1",
-    ...over,
+const chunkItem = (effortoid: string, label: string, over: Partial<AttentionItem> = {}) =>
+    item("chunk-blocked", "", {
+        key: `chunk:effort:${effortoid}:${label}`,
+        channelid: undefined,
+        channelname: undefined,
+        text: label,
+        effortoid,
+        chunklabel: label,
+        ...over,
+    });
+const record = (ts: number): BlockerRow => ({
+    oref: "dossier:d1",
+    objective: "record",
+    blockers: "x",
+    project: null,
+    ts,
 });
 
 const tray = (i: {
     attention?: AttentionItem[];
     efforts?: ReturnType<typeof effort>[];
     blockers?: BlockerRow[];
-    runs?: RunRow[];
     agents?: Parameters<typeof buildAttentionQueue>[0]["agents"];
-}) => {
-    const efforts = i.efforts ?? [];
-    return waitingTray({
-        queue: buildAttentionQueue({ attention: i.attention ?? [], efforts, blockers: i.blockers, agents: i.agents }),
-        runs: i.runs ?? [],
-        efforts,
+}) =>
+    waitingTray({
+        queue: buildAttentionQueue({
+            attention: i.attention ?? [],
+            efforts: i.efforts ?? [],
+            blockers: i.blockers,
+            agents: i.agents,
+        }),
         projects: PROJECTS,
         now: NOW,
     });
-};
 
 describe("waitingTray", () => {
-    it("groups the board's queue and counts every item, blocked runs included", () => {
+    it("groups the board's queue and counts every item of the list", () => {
         const chunks = Array.from({ length: 12 }, (_, i) =>
-            blockedChunk(`chunk ${i}`, { since: NOW - (i + 58) * DAY })
+            chunkItem("e1", `chunk ${i}`, { waitingsince: NOW - (i + 58) * DAY })
         );
         const t = tray({
-            attention: ["u1", "u2", "u3", "u4"].map((id) => unverified(id)),
-            efforts: [effort("e1", chunks)],
-            runs: [run("r1"), run("r2")],
+            attention: [...["u1", "u2", "u3", "u4"].map((id) => unverified(id)), item("dag-blocked", "r1"), ...chunks],
         });
         expect(t.groups.map((g) => [g.label, g.items.length, g.ack])).toEqual([
             ["Unverified", 4, 4],
-            ["Blocked runs", 2, 0],
+            ["Blocked runs", 1, 0],
             ["Blocked chunks", 12, 0],
         ]);
-        expect(t.total).toBe(18);
-        expect(t.stats).toBe("4 unverified · 2 blocked runs · 12 blocked chunks · oldest 69d");
+        expect(t.total).toBe(17);
+        expect(t.stats).toBe("4 unverified · 1 blocked run · 12 blocked chunks · oldest 69d");
         expect(t.oldestTs).toBe(NOW - 69 * DAY);
+    });
+
+    // nobody is asked: a record's blockers only say what holds its work
+    it("lists blocked records last, outside the count, the stats and the oldest age", () => {
+        const t = tray({ attention: [chunkItem("e1", "chunk")], blockers: [record(NOW - 90 * DAY)] });
+        expect(t.groups.map((g) => [g.id, g.items.length])).toEqual([
+            ["blocked chunk", 1],
+            ["blocked record", 1],
+        ]);
+        expect(t).toMatchObject({ total: 1, stats: "1 blocked chunk · oldest 1h", oldestTs: NOW - HOUR });
+        expect(tray({ blockers: [record(NOW - DAY)] })).toMatchObject({ total: 0, stats: "", oldestTs: null });
     });
 
     it("gives every other kind its own group, in the order its first row has", () => {
@@ -110,25 +123,27 @@ describe("waitingTray", () => {
                 item("workflow-scan", "w1", { oref: "workflowscan:w1" }),
                 item("worker-orphan", "o1", { channelid: "", oref: "tab:o1" }),
                 item("initiative-checkin", "i1", { effortoid: "e1" }),
+                chunkItem("e1", "chunk"),
+                item("agent-trust", "", { channelid: "", oref: "tab:t-a1", action: "Open" }),
+                item("brainstorm", "", { channelid: "", oref: "brainstorm:tally", waitingsince: 0 }),
             ],
-            blockers: [{ oref: "dossier:d1", objective: "record", blockers: "x", project: null, ts: NOW - 9 * DAY }],
-            efforts: [effort("e1", [blockedChunk("chunk", { since: NOW - DAY })])],
-            runs: [run("r1")],
+            blockers: [record(NOW - 9 * DAY)],
             agents: [{ id: "t-a1", name: "lead", blockId: "b-a1" }],
         });
-        // a run the server lists as blocked shares the group, which moves down to the blocked chunks
+        // the blocked runs move down to the blocked chunks, and an agent's prompt joins the asks
         expect(t.groups.map((g) => [g.label, g.items.length])).toEqual([
             ["Stopped runs", 1],
             ["Failed", 1],
-            ["Asks", 2],
+            ["Asks", 3],
             ["Held lands", 1],
             ["Unverified", 1],
             ["Workflow scans", 1],
             ["Orphaned", 1],
             ["Check-ins", 1],
-            ["Blocked records", 1],
-            ["Blocked runs", 2],
+            ["Blocked runs", 1],
             ["Blocked chunks", 1],
+            ["Brainstorms", 1],
+            ["Blocked records", 1],
         ]);
         expect(t.groups.map((g) => g.items[0].acts.map((a) => a.label).join(" "))).toEqual([
             // its way back and Cancel run are the shared control's (RunWayBack)
@@ -141,50 +156,14 @@ describe("waitingTray", () => {
             "Acknowledge",
             "Keep going Stop",
             "Open",
-            "Open",
             "Unblock Done",
+            "Open",
+            "Open",
         ]);
         // one unverified run needs no acknowledge-all
         expect(t.groups.find((g) => g.id === "unverified").ack).toBe(0);
         // the second ask's agent left the roster, so its button opens the run
         expect(t.groups.find((g) => g.id === "ask").items[1].acts).toEqual([{ label: "Open", kind: "open" }]);
-    });
-
-    it("adds only the blocked orchestrator runs the server does not list", () => {
-        const t = tray({
-            attention: [item("dag-blocked", "listed")],
-            runs: [
-                run("listed"),
-                run("quick", { mode: "quick" }),
-                run("executing", { status: "executing" }),
-                run("mine", {
-                    goal: "Build C:\\Users\\dev\\waveterm\\docs\\plan.md. Then land it.\nMore.",
-                    channelId: "c9",
-                }),
-                run("old", { statusTs: undefined, channelId: undefined, project: "C:/Users/dev/waveterm/pkg/api" }),
-            ],
-        });
-        expect(t.groups.map((g) => g.label)).toEqual(["Blocked runs"]);
-        const [listed, mine, old] = t.groups[0].items;
-        expect(t.total).toBe(3);
-        expect(listed).toMatchObject({ run: null, queue: { runId: "listed" } });
-        expect(mine).toMatchObject({
-            line: { id: "waiting:run:mine", target: { oref: "run:mine" } },
-            queue: null,
-            run: { oid: "mine", channelId: "c9" },
-            kind: "blocked",
-            title: "Build docs\\plan.md.",
-            reason: "",
-            where: "orchestrator · waveterm",
-            age: "2h",
-            acts: [{ label: "Open", kind: "open" }],
-        });
-        // a run stored before the state time reads by its creation
-        expect(old).toMatchObject({
-            run: { oid: "old", channelId: "" },
-            where: "orchestrator · waveterm",
-            age: "2d",
-        });
     });
 
     it("lists a stopped run once, beside its own blocked task", () => {
@@ -194,7 +173,6 @@ describe("waitingTray", () => {
                 item("dag-blocked", "r1", { retry: true, taskid: "t-1" }),
                 item("run-stopped", "gone", { text: "worker exited", action: "Open" }),
             ],
-            runs: [run("r1"), run("gone")],
         });
         expect(t.stats).toBe("2 stopped · 1 failed · oldest 1h");
         expect(t.groups.map((g) => [g.label, g.items.map((i) => i.acts.map((a) => a.label).join(" "))])).toEqual([
@@ -241,9 +219,10 @@ describe("waitingTray", () => {
     it("reads a blocked chunk by its initiative and latest note, marked when a conductor drives it", () => {
         const latest = { ts: NOW - 5 * MIN, text: "the key arrived" };
         const t = tray({
+            attention: [chunkItem("e1", "mine", { why: "a key" }), chunkItem("e2", "yours", { why: "a yes" })],
             efforts: [
-                effort("e1", [blockedChunk("mine", { since: NOW - DAY, needs: "a key", latest })], { state: "auto" }),
-                effort("e2", [blockedChunk("yours", { since: NOW - HOUR, needs: "a yes" })]),
+                effort("e1", [blockedChunk("mine", { latest })], { state: "auto" }),
+                effort("e2", [blockedChunk("yours", {})]),
             ],
         });
         expect(t.groups[0].items).toMatchObject([
@@ -259,7 +238,7 @@ describe("waitingTray", () => {
     });
 
     it("is empty when nothing waits", () => {
-        expect(tray({ runs: [run("r1", { status: "executing" })] })).toEqual({
+        expect(tray({})).toEqual({
             total: 0,
             stats: "",
             oldestTs: null,

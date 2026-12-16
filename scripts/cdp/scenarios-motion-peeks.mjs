@@ -210,16 +210,16 @@ export const motionPeeks = {
         // 6. a task landing while the run's peek is up rolls the Tasks count
         await closePopup();
         await peek(`run:${ctx.run.runId}`);
-        const runReady = await ready("run", `${tasksText} === '0 of 3 landed'`);
+        const runReady = await ready("run", `${tasksText} === '0/3 tasks'`);
         await settle(600);
         await h.ev(watchAdded(`${TASKS_STATE} .inline-block`));
         await seedHeldRun(h, ctx.run, { "t-1": { state: "done", merged: true } });
-        const ticked = await polishWaitFor(h, `${tasksText} === '1 of 3 landed'`, 5000);
+        const ticked = await polishWaitFor(h, `${tasksText} === '1/3 tasks'`, 5000);
         await settle(500);
         const rolled = await h.ev(readAdded);
         await h.shot("cdp-shots/motion-peeks-run.png");
         rec(
-            "6. a task landing rolls the Tasks count: the new number mounts at opacity 0 and the line settles on 1 of 3",
+            "6. a task landing rolls the Tasks count: the new number mounts at opacity 0 and the line settles on 1/3 tasks",
             runReady === true && ticked === true && rolled.some((r) => r.key === "1" && r.opacity === "0"),
             { runReady, ticked, rolled }
         );

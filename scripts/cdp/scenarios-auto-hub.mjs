@@ -165,7 +165,8 @@ export const autoHub = {
             detail: JSON.stringify(sent),
         });
 
-        // 4. the initiative whose start the CPU gate refused: its row and its band wait for CPU, and Pause stays.
+        // 4. the initiative whose start the CPU gate refused: its row is queued and its band waits for CPU, and Pause
+        // stays. One whose conductor's tab was closed is asleep. "waiting" is the user's word alone (W4-7).
         // Its row is past its project's cap, so the group opens for it and closes after
         const gated = await lookEval(h, `
             const fx = ${FIXTURE};
@@ -185,7 +186,13 @@ export const autoHub = {
             const band = () => document.querySelector('[data-hub-initiative="' + fx.gatedOid + '"] [data-jarvis-autonomy-band]');
             await until(() => band() != null, 4000);
             await nap(700);
+            const asleep = ${rowsExpr}.find((el) => flat(el).includes(fx.asleep));
             return {
+                asleep: {
+                    state: asleep?.querySelector("[data-jarvis-initiative-state]")?.dataset.jarvisInitiativeState ?? null,
+                    pill: flat(asleep?.querySelector("[data-jarvis-initiative-state]")),
+                    line: flat(asleep?.querySelector("[data-jarvis-autonomy-line]")),
+                },
                 row: { state: row()?.querySelector("[data-jarvis-initiative-state]")?.dataset.jarvisInitiativeState ?? null,
                     line: flat(row()?.querySelector("[data-jarvis-autonomy-line]")) },
                 band: { text: flat(band()?.querySelector("[data-jarvis-autonomy-band-text]")),
@@ -194,14 +201,23 @@ export const autoHub = {
         `);
         await h.shot("cdp-shots/auto-hub-4-waiting-for-cpu.png");
         steps.push({
-            step: "4. an auto initiative whose start was refused: its row reads waiting and the conductor waiting for CPU, its band Waiting for CPU with Pause still there",
+            step: "4. an auto initiative whose start was refused: its row reads queued and the conductor waiting for CPU, its band Waiting for CPU with Pause still there",
             ok:
-                gated.row.state === "waiting" &&
+                gated.row.state === "queued" &&
                 gated.row.line.startsWith("conductor") &&
                 gated.row.line.endsWith("waiting for CPU") &&
                 gated.band.text === "Waiting for CPU" &&
                 JSON.stringify(gated.band.controls) === JSON.stringify(["pause"]),
             detail: JSON.stringify(gated),
+        });
+        steps.push({
+            step: "4b. an auto initiative whose conductor's tab was closed reads asleep, with when Arc wakes it",
+            ok:
+                gated.asleep.state === "asleep" &&
+                gated.asleep.pill === "asleep" &&
+                gated.asleep.line.startsWith("tab closed") &&
+                gated.asleep.line.endsWith("no wake date set"),
+            detail: JSON.stringify(gated.asleep),
         });
         await lookEval(h, `
             const fx = ${FIXTURE};

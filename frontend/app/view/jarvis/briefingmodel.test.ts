@@ -102,7 +102,7 @@ describe("briefing projection", () => {
         expect(m.directAgents.map((a) => a.id)).toEqual(["p"]);
     });
 
-    it("sorts runs blocked-first then ts-desc then oref, agents asking-first then roster order", () => {
+    it("sorts runs ts-desc then oref, agents asking-first then roster order", () => {
         const state = workState([
             {
                 project: "waveterm",
@@ -133,7 +133,7 @@ describe("briefing projection", () => {
                 agent({ id: "tab-3", name: "w2", state: "working", activeMs: 60_000 }),
             ])
         );
-        expect(m.activeRuns.map((r) => r.oref)).toEqual(["run:r-a", "run:r-b", "run:r-c"]);
+        expect(m.activeRuns.map((r) => r.oref)).toEqual(["run:r-b", "run:r-c", "run:r-a"]);
         // asking first; then roster order, whatever each has been doing lately
         expect(m.directAgents.map((a) => a.id)).toEqual(["tab-2", "tab-1", "tab-3"]);
     });
@@ -386,17 +386,6 @@ describe("briefing projection", () => {
         expect(m2.efforts.some((e) => e.title === "effort 0")).toBe(false); // archived excluded
     });
 
-    it("folds blocked chunks into the queue", () => {
-        const state = workState([{ project: "waveterm", active: [], shipped: [], events: [], delta: [] }]);
-        state.efforts = EFFORT_FIXTURES;
-        const m = projectBriefing(input(state));
-        const q = buildAttentionQueue({ attention: [], efforts: m.efforts });
-        const row = q.find((r) => r.title === "Phase 5");
-        expect(queueKindLabel(row!)).toBe("blocked");
-        expect(row?.detail).toBe("Scenario gate clearance");
-        expect(row?.nav).toEqual({ kind: "effort", oref: "effort:scenario-gate" });
-    });
-
     it("projects every delta row the window holds", () => {
         const events = Array.from({ length: 12 }, (_, i) => ({
             ts: T0 - i * HOUR,
@@ -463,7 +452,6 @@ describe("briefing projection fields", () => {
                 oid: "r-1",
                 goal: "ship ledger",
                 project: "/p/one",
-                status: "blocked",
                 workerOrefs: ["tab:a"],
                 mode: "orchestrator",
                 ts: T0 - HOUR,
@@ -475,7 +463,6 @@ describe("briefing projection fields", () => {
                 oid: "",
                 goal: "bare",
                 project: "/p/one",
-                status: "",
                 workerOrefs: [],
                 mode: "",
                 ts: T0 - 2 * HOUR,
@@ -489,7 +476,6 @@ describe("briefing projection fields", () => {
                 oid: "task:run:r-3",
                 goal: "plain detail",
                 project: "/p/one",
-                status: "needs a human",
                 workerOrefs: [],
                 mode: "",
                 ts: T0 - 3 * HOUR,
@@ -504,7 +490,7 @@ describe("briefing projection fields", () => {
         expect(m.activeRuns[0].statusTs).toBe(T0 - HOUR);
     });
 
-    it("orders runs of one status newest first, then by oref, whatever order they arrive in", () => {
+    it("orders runs newest first, then by oref, whatever order they arrive in", () => {
         const at = (navtarget: string, ts: number) => runItem({ navtarget, ts });
         const m = onlyActive([
             at("run:r-old", T0 - 3 * HOUR),
@@ -628,6 +614,12 @@ describe("briefing projection fields", () => {
                 startedTs: T0,
             },
         ]);
+    });
+
+    it("reads a direct agent by its standing where the shell has one", () => {
+        const roster = [agent({ id: "w1" }), agent({ id: "w2" })];
+        const m = projectBriefing({ ...input(workState([]), roster), standings: { w1: "watching" } });
+        expect(m.directAgents.map((a) => a.state)).toEqual(["watching", "working"]);
     });
 
     it("projects every shipped field and marks fresh only the run whose completion is in the delta", () => {
@@ -784,7 +776,6 @@ describe("unified active work", () => {
         oid: "r1",
         goal: "run goal",
         project: "waveterm",
-        status: "running",
         workerOrefs: [],
         mode: "quick",
         ts: T0 - 2 * HOUR,
@@ -812,37 +803,43 @@ describe("unified active work", () => {
 
     it("needing-eyes first, then dated rows by recency, then agents in roster order", () => {
         const rows = mergeActiveWork({
-            activeRuns: [run({ ts: T0 - HOUR }), run({ oref: "run:r2", ts: T0 - 4 * HOUR, status: "blocked" })],
+            activeRuns: [run({ ts: T0 - HOUR }), run({ oref: "run:r2", oid: "r2", ts: T0 - 4 * HOUR })],
             blockers: [blocker({ ts: T0 - 2 * HOUR })],
             directAgents: [agentRow({ state: "asking", startedTs: T0 - 3 * HOUR })],
+            needsYou: new Set(["r2"]),
         });
-        // needing-eyes (blocked run, blocker, asking agent) first; within a tier, dated rows then agents:
-        expect(rows.map((r) => r.kind)).toEqual(["blocker", "run", "agent", "run"]);
-        // then the remaining run (1h ago) before… no — it is the only score-1 row here, so it is last.
+        // needing-eyes (a run the needs-you list names, blocker, asking agent) first; within a tier, dated rows then
+        // agents:
+        expect(rows.map((r) => [r.kind, r.needsYou])).toEqual([
+            ["blocker", false],
+            ["run", true],
+            ["agent", false],
+            ["run", false],
+        ]);
         expect(rows[3].oref).toBe("run:r1");
-        expect(rows[3].chip).toEqual({ label: "running", tone: "running" });
     });
 
-    it("chips: blocked runs, asking agents, and only unscoped blockers", () => {
+    it("chips: asking agents, only unscoped blockers, and no run, which reads by its own word", () => {
         const rows = mergeActiveWork({
-            activeRuns: [run({ status: "blocked" })],
+            activeRuns: [run()],
             blockers: [blocker({ project: null })],
             directAgents: [agentRow({ state: "asking" })],
         });
-        expect(rows.find((r) => r.kind === "run")!.chip).toEqual({ label: "blocked", tone: "blocked" });
+        expect(rows.find((r) => r.kind === "run")!.chip).toBeNull();
         expect(rows.find((r) => r.kind === "blocker")!.chip).toEqual({ label: "Unscoped record", tone: "muted" });
         expect(rows.find((r) => r.kind === "agent")!.chip).toEqual({ label: "asking", tone: "asking" });
     });
 
     it("carries name, meta, oref, and recency for each kind", () => {
         const rows = mergeActiveWork({
-            activeRuns: [run({ project: "waveterm", status: "running" })],
+            activeRuns: [run({ project: "waveterm" })],
             blockers: [blocker({ objective: "gate decision", blockers: "needs the spawn gate" })],
             directAgents: [agentRow({ state: "working", startedTs: T0 - 5 * HOUR })],
         });
         const byKind = Object.fromEntries(rows.map((r) => [r.kind, r]));
         expect(byKind.run!.name).toBe("run goal");
-        expect(byKind.run!.meta).toBe("waveterm · running");
+        // never the status the snapshot had
+        expect(byKind.run!.meta).toBe("waveterm");
         expect(byKind.run!.oref).toBe("run:r1");
         expect(byKind.blocker!.name).toBe("gate decision");
         expect(byKind.blocker!.meta).toBe("needs the spawn gate");
@@ -900,22 +897,11 @@ describe("unified active work", () => {
 
     it("joins only the meta parts that are present", () => {
         const rows = mergeActiveWork({
-            activeRuns: [run({ status: "" })],
+            activeRuns: [],
             blockers: [],
             directAgents: [agentRow({ runtime: "" }), agentRow({ id: "a2", oref: "agent:a2", project: null })],
         });
-        expect(rows.find((r) => r.kind === "run")!.meta).toBe("waveterm");
-        expect(rows.filter((r) => r.kind === "agent").map((r) => r.meta)).toEqual(["waveterm", "claude"]);
-    });
-
-    it("chips a run with its own status, or running when it has none", () => {
-        const rows = mergeActiveWork({
-            activeRuns: [run({ status: "queued" }), run({ oref: "run:r2", status: "" })],
-            blockers: [],
-            directAgents: [],
-        });
-        expect(rows.find((r) => r.oref === "run:r1")!.chip).toEqual({ label: "queued", tone: "running" });
-        expect(rows.find((r) => r.oref === "run:r2")!.chip).toEqual({ label: "running", tone: "running" });
+        expect(rows.map((r) => r.meta)).toEqual(["waveterm", "claude"]);
     });
 
     it("gives a scoped blocker no chip and a working agent a running chip", () => {
@@ -1207,19 +1193,6 @@ describe("buildAttentionQueue", () => {
         const q = buildAttentionQueue({ attention: [item({ kind: "some-future-kind", key: "f1" })], efforts: [] });
         expect(queueKindLabel(q[0]!)).toBe("blocked");
     });
-
-    it("puts blocked chunks after the wire rows and leaves them ageless", () => {
-        const efforts = projectBriefing(
-            input({
-                projects: [{ project: "waveterm", active: [], shipped: [], events: [], delta: [] }],
-                efforts: EFFORT_FIXTURES,
-                sources: { runs: true, sessions: true, dossiers: true, efforts: true, attention: "volatile" },
-            })
-        ).efforts;
-        const q = buildAttentionQueue({ attention: [item({})], efforts });
-        expect(q.map((r) => r.wireKind)).toEqual(["escalation", "chunk-blocked"]);
-        expect(q[1]!.ts).toBeNull();
-    });
 });
 
 describe("buildAttentionQueue rows", () => {
@@ -1355,82 +1328,143 @@ describe("buildAttentionQueue rows", () => {
         expect(acts.filter((a) => a.primary).map((a) => a.label)).toEqual(primary);
     });
 
-    it("marks a blocked chunk of an initiative the conductor drives as parked, and no other", () => {
-        const effort = (oid: string, autonomy?: EffortAutonomy) =>
-            ({
-                oref: "effort:" + oid,
-                title: oid,
-                autonomy,
-                blockedChunks: [{ label: "smoke", since: 40, needs: "needs a person" }],
-            }) as EffortCardModel;
-        const rows = buildAttentionQueue({
-            attention: [],
-            efforts: [effort("auto", { state: "auto" }), effort("plain")],
+    const chunkItem = (effortoid: string, label: string): AttentionItem =>
+        item({
+            kind: "chunk-blocked",
+            key: chunkKey("effort:" + effortoid, label),
+            channelid: undefined,
+            channelname: undefined,
+            runid: undefined,
+            source: "the server's title",
+            text: label,
+            why: "needs: SRE sign-off",
+            effortoid,
+            chunklabel: label,
         });
-        expect(rows.map((r) => r.chunk?.parked)).toEqual([true, false]);
-    });
 
-    it("rows a blocked chunk with its initiative as source and detail, and nothing to retry", () => {
-        const rows = buildAttentionQueue({
-            attention: [],
-            efforts: [
-                {
-                    oref: "effort:e-1",
-                    title: "Gate",
-                    blockedChunks: [{ label: "Phase 5", since: 40, needs: "needs: SRE sign-off" }],
-                } as EffortCardModel,
-            ],
-        });
-        expect(rows).toEqual([
-            {
-                key: "chunk:effort:e-1:Phase 5",
-                title: "Phase 5",
-                source: "Gate",
-                detail: "Gate",
-                ts: 40,
-                action: "Open",
-                nav: { kind: "effort", oref: "effort:e-1" },
-                tone: "asking",
-                attrib: "",
-                why: "needs: SRE sign-off",
-                cites: [],
-                wireKind: "chunk-blocked",
-                channelId: "",
-                runId: null,
-                taskId: "",
-                retry: false,
-                chunk: {
-                    effortOref: "effort:e-1",
-                    label: "Phase 5",
-                    needs: "needs: SRE sign-off",
-                    latest: undefined,
-                    parked: false,
-                },
+    it("joins a blocked chunk to its initiative's card: the title, the need, its time, the latest note and who parked it", () => {
+        const latest = { ts: T0 - HOUR, text: "asked in chat" };
+        const needs = "needs: SRE sign-off, then the soak's numbers";
+        const card = {
+            oref: "effort:e-1",
+            title: "Gate",
+            autonomy: { state: "auto" },
+            blockedChunks: [{ label: "Phase 5", since: 40, needs, latest }],
+        } as EffortCardModel;
+        const row = rowOf(chunkItem("e-1", "Phase 5"), [card]);
+        expect(row).toEqual({
+            key: "chunk:effort:e-1:Phase 5",
+            title: "Phase 5",
+            source: "Gate",
+            detail: "Gate",
+            ts: 40,
+            action: "Open",
+            nav: { kind: "effort", oref: "effort:e-1" },
+            tone: "asking",
+            attrib: "",
+            why: needs,
+            cites: [],
+            wireKind: "chunk-blocked",
+            channelId: "",
+            runId: null,
+            taskId: "",
+            retry: false,
+            chunk: {
+                effortOref: "effort:e-1",
+                label: "Phase 5",
+                needs,
+                latest,
+                parked: true,
             },
-        ]);
+        });
+        expect(queueActions(row).map((a) => a.label)).toEqual(["Unblock", "Done"]);
     });
 
-    it("puts blocked chunks and records after the wire rows, oldest first, unaged last", () => {
-        const rows = buildAttentionQueue({
-            attention: [attentionItem({ kind: "ask", key: "ask:new", text: "the ask", waitingsince: T0 - HOUR })],
-            efforts: [
-                {
-                    oref: "effort:a",
-                    title: "A",
-                    blockedChunks: [
-                        { label: "a-2d", since: T0 - 2 * DAY, needs: "" },
-                        { label: "a-unaged", since: null, needs: "" },
-                    ],
-                } as EffortCardModel,
-                {
-                    oref: "effort:b",
-                    title: "B",
-                    blockedChunks: [{ label: "b-22d", since: T0 - 22 * DAY, needs: "" }],
-                } as EffortCardModel,
-            ],
-            blockers: [{ oref: "task:r", objective: "rec-14d", blockers: "", project: null, ts: T0 - 14 * DAY }],
+    // the server dates a chunk with no blocked note by its last change
+    it("shows no time for a blocked chunk whose card has none", () => {
+        const card = {
+            oref: "effort:e-1",
+            title: "Gate",
+            blockedChunks: [{ label: "Phase 5", since: null, needs: "" }],
+        } as EffortCardModel;
+        expect(rowOf(chunkItem("e-1", "Phase 5"), [card]).ts).toBeNull();
+    });
+
+    // the snapshot can be older than the list, or leave the initiative out
+    it("rows a blocked chunk whose initiative has not loaded by what the server says of it", () => {
+        expect(rowOf(chunkItem("e-2", "Phase 1"))).toMatchObject({
+            source: "the server's title",
+            ts: T0 - HOUR,
+            why: "needs: SRE sign-off",
+            chunk: { effortOref: "effort:e-2", label: "Phase 1", latest: undefined, parked: false },
         });
-        expect(rows.map((r) => r.title)).toEqual(["the ask", "b-22d", "rec-14d", "a-2d", "a-unaged"]);
+    });
+
+    it("lists a blocked chunk only when the list has it", () => {
+        const card = {
+            oref: "effort:e-1",
+            title: "Gate",
+            blockedChunks: [{ label: "Phase 5", since: 40, needs: "" }],
+        } as EffortCardModel;
+        expect(buildAttentionQueue({ attention: [], efforts: [card] })).toEqual([]);
+    });
+
+    // a run's agent at a prompt is opened too: its run's page cannot answer it
+    it.each([
+        ["agent-permission", "permission", "Answer", "", undefined, "needs lead"],
+        ["agent-permission", "permission", "Answer", "ch-1", "r1", "ship the ledger"],
+        ["agent-trust", "trust", "Open", "", undefined, "needs lead"],
+        ["agent-dialog", "dialog", "Open", "ch-1", "r1", "ship the ledger"],
+    ])("opens the agent of a %s item (%s, %s, channel %j)", (kind, key, action, channelid, runid, source) => {
+        const prompt = item({
+            kind,
+            key: `${key}:block:b1`,
+            channelid,
+            channelname: "",
+            runid,
+            action,
+            oref: "tab:t1",
+        });
+        const agents = [{ id: "t1", name: "needs lead", blockId: "b1" }];
+        const row = buildAttentionQueue({ attention: [prompt], efforts: [], agents })[0]!;
+        expect([queueKindLabel(row), row.source, row.agentId]).toEqual(["ask", source, "t1"]);
+        expect(queueOpenTarget(row.nav)).toEqual({ kind: "oref", oref: "tab:t1" });
+        expect(queueActions(row)).toEqual([{ label: action, kind: "open" }]);
+        // the roster can drop the agent before the list drops its prompt
+        expect(rowOf(prompt).agentId).toBeUndefined();
+    });
+
+    it("opens a brainstorm or kickoff at its file, saying what it waits for", () => {
+        const row = rowOf({
+            kind: "brainstorm",
+            key: "brainstorm:t1:handoff",
+            source: "Tally conductor",
+            text: "Tally averages",
+            reason: "Ready to hand off",
+            action: "brainstorm",
+            oref: "brainstorm:tally-averages",
+            phaseidx: 0,
+            waitingsince: 0,
+        });
+        expect([queueKindLabel(row), row.title, row.why, row.detail, row.ts]).toEqual([
+            "brainstorm",
+            "Tally averages",
+            "Ready to hand off",
+            "Tally conductor",
+            null,
+        ]);
+        expect(queueOpenTarget(row.nav)).toEqual({ kind: "oref", oref: "brainstorm:tally-averages" });
+        expect(queueActions(row)).toEqual([{ label: "Open", kind: "open" }]);
+    });
+
+    it("puts the records with blockers after the list, oldest first", () => {
+        const record = (objective: string, ts: number) => ({ oref: "", objective, blockers: "", project: null, ts });
+        const rows = buildAttentionQueue({
+            attention: [item({ kind: "ask", key: "ask:new", text: "the ask" }), chunkItem("e-1", "the chunk")],
+            efforts: [],
+            blockers: [record("new", T0 - DAY), record("old", T0 - 9 * DAY)],
+        });
+        expect(rows.map((r) => r.title)).toEqual(["the ask", "the chunk", "old", "new"]);
     });
 
     it("rows a record blocker with its project, and a scopeless one with empty text", () => {
@@ -1677,20 +1711,6 @@ describe("queueActions", () => {
         expect(queueActions(r)).toEqual([{ label: "Acknowledge", kind: "ack-orphan" }]);
         expect(ackableRuns(rows)).toEqual([]);
     });
-
-    it("keeps Unblock and Done on a blocked chunk, which names no channel", () => {
-        const chunk = buildAttentionQueue({
-            attention: [],
-            efforts: [
-                {
-                    oref: "effort:e-1",
-                    title: "Gate",
-                    blockedChunks: [{ label: "Phase 5", since: 40, needs: "" }],
-                } as unknown as EffortCardModel,
-            ],
-        })[0]!;
-        expect(labels(chunk)).toEqual(["Unblock", "Done"]);
-    });
 });
 
 describe("withoutSettledChunks", () => {
@@ -1706,7 +1726,6 @@ describe("withoutSettledChunks", () => {
     it("drops a chunk settled after the snapshot started", () => {
         const [c] = withoutSettledChunks([card(["a", "b"])], settledAt("a", T0 + 1000), T0);
         expect(c.blockedChunks.map((b) => b.label)).toEqual(["b"]);
-        expect(buildAttentionQueue({ attention: [], efforts: [c] }).map((r) => r.title)).toEqual(["b"]);
     });
 
     // a reload already in flight when the user clicked returns pre-write data

@@ -146,7 +146,7 @@ function places(h, run, tabId) {
         },
         hubRow: {
             open: () => h.goto("jarvis"),
-            read: at(hub('[data-jarvis-brief-region="sessions"]', "session"), `el?.querySelector("[data-jarvis-run-down]")`),
+            read: at(hub('[data-jarvis-brief-region="sessions"]', "session"), `el?.querySelector("[data-jarvis-run-state]")`),
         },
         tray: {
             open: () => openWaitingTray(h),

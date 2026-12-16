@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { buildAttentionQueue, type RunRow } from "./briefingmodel";
+import { buildAttentionQueue } from "./briefingmodel";
 import { briefListNav, historyRows, resolveBriefCursor, trayRows } from "./briefnav";
 import { lineOpenTarget, type BriefLine } from "./briefrows";
 
@@ -112,8 +112,6 @@ describe("trayRows", () => {
         phaseidx: 0,
         waitingsince: now - 60_000,
     });
-    const run = (oid: string, goal: string) =>
-        ({ oref: "run:" + oid, oid, goal, project: "", status: "blocked", mode: "orchestrator", ts: now }) as RunRow;
     const rows = (query: string) =>
         trayRows(
             {
@@ -122,13 +120,11 @@ describe("trayRows", () => {
                         item("run-unverified", "u1", "alpha parser"),
                         item("run-unverified", "u2", "alpha table"),
                         item("run-unverified", "u3", "beta"),
-                        item("dag-blocked", "r1", "gamma"),
+                        item("dag-blocked", "r1", "alpha gamma"),
                     ],
                     efforts: [],
+                    blockers: [{ oref: "task:d1", objective: "alpha record", blockers: "x", project: null, ts: now }],
                 }),
-                // r1 is the queue's own row, so it is never a second one
-                runs: [run("r1", "alpha listed"), run("r2", "alpha unlisted")],
-                efforts: [],
                 projects: null,
                 now,
             },
@@ -136,22 +132,29 @@ describe("trayRows", () => {
         );
     const ids = (query: string) => rows(query).drawn.map((l) => l.id);
 
+    // the record is drawn and walked, and not counted
     it("draws the whole tray with no filter", () => {
-        expect(rows(" ").count).toBe("5");
+        expect(rows(" ")).toMatchObject({ count: "4", listed: 5 });
         expect(ids("")).toHaveLength(5);
     });
 
     it("keeps the matches of each group and states them against the whole tray", () => {
         const r = rows("alpha");
-        expect(ids("alpha")).toEqual(["waiting:run-unverified:u1", "waiting:run-unverified:u2", "waiting:run:r2"]);
-        expect([r.count, r.total]).toEqual(["3 of 5", 5]);
+        expect(ids("alpha")).toEqual([
+            "waiting:run-unverified:u1",
+            "waiting:run-unverified:u2",
+            "waiting:dag-blocked:r1",
+            "waiting:blocker:task:d1",
+        ]);
+        expect([r.count, r.total]).toEqual(["3 of 4", 4]);
         expect(r.groups.map((g) => [g.id, g.items.length, g.ack])).toEqual([
             ["unverified", 2, 2],
             ["blocked run", 1, 0],
+            ["blocked record", 1, 0],
         ]);
     });
 
     it("says 0 of N when nothing matches", () => {
-        expect(rows("zz")).toMatchObject({ count: "0 of 5", total: 5, groups: [], drawn: [] });
+        expect(rows("zz")).toMatchObject({ count: "0 of 4", total: 4, listed: 5, groups: [], drawn: [] });
     });
 });

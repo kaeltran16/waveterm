@@ -7,6 +7,8 @@
 
 import { askAgent } from "@/app/cockpit/palette-needs";
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
+import { isAgentPrompt } from "@/app/view/agents/cockpitsessionmodel";
+import { STANDING_WORDS, type AgentStanding } from "@/app/view/agents/statuswords";
 import { initiativeCard, type InitiativeCardWord } from "./autonomymodel";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 import { FINAL_FAILED_HOLD } from "./landhold";
@@ -40,6 +42,8 @@ export interface BriefingModelInput {
     actualCursor: number;
     queryStartedAt: number;
     sevenDaysAgo: number;
+    // each roster agent's standing (standingsAtomFor); one without reads by its own state
+    standings?: Record<string, AgentStanding>;
 }
 
 export interface RunRow {
@@ -47,7 +51,6 @@ export interface RunRow {
     oid: string;
     goal: string;
     project: string;
-    status: string;
     workerOrefs: string[];
     mode: string;
     ts: number;
@@ -70,7 +73,7 @@ export interface AgentRow {
     task: string;
     runtime: string;
     project: string | null;
-    state: "working" | "asking";
+    state: AgentStanding;
     startedTs: number;
 }
 export interface DeltaRow {
@@ -106,7 +109,10 @@ export interface ActiveWorkRow {
     oref: string;
     name: string;
     meta: string;
-    chip: { label: string; tone: "blocked" | "asking" | "running" | "muted" } | null;
+    // null for a run: its word comes from the run itself, never from the snapshot, which carries no land
+    chip: { label: string; tone: "asking" | "running" | "muted" } | null;
+    // a run the needs-you list names
+    needsYou: boolean;
     // a run's snapshot mode, "" for the other kinds: its type badge before the live Run loads
     mode: string;
     // what the order and the stale fold read: a run's creation time
@@ -126,7 +132,7 @@ export interface DeltaGroup {
 }
 
 // The needs-you queue: one actionable row per waiting thing, replacing the single count banner that
-// only ever opened the rail. Rows come from the live attention poll (attentionstore), not the
+// only ever opened the rail. Rows come from the one needs-you list (needsYouAtomFor), not the
 // snapshot, so an ask raised after the snapshot still appears; the snapshot's own attention items
 // stay the delta-dedup key and nothing else.
 export type QueueTone = "asking" | "error";
@@ -143,7 +149,7 @@ export interface QueueRow {
     ts: number | null;
     action: string | null;
     nav: QueueNav | null;
-    // the roster agent whose question this is: opening the row opens the question, not nav
+    // the roster agent whose question or prompt this is: opening the row opens the agent at it, not nav
     agentId?: string;
     tone: QueueTone;
     // The initiative this waiting thing belongs to: the effort's title joined here from the list the
@@ -214,9 +220,16 @@ function agentAskTab(a: AttentionItem, channelId: string): string | null {
 // a worker whose parent's tab is gone: its answer waits on its own tab (pkg/jarvis/attention.go)
 const WORKER_ORPHAN_KIND = "worker-orphan";
 
-// a scan's run is its agent's, so the run body has nothing to decide: the picks wait in Usage › Workflow
+const CHUNK_BLOCKED_KIND = "chunk-blocked";
+// a brainstorm or kickoff file that waits, which the window alone knows of (brainstormAttention)
+const BRAINSTORM_KIND = "brainstorm";
+// not a wire kind: a record with blockers, from the snapshot
+export const BLOCKED_RECORD_KIND = "blocker";
+
+// The run body has nothing to decide for a scan, whose picks wait in Usage › Workflow, or for an agent at a prompt of
+// its own, in a run or not. A brainstorm opens as its popup does
 function queueNav(a: AttentionItem, channelId: string): QueueNav | null {
-    if (a.kind === WORKFLOW_SCAN_KIND && a.oref) {
+    if ((a.kind === WORKFLOW_SCAN_KIND || a.kind === BRAINSTORM_KIND || isAgentPrompt(a)) && a.oref) {
         return { kind: "oref", oref: a.oref };
     }
     const tab = agentAskTab(a, channelId);
@@ -243,16 +256,24 @@ export function buildAttentionQueue(input: {
     // chunk label still names the work, so the row keeps it rather than dropping the attribution.
     const effortTitles = new Map(input.efforts.map((e) => [e.oref.replace(/^effort:/, ""), e.title]));
     const effortsByOid = new Map(input.efforts.map((e) => [e.oref.replace(/^effort:/, ""), e]));
-    const agentNames = new Map((input.agents ?? []).map((a) => [TAB_OREF_PREFIX + a.id, a.name]));
+    const agents = input.agents ?? [];
+    const agentNames = new Map(agents.map((a) => [TAB_OREF_PREFIX + a.id, a.name]));
     // wire order is the priority claim (gates, then escalations, then asks; oldest first inside a
     // kind — pkg/jarvis/attention.go), so this preserves it rather than re-sorting on age.
     const rows: QueueRow[] = (input.attention ?? []).map((a) => {
         if (initiativeCard(a.kind) != null) {
             return initiativeRow(a, effortsByOid.get(a.effortoid ?? ""));
         }
+        if (a.kind === CHUNK_BLOCKED_KIND) {
+            return chunkRow(a, effortsByOid.get(a.effortoid ?? ""));
+        }
         const channelId = a.channelid ?? "";
+        const prompt = isAgentPrompt(a);
         const tab = agentAskTab(a, channelId);
-        const source = (tab != null ? agentNames.get(tab) : undefined) ?? a.source;
+        // only an agent with no run: a run's agent reads by what the server calls it, its run
+        const named = tab ?? (prompt && channelId === "" ? a.oref : undefined);
+        const source = (named != null ? agentNames.get(named) : undefined) ?? a.source;
+        const prompted = prompt ? agents.find((v) => TAB_OREF_PREFIX + v.id === a.oref) : undefined;
         return {
             key: a.key,
             title: a.text,
@@ -264,15 +285,16 @@ export function buildAttentionQueue(input: {
             // a standalone item names no channel, so there is no run body to land on; it renders as
             // static info rather than a button that would navigate nowhere (NeedsRow's rule, kept). An
             // agent's ask lands on its agent instead.
-            action: tab != null ? ANSWER_ACTION : channelId !== "" ? a.action : null,
+            action: tab != null ? ANSWER_ACTION : prompt || channelId !== "" ? a.action : null,
             nav: queueNav(a, channelId),
-            agentId: askAgent(a, (input.agents ?? []) as AgentVM[])?.id,
+            agentId: (askAgent(a, agents as AgentVM[]) ?? prompted)?.id,
             tone: a.kind === "dag-blocked" ? "error" : "asking",
             attrib:
                 a.effortoid != null && a.effortoid !== ""
                     ? [effortTitles.get(a.effortoid) ?? "", a.chunklabel ?? ""].filter((s) => s !== "").join(" · ")
                     : "",
-            why: a.why ?? "",
+            // a brainstorm's item is the window's own, and its reason says what it waits for
+            why: a.why ?? (a.kind === BRAINSTORM_KIND ? (a.reason ?? "") : ""),
             cites: a.cites ?? [],
             wireKind: a.kind,
             channelId,
@@ -282,47 +304,12 @@ export function buildAttentionQueue(input: {
             holdReason: a.kind === RUN_LAND_HELD_KIND ? a.reason : undefined,
         };
     });
-    // blocked chunks and blocked records are attention the server's attention leg never sees. They follow
-    // the wire rows rather than compete with them for priority, oldest first among themselves: the longest
-    // wait is the likeliest to be stale. One with no recorded age sorts last.
-    const blocked: QueueRow[] = [];
-    for (const e of input.efforts) {
-        for (const c of e.blockedChunks) {
-            blocked.push({
-                key: "chunk:" + e.oref + ":" + c.label,
-                title: c.label,
-                source: e.title,
-                detail: e.title,
-                ts: c.since,
-                action: "Open",
-                nav: { kind: "effort", oref: e.oref },
-                tone: "asking",
-                // a blocked chunk IS the initiative's row, so naming the initiative again beside the
-                // chunk would say the same thing twice; detail already carries the title.
-                attrib: "",
-                why: c.needs,
-                cites: [],
-                wireKind: "chunk-blocked",
-                channelId: "",
-                runId: null,
-                taskId: "",
-                retry: false,
-                chunk: {
-                    effortOref: e.oref,
-                    label: c.label,
-                    needs: c.needs,
-                    latest: c.latest,
-                    parked: e.autonomy != null,
-                },
-            });
-        }
-    }
-    // a record with blockers waits on you as much as a gate does (design L1010: everything that needs you
-    // is in this one queue), so it leaves Runs and joins here, opening its record.
-    for (const b of input.blockers ?? []) {
-        blocked.push({
+    // a record with blockers asks nobody for anything, so it is not in the list. It follows the rows that are, oldest
+    // first, and the tray leaves it out of its count.
+    const records = (input.blockers ?? []).map(
+        (b): QueueRow => ({
             key: "blocker:" + b.oref,
-            wireKind: "blocker",
+            wireKind: BLOCKED_RECORD_KIND,
             title: b.objective,
             source: b.project ?? "",
             detail: b.project ?? "",
@@ -337,11 +324,46 @@ export function buildAttentionQueue(input: {
             runId: null,
             taskId: "",
             retry: false,
-        });
-    }
-    const age = (r: QueueRow) => r.ts ?? Number.POSITIVE_INFINITY;
-    rows.push(...blocked.sort((a, b) => age(a) - age(b)));
-    return rows;
+        })
+    );
+    return [...rows, ...records.sort((a, b) => a.ts! - b.ts!)];
+}
+
+// A blocked chunk is its initiative's row: its card gives the title, what it needs, since when, the newest note and
+// whether a conductor parked it. The server cuts the need shorter and dates a chunk with no blocked note by its last
+// change, so its word stands only where no card holds the chunk as blocked.
+function chunkRow(a: AttentionItem, effort: EffortCardModel | undefined): QueueRow {
+    const effortOref = "effort:" + (a.effortoid ?? "");
+    const label = a.chunklabel ?? a.text;
+    const title = effort?.title ?? a.source;
+    const card = effort?.blockedChunks.find((c) => c.label === label);
+    const needs = card?.needs || (a.why ?? "");
+    const since = card != null ? card.since : a.waitingsince > 0 ? a.waitingsince : null;
+    return {
+        key: a.key,
+        title: label,
+        source: title,
+        detail: title,
+        ts: since,
+        action: OPEN_ACTION,
+        nav: { kind: "effort", oref: effortOref },
+        tone: "asking",
+        attrib: "",
+        why: needs,
+        cites: [],
+        wireKind: CHUNK_BLOCKED_KIND,
+        channelId: "",
+        runId: null,
+        taskId: "",
+        retry: false,
+        chunk: {
+            effortOref,
+            label,
+            needs,
+            latest: card?.latest,
+            parked: effort?.autonomy != null,
+        },
+    };
 }
 
 // An initiative card reads under its initiative's title: the server's text is the tail after the dash, its
@@ -392,6 +414,7 @@ export function queueKindLabel(
     | "unverified"
     | "land held"
     | "orphaned"
+    | "brainstorm"
     | InitiativeCardWord {
     const card = initiativeCard(row.wireKind);
     if (card != null) {
@@ -402,7 +425,12 @@ export function queueKindLabel(
             return "workflow scan";
         case "ask":
         case "escalation":
+        case "agent-permission":
+        case "agent-trust":
+        case "agent-dialog":
             return "ask";
+        case BRAINSTORM_KIND:
+            return "brainstorm";
         case "dag-blocked":
             return row.retry ? "failed" : "blocked";
         case RUN_STOPPED_KIND:
@@ -455,9 +483,13 @@ export type QueueAct = {
 
 // What the row's button does in place (design L1598-1609). Retry needs the exact task the server named;
 // without it the row opens its run rather than guessing one. An ask opens where it is answered, so its open reads
-// as the Runs row's Answer; one whose agent left the roster only opens its run.
+// as the Runs row's Answer; one whose agent left the roster only opens its run. A trust prompt or a dialog is only in
+// the agent's terminal, so the server calls its act Open.
 export function queueAction(row: QueueRow): QueueAct {
-    if (row.agentId != null || (row.wireKind === ASK_KIND && row.channelId === "" && row.nav?.kind === "oref")) {
+    if (
+        (row.agentId != null && row.action !== OPEN_ACTION) ||
+        (row.wireKind === ASK_KIND && row.channelId === "" && row.nav?.kind === "oref")
+    ) {
         return { label: "Answer", kind: "open" };
     }
     if (row.wireKind === "dag-blocked" && row.retry && row.taskId !== "" && row.runId != null) {
@@ -551,19 +583,26 @@ export const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
     unverified: "unverified",
     "land held": "held lands",
     orphaned: "orphaned",
+    brainstorm: "brainstorms",
     "check-in": "check-ins",
     review: "reviews",
     held: "held",
     done: "done",
 };
 
-// needing-eyes first (blocked run / blocker / asking agent), recency within tier, identity last.
+export const needsEyes = (r: ActiveWorkRow) => r.needsYou || r.kind === "blocker" || r.chip?.tone === "asking";
+
+const CHIP_TONE: Partial<Record<AgentStanding, "asking" | "running">> = { asking: "asking", working: "running" };
+
+// needing-eyes first (a run the needs-you list names / blocker / asking agent), recency within tier, identity last.
 // an agent's ts is when its state last changed, which every new turn moves, so ordering by it
 // reshuffled the list: agents follow the dated rows of their tier in the order they arrive (the roster).
 export function mergeActiveWork(input: {
     activeRuns: RunRow[];
     blockers: BlockerRow[];
     directAgents: AgentRow[];
+    // the runs the needs-you list names, by bare oid
+    needsYou?: ReadonlySet<string>;
 }): ActiveWorkRow[] {
     const agentOrder = new Map(input.directAgents.map((a, i) => ["agent:" + a.id, i]));
     const rows: ActiveWorkRow[] = [
@@ -573,11 +612,9 @@ export function mergeActiveWork(input: {
             kind: "run" as const,
             oref: r.oref,
             name: r.goal,
-            meta: [r.project, r.status].filter(Boolean).join(" · "),
-            chip:
-                r.status === "blocked"
-                    ? { label: "blocked", tone: "blocked" as const }
-                    : { label: r.status || "running", tone: "running" as const },
+            meta: r.project,
+            chip: null,
+            needsYou: input.needsYou?.has(r.oid) ?? false,
             mode: r.mode,
             ts: r.ts,
             stateTs: r.statusTs ?? r.ts,
@@ -589,6 +626,7 @@ export function mergeActiveWork(input: {
             name: b.objective,
             meta: b.blockers,
             chip: b.project == null ? { label: "Unscoped record", tone: "muted" as const } : null,
+            needsYou: false,
             mode: "",
             ts: b.ts,
             stateTs: b.ts,
@@ -600,7 +638,8 @@ export function mergeActiveWork(input: {
             name: a.task || a.name,
             tab: a.task && a.task !== a.name ? a.name : undefined,
             meta: [a.runtime, a.project].filter(Boolean).join(" · "),
-            chip: { label: a.state, tone: a.state === "asking" ? ("asking" as const) : ("running" as const) },
+            chip: { label: STANDING_WORDS[a.state].text, tone: CHIP_TONE[a.state] ?? ("muted" as const) },
+            needsYou: false,
             mode: "",
             ts: a.startedTs,
             stateTs: a.startedTs,
@@ -608,10 +647,7 @@ export function mergeActiveWork(input: {
     ];
     return uniqueKeys(
         rows.sort((x, y) => {
-            const s = (r: ActiveWorkRow) =>
-                r.kind === "blocker" || (r.chip != null && (r.chip.tone === "blocked" || r.chip.tone === "asking"))
-                    ? 0
-                    : 1;
+            const s = (r: ActiveWorkRow) => (needsEyes(r) ? 0 : 1);
             const d = s(x) - s(y);
             if (d !== 0) {
                 return d;
@@ -733,10 +769,6 @@ export function projectBriefing(input: BriefingModelInput): BriefingModel {
             oid: (a.navtarget ?? "").replace(/^run:/, ""),
             goal: a.title,
             project: a.project,
-            status:
-                a.detail != null && a.detail.startsWith("status: ")
-                    ? a.detail.slice("status: ".length)
-                    : (a.detail ?? ""),
             workerOrefs: a.workerorefs ?? [],
             mode: a.mode ?? "",
             ts: a.ts,
@@ -744,7 +776,7 @@ export function projectBriefing(input: BriefingModelInput): BriefingModel {
             channelId: a.channeloid ?? "",
             conductorEffort: a.conductoreffort || undefined,
         })),
-        (r) => (r.status === "blocked" ? 0 : 1),
+        () => 0,
         (r) => r.ts,
         (r) => r.oref
     );
@@ -782,7 +814,7 @@ export function projectBriefing(input: BriefingModelInput): BriefingModel {
             task: a.task ?? a.name,
             runtime: a.agent ?? "",
             project: a.project ?? null,
-            state: a.state as "working" | "asking",
+            state: input.standings?.[a.id] ?? (a.state as "working" | "asking"),
             startedTs: queryStartedAt - (a.state === "asking" ? (a.blockedMs ?? 0) : (a.activeMs ?? 0)),
         }))
         .sort((x, y) => (x.state === "asking" ? 0 : 1) - (y.state === "asking" ? 0 : 1));

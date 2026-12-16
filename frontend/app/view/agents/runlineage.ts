@@ -541,18 +541,25 @@ export function stripEffortRefs(text: string): string {
 
 // runPlanTitle is the plan's title: the dag's, else the copy the run took at submit, which names it before the dag
 // loads.
-function runPlanTitle(run: Run | undefined, dag: TaskGroup | undefined): string {
+function runPlanTitle(run: Pick<Run, "title"> | undefined, dag: Pick<TaskGroup, "title"> | undefined): string {
     return stripEffortRefs(dag?.title ?? "") || stripEffortRefs(run?.title ?? "");
+}
+
+const HEADING_MARK = /^#{1,6}(\s+|$)/;
+
+// a goal's first line with any text in it, a heading's without its mark
+function goalLine(goal: string): string {
+    const lines = goal.split("\n").map((l) => l.trim().replace(HEADING_MARK, ""));
+    return lines.find((l) => l !== "") ?? "";
 }
 
 // runTitle names a run by its plan's title, else the lead sentence of its goal's first line: a conductor writes a
 // whole brief on one line, and a dialog quoting the title has no truncation to hide it.
-export function runTitle(run: Run | undefined, dag: TaskGroup | undefined): string {
-    return (
-        runPlanTitle(run, dag) ||
-        headline(stripEffortRefs(run?.goal?.trim().split("\n")[0] ?? "")) ||
-        "Orchestrator run"
-    );
+export function runTitle(
+    run: Pick<Run, "goal" | "title"> | undefined,
+    dag: Pick<TaskGroup, "title"> | undefined
+): string {
+    return runPlanTitle(run, dag) || headline(stripEffortRefs(goalLine(run?.goal ?? ""))) || "Orchestrator run";
 }
 
 // leadDisplayName is what a run's lead is called wherever it stands for its run: the plan's title once the run has

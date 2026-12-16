@@ -6,16 +6,13 @@
 import { cardVariants, MOTION } from "@/app/element/motiontokens";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { runAtom } from "@/app/view/agents/channelsstore";
-import { bindChildAsks, childAsksAtom } from "@/app/view/agents/childaskstore";
 import { runLiveWorkers } from "@/app/view/agents/runmodel";
-import { questionOrder } from "@/app/view/agents/runrail";
 import { runStopped } from "@/app/view/agents/runstopped";
 import { RunWayBack } from "@/app/view/agents/runwayback";
 import { cn } from "@/util/util";
 import { useAtomValue, type Atom } from "jotai";
 import { Infinity as ConductorMark } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect } from "react";
 import { INITIATIVE_CHECKIN_KIND } from "./autonomymodel";
 import { RUN_STOPPED_KIND, type QueueAct, type QueueRow } from "./briefingmodel";
 import type { TrayRows } from "./briefnav";
@@ -93,7 +90,8 @@ export function WaitingTrayView({
                         Nothing is waiting on you. The next gate or ask arrives here.
                     </span>
                 </div>
-            ) : (
+            ) : null}
+            {rows.listed > 0 ? (
                 <motion.div
                     layoutScroll
                     className="relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-1.5 pt-0.5"
@@ -125,7 +123,7 @@ export function WaitingTrayView({
                         ])}
                     </AnimatePresence>
                 </motion.div>
-            )}
+            ) : null}
         </div>
     );
 }
@@ -146,15 +144,6 @@ function GroupHead({ group, onAckAll }: { group: TrayGroup; onAckAll: () => void
             ) : null}
         </div>
     );
-}
-
-// a blocked run says why through its first open question, which loads when the tray draws it
-function useRunQuestion(run: TrayItem["run"]): string {
-    const channelId = run?.channelId ?? "";
-    const runId = run?.oid ?? "";
-    useEffect(() => bindChildAsks(channelId, runId), [channelId, runId]);
-    const asks = useAtomValue(childAsksAtom)[runId] ?? [];
-    return questionOrder(asks)[0]?.questions[0]?.question ?? "";
 }
 
 // the item is what the last poll said; the live run takes the buttons away as soon as it is back
@@ -188,8 +177,7 @@ function TrayRow({
     onOpen?: (e: React.MouseEvent) => void;
     onAct: (act: QueueAct) => void;
 }) {
-    const question = useRunQuestion(item.run);
-    const reason = item.reason || question;
+    const { reason } = item;
     const tone = TONE_TEXT[item.line.kindTone];
     return (
         <div
@@ -210,7 +198,7 @@ function TrayRow({
                     className={cn(
                         tone,
                         // the attention glow on the kind word, until the check-in is answered
-                        item.queue?.wireKind === INITIATIVE_CHECKIN_KIND && "pulse-glow"
+                        item.queue.wireKind === INITIATIVE_CHECKIN_KIND && "pulse-glow"
                     )}
                 >
                     {item.kind}
@@ -278,7 +266,7 @@ function TrayRow({
                     ))}
                 </span>
             ) : null}
-            {item.queue?.wireKind === RUN_STOPPED_KIND && item.queue.runId != null ? (
+            {item.queue.wireKind === RUN_STOPPED_KIND && item.queue.runId != null ? (
                 <StoppedRunActs model={model} queue={item.queue} />
             ) : null}
         </div>

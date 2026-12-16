@@ -1,9 +1,11 @@
 // hub-waiting: the Waiting tray under the toolbar's chip (board HubWaitingOpen of the Hub polish plan,
-// docs/superpowers/plans/2026-12-03-hub-polish.md), on the "hub" fixture. Its unlisted blocked run is pointed at a run
-// the arrange makes, so the tray's Open has a run to land on.
-import { mkdtempSync } from "node:fs";
+// docs/superpowers/plans/2026-12-03-hub-polish.md), on the "hub" fixture. Its blocked run is pointed at a run the arrange
+// makes, so the tray's Open has a run to land on. The last step reads the live list: an agent at a prompt and a kickoff
+// are in it, and what a lead has is not.
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentPage, closeTabs, makeLiveAgent, publishStatus } from "./agent-page-fixtures.mjs";
 import {
     arrangeStoppedRun,
     cancelStoppedRun,
@@ -29,18 +31,19 @@ import {
 const MIN_WIDTH = 1384;
 const MIN_UNVERIFIED = 4;
 
-// what the hub fixture has waiting: ten queue rows and the blocked run the server does not list
-const WAITING = 11;
-const STATS = "1 ask · 4 unverified · 1 check-in · 1 review · 2 blocked runs · 2 blocked chunks · oldest 3d";
+// what the hub fixture has waiting. Its other blocked run is its lead's, so the list leaves it out
+const WAITING = 10;
+const STATS = "1 ask · 4 unverified · 1 check-in · 1 review · 1 blocked run · 2 blocked chunks · oldest 3d";
 const GROUPS = [
     "Asks1",
     "Unverified4Acknowledge 4",
     "Check-ins1",
     "Reviews1",
-    "Blocked runs2",
+    "Blocked runs1",
     "Blocked chunks2",
 ];
-const QUESTION = "Keep the old chart API while the new store fills?";
+const BLOCKED = "3 consecutive failures";
+const LEADS_OWN = "Port the usage charts";
 const ACKED = "Cockpit thumbs flake";
 const FILTER = "opal";
 const FILTER_INPUT = `document.querySelector("[data-jarvis-brief-filter]")`;
@@ -63,26 +66,20 @@ const TRAY_LIB = `
         document.querySelector("[data-jarvis-brief-scroll]").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
 `;
 
-// the fixture over the arranged run, the project its path title lies under, and that run's open question
-const seed = (h, runId) =>
+// the fixture over the arranged run, and the project its path title lies under
+const seed = (h, { channelId, runId }) =>
     lookEval(h, `${TRAY_LIB}
         const { atoms } = await mod("app/store/global-atoms.ts");
-        const { childAsksAtom } = await mod("app/view/agents/childaskstore.ts");
         const hub = BRIEFING_FIXTURES.hub;
         BRIEFING_FIXTURES.hubWaiting = {
             ...hub,
-            load: JSON.parse(JSON.stringify(hub.load).replaceAll(HUB_FIXTURE.blockedRuns.unlisted, ${JSON.stringify(runId)})),
+            attention: hub.attention.map((a) => a.runid === HUB_FIXTURE.blockedRuns.listed ? { ...a, channelid: ${JSON.stringify(channelId)}, runid: ${JSON.stringify(runId)} } : a),
         };
         window.__hubWaitingCfg ??= globalStore.get(atoms.fullConfigAtom);
         globalStore.set(atoms.fullConfigAtom, {
             ...window.__hubWaitingCfg,
             projects: { waveterm: { path: HUB_FIXTURE.pathTitleRoot } },
         });
-        const ask = (taskid, ts, question) => ({ taskid, ts, owner: "user", blockoref: "", questions: [{ question }] });
-        globalStore.set(childAsksAtom, (prev) => ({
-            ...prev,
-            [${JSON.stringify(runId)}]: [ask("t-2", 2, "a later question"), ask("t-1", 1, ${JSON.stringify(QUESTION)})],
-        }));
         globalStore.set(briefingFixtureAtom, "hubWaiting");
         await nap(500);
     `);
@@ -96,7 +93,7 @@ const unseed = (h) =>
         globalStore.set((await mod("app/view/jarvis/briefundo.ts")).settledChunksAtom, new Map());
         globalStore.set(briefingFixtureAtom, null);
         delete BRIEFING_FIXTURES.hubWaiting;
-        delete BRIEFING_FIXTURES.hubWaitingUnlisted;
+        delete BRIEFING_FIXTURES.hubWaitingRecord;
     `);
 
 async function openStep(h) {
@@ -128,29 +125,13 @@ async function openStep(h) {
                 auto: HUB_FIXTURE.auto,
             },
             plainMark: row("Backfill statusts on old runs")?.querySelector("[data-jarvis-queue-conductor]") != null,
-            question: part(row("Port the usage charts"), "reason"),
+            blocked: part(row(${JSON.stringify(BLOCKED)}), "reason"),
+            leadsOwn: row(${JSON.stringify(LEADS_OWN)}) != null,
         };
     `);
     await h.shot("cdp-shots/hub-waiting-2-open.png");
     await h.ev(`[...document.querySelectorAll('[data-jarvis-waiting-tray] [data-jarvis-brief-row]')].pop()?.scrollIntoView({ block: "end" })`);
     await h.shot("cdp-shots/hub-waiting-3-blocked.png");
-    // the server lists the other blocked run, so it says the server's reason; unlisted, it has no open ask and no line
-    const unlisted = await lookEval(h, `${TRAY_LIB}
-        const fx = BRIEFING_FIXTURES.hubWaiting;
-        BRIEFING_FIXTURES.hubWaitingUnlisted = { ...fx, attention: fx.attention.filter((a) => a.kind !== "dag-blocked") };
-        globalStore.set(briefingFixtureAtom, "hubWaitingUnlisted");
-        await until(() => part(row("Opal backoff rerun"), "reason") === "", 3000);
-        await nap(500);
-        const out = {
-            asked: part(row("Port the usage charts"), "reason"),
-            other: part(row("Opal backoff rerun"), "reason"),
-            where: part(row("Opal backoff rerun"), "where"),
-            chip: flat(chip()),
-        };
-        globalStore.set(briefingFixtureAtom, "hubWaiting");
-        await until(() => part(row("3 consecutive failures"), "reason") !== "", 3000);
-        return out;
-    `);
     return {
         step: "HubWaitingOpen",
         ok:
@@ -172,12 +153,9 @@ async function openStep(h) {
             open.conductor.where.startsWith(open.conductor.auto) &&
             open.conductor.where.includes("latest 2h · the installer needs the signing key") &&
             !open.plainMark &&
-            open.question === QUESTION &&
-            unlisted.asked === QUESTION &&
-            unlisted.other === "" &&
-            unlisted.where.startsWith("orchestrator · ") &&
-            unlisted.chip === `${WAITING} waiting`,
-        detail: JSON.stringify({ closed, open, unlisted }),
+            open.blocked.startsWith("5 of 9 tasks done.") &&
+            !open.leadsOwn,
+        detail: JSON.stringify({ closed, open }),
     };
 }
 
@@ -219,7 +197,7 @@ async function actStep(h) {
     `);
     await openWaitingTray(h);
     const opened = await lookEval(h, `${TRAY_LIB}
-        row("Port the usage charts")?.querySelector('[data-jarvis-queue-act="open"]')?.click();
+        row(${JSON.stringify(BLOCKED)})?.querySelector('[data-jarvis-queue-act="open"]')?.click();
         const tab = await until(() => ${HUB_RUN} != null, 8000);
         return { tab, text: flat(${HUB_RUN}).slice(0, 200), gone: await until(() => trayEl() == null, 2000) };
     `);
@@ -297,7 +275,191 @@ async function allClearStep(h) {
     };
 }
 
+// a record that says it is blocked asks nobody: it is drawn under the sentence, and the chip stays clear
+async function recordStep(h) {
+    await lookEval(h, `${TRAY_LIB}
+        const { empty, normal } = BRIEFING_FIXTURES;
+        const [work] = normal.load.snapshot.state.projects;
+        const snapshot = { ...empty.load.snapshot, state: { ...empty.load.snapshot.state, projects: [{ ...work, active: work.active.filter((a) => a.kind === "blocker"), shipped: [], delta: [] }] } };
+        BRIEFING_FIXTURES.hubWaitingRecord = { ...empty, load: { ...empty.load, snapshot } };
+        globalStore.set(briefingFixtureAtom, "hubWaitingRecord");
+        await until(() => flat(chip()) === "all clear", 5000);
+    `);
+    await openWaitingTray(h);
+    const got = await lookEval(h, `${TRAY_LIB}
+        await until(() => rows().length === 1, 3000);
+        return {
+            chip: flat(chip()),
+            count: flat(trayEl()?.querySelector("[data-jarvis-waiting-count]")),
+            stats: flat(trayEl()?.querySelector("[data-jarvis-waiting-stats]")),
+            absent: flat(trayEl()).includes(${JSON.stringify(ABSENT)}),
+            groups: [...(trayEl()?.querySelectorAll("[data-jarvis-waiting-group]") ?? [])].map(flat),
+            rows: rows().map(flat),
+        };
+    `);
+    await h.shot("cdp-shots/hub-waiting-8b-record.png");
+    await closeWaitingTray(h);
+    return {
+        step: "a blocked record is listed and not counted",
+        ok:
+            got.chip === "all clear" &&
+            got.count === "0" &&
+            got.stats === "" &&
+            got.absent &&
+            JSON.stringify(got.groups) === JSON.stringify(["Blocked records1"]) &&
+            got.rows.length === 1,
+        detail: JSON.stringify(got),
+    };
+}
+
 const STOPPED_HEAD = "2 stopped · 1 failed · 2 asks";
+
+// DEV_ATTENTION_ITEMS_KEY in frontend/app/view/agents/attentionstore.ts
+const DEV_ITEMS_KEY = "wave:dev-attention-items";
+const PERMISSION = "Allow this command? git status";
+const KICKOFF_TITLE = "Verify hub-waiting averages";
+const KICKOFF_TOPIC = "verify-hub-waiting";
+const FINAL_FAILED = "verify hub-waiting: the final stage failed on the merged result";
+const KICKOFF_FILE = {
+    v: 1,
+    title: KICKOFF_TITLE,
+    spec: "",
+    question: null,
+    working: null,
+    parts: [],
+    history: [],
+    done: true,
+    check: null,
+    run: null,
+    kickoff: {
+        effort: "verify-hub-waiting-effort",
+        done: "Averages show per month.",
+        notdoing: "No charts.",
+        failedif: "A month is left out.",
+        landing: "branch",
+    },
+};
+
+// the items the server's list gains, read at once rather than at the next poll
+const listItems = (h, items) =>
+    agentPage(
+        h,
+        `const { loadAttention } = await mod("app/view/agents/attentionstore.ts");
+        localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, ${JSON.stringify(JSON.stringify(items))});
+        await loadAttention();
+        return true;`
+    );
+
+// two live agents with no process: one at a permission prompt, the other a conductor whose kickoff is ready to hand off
+async function arrangeLive(h, ctx) {
+    const dir = join(ctx.cwd, ".superpowers", "brainstorm", KICKOFF_TOPIC);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "brainstorm.json");
+    writeFileSync(file, JSON.stringify(KICKOFF_FILE));
+    ctx.live = { tabIds: [] };
+    ctx.live.permission = await makeLiveAgent(h, ctx.live, "hub-waiting-permission");
+    ctx.live.kickoff = await makeLiveAgent(h, ctx.live, "hub-waiting-conductor", { "session:brainstorm": file });
+}
+
+async function liveListStep(h, ctx) {
+    const { permission, kickoff } = ctx.live;
+    const read = () => lookEval(h, `${TRAY_LIB}
+        const one = (text) => {
+            const r = row(text);
+            return r == null ? null : {
+                kind: part(r, "kind"),
+                reason: part(r, "reason"),
+                where: part(r, "where"),
+                acts: [...r.querySelectorAll("[data-jarvis-queue-act]")].map(flat),
+            };
+        };
+        return {
+            chip: Number(/^\\d+/.exec(flat(chip()))?.[0] ?? 0),
+            count: Number(flat(trayEl()?.querySelector("[data-jarvis-waiting-count]"))),
+            rows: rows().length,
+            permission: one(${JSON.stringify(PERMISSION)}),
+            kickoff: one(${JSON.stringify(KICKOFF_TITLE)}),
+            final: one(${JSON.stringify(FINAL_FAILED)}),
+        };
+    `);
+    await h.goto("jarvis");
+    await openWaitingTray(h);
+    const before = await read();
+    await h.rpc("agentpermission", {
+        oref: `block:${permission.blockId}`,
+        toolname: "Bash",
+        toolinput: JSON.stringify({ command: "git status" }),
+        toolkey: "hub-waiting-bash",
+        hassuggestions: true,
+    });
+    // the kickoff is the user's once the conductor's turn ends
+    await publishStatus(h, ctx.live, kickoff.blockId, { state: "idle", hook: "Stop" });
+    await listItems(h, [
+        {
+            kind: "agent-permission",
+            key: `permission:block:${permission.blockId}`,
+            oref: `tab:${permission.tabId}`,
+            source: "agent",
+            text: PERMISSION,
+            action: "Answer",
+            phaseidx: 0,
+            waitingsince: Date.now(),
+        },
+        {
+            kind: "dag-blocked",
+            key: "dag-blocked:verify-hub-waiting",
+            channelid: ctx.channelId,
+            runid: ctx.runId,
+            source: "verify hub-waiting",
+            text: FINAL_FAILED,
+            action: "Review",
+            phaseidx: 0,
+            waitingsince: Date.now(),
+            leadhas: true,
+        },
+    ]);
+    await lookEval(h, `${TRAY_LIB} await until(() => row(${JSON.stringify(PERMISSION)}) != null && row(${JSON.stringify(KICKOFF_TITLE)}) != null, 15000); await nap(500);`);
+    const after = await read();
+    await h.shot("cdp-shots/hub-waiting-11-live-list.png");
+    // each opens where it is answered
+    const open = async (text, shot) => {
+        await h.goto("jarvis");
+        await openWaitingTray(h);
+        await lookEval(h, `${TRAY_LIB}
+            await until(() => row(${JSON.stringify(text)}) != null, 5000);
+            row(${JSON.stringify(text)})?.querySelector('[data-jarvis-queue-act]')?.click();
+            await until(() => document.querySelector("[data-agent-header]") != null, 8000);
+            await nap(900);
+        `);
+        await h.shot(`cdp-shots/hub-waiting-12-${shot}.png`);
+        return agentPage(h, `
+            const model = agentsModel();
+            return { surface: globalStore.get(model.surfaceAtom), agent: globalStore.get(model.focusIdAtom), initiative: [...document.querySelectorAll("[data-workspace-tab]")].some((t) => t.checkVisibility() && /^Initiative/.test((t.textContent || "").trim())) };
+        `);
+    };
+    const opened = { permission: await open(PERMISSION, "permission"), kickoff: await open(KICKOFF_TITLE, "kickoff") };
+    return {
+        step: "the live tray lists an agent's permission prompt and a kickoff that waits, the chip counts both, and neither has the final stage its lead has; each opens at its agent",
+        ok:
+            after.chip === before.chip + 2 &&
+            after.count === after.chip &&
+            after.rows === before.rows + 2 &&
+            after.permission?.kind === "ask" &&
+            after.permission.where.includes("hub-waiting-permission") &&
+            after.permission.acts.join() === "Answer" &&
+            after.kickoff?.kind === "brainstorm" &&
+            after.kickoff.reason === "Ready to hand off" &&
+            after.kickoff.acts.join() === "Open" &&
+            after.final == null &&
+            opened.permission.surface === "agent" &&
+            opened.permission.agent === permission.tabId &&
+            !opened.permission.initiative &&
+            opened.kickoff.surface === "agent" &&
+            opened.kickoff.agent === kickoff.tabId &&
+            opened.kickoff.initiative,
+        detail: JSON.stringify({ before, after, opened, ids: { permission: permission.tabId, kickoff: kickoff.tabId } }),
+    };
+}
 
 async function stoppedRunStep(h, ctx) {
     const fx = await showStoppedHub(h, ctx);
@@ -430,7 +592,7 @@ export const hubWaiting = {
                 queue.conductorBlockedLatest,
             detail: ctx.arrangeError ?? JSON.stringify({ shown: f.shown, width: f.width, queue, kinds: f.kinds }),
         });
-        await seed(h, ctx.runId);
+        await seed(h, ctx);
         const regions = await h.ev(
             `[...document.querySelectorAll("[data-jarvis-brief-region]")].map((s) => s.dataset.jarvisBriefRegion)`
         );
@@ -444,8 +606,13 @@ export const hubWaiting = {
         steps.push(await actStep(h));
         steps.push(await filterStep(h));
         steps.push(await allClearStep(h));
+        steps.push(await recordStep(h));
         steps.push(await stoppedRunStep(h, ctx));
         steps.push(await answerStep(h));
+        await leaveStoppedHub(h, ctx);
+        ctx.asker = null;
+        await arrangeLive(h, ctx);
+        steps.push(await liveListStep(h, ctx));
         return steps;
     },
     async teardown(h, ctx) {
@@ -455,6 +622,9 @@ export const hubWaiting = {
         await leaveStoppedHub(h, ctx).catch(() => {});
         await cancelStoppedRun(h, ctx).catch((e) => console.error(`hub-waiting teardown: ${e?.message ?? e}`));
         await leaveHub(h).catch(() => {});
+        await listItems(h, []).catch((e) => console.error(`hub-waiting teardown: ${e?.message ?? e}`));
+        await h.ev(`localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)})`).catch(() => {});
+        if (ctx.live) await closeTabs(h, ctx.live);
         await teardownFixtureRun(h, ctx, "hub-waiting");
     },
 };

@@ -13,7 +13,7 @@ import {
     userText,
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
-import { channelRuns, fstWriteRun, lookEval, MODELS_VIEWPORT } from "./scenarios-shared.mjs";
+import { channelRuns, CREATE_TIMEOUT_MS, fstWriteRun, lookEval, MODELS_VIEWPORT } from "./scenarios-shared.mjs";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -72,6 +72,10 @@ export async function openHub(h) {
         const autonomyStates = [...new Set(efforts.map((e) => e.autonomy?.state).filter(Boolean))].sort();
         const opal = inProject(fx.opalProject);
         const runs = model.activeRuns;
+        // what the fixture's snapshot calls a run, which its row never reads
+        const orchestrators = (status) => snap.state.projects
+            .flatMap((p) => p.active ?? [])
+            .filter((a) => a.kind === "run" && a.mode === "orchestrator" && a.detail === "status: " + status).length;
         const startOfToday = new Date(snap.queryStartedAt).setHours(0, 0, 0, 0);
         const shippedDays = new Set(
             model.shipped.filter((s) => s.completedTs < startOfToday).map((s) => new Date(s.completedTs).toDateString())
@@ -107,10 +111,10 @@ export async function openHub(h) {
             archived: fxm.HUB_ARCHIVED.length,
             archivedProjects: new Set(fxm.HUB_ARCHIVED.map((e) => e.project || "")).size,
             archivedNoProject: fxm.HUB_ARCHIVED.some((e) => !e.project),
-            blockedRuns: runs.filter((r) => r.mode === "orchestrator" && r.status === "blocked").length,
+            blockedRuns: orchestrators("blocked"),
             blockedRunListed: queue.some((q) => q.runId === fx.blockedRuns.listed),
             blockedRunUnlisted: !queue.some((q) => q.runId === fx.blockedRuns.unlisted),
-            executingOrchestrator: runs.filter((r) => r.mode === "orchestrator" && r.status === "executing").length,
+            executingOrchestrator: orchestrators("executing"),
             linkedChunkUnstaged: efforts.some(
                 (e) =>
                     e.oref === "effort:" + fx.linkedRun.effortOid &&
@@ -128,8 +132,6 @@ export async function openHub(h) {
 }
 
 export const RUN_STOPPED_WORKER = "worker exited";
-// a create reads the channel and the checkout first, which outlasts the default 5s on a busy machine
-const CREATE_TIMEOUT_MS = 60_000;
 
 // A real quick run, stored as one whose worker exited and left no tab: Open and a row's click have a run to load.
 // deferstart spawns nothing, and no agent ever worked it. The lead that asks a question gets a real tab with no

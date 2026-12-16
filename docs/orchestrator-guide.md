@@ -1004,10 +1004,10 @@ had landed in the meantime with `status.txt` set to `broken`, so both merges' Ve
 woke the lead with both lines in one message, it restored `status.txt`, committed, and continued both. The
 timeline above records the whole sequence, conflict to **Verify passed**, in about two minutes.
 
-While the lead has a conflict, a refused merge or a failed Verify, the run's item stays in the Waiting tray but says
-the lead was woken for it, and gives no commands: there is nothing for you to do yet. It becomes yours, with the
-commands to settle it by hand, when the lead forwards it (`wsh jarvis dag forward`) or stops. A new failure of that
-task, or a new attempt at it, is the lead's again.
+While the lead has a conflict, a refused merge or a failed Verify, the run is not in the Waiting tray: its row under
+**Runs** reads "blocked · lead has it", and there is nothing for you to do yet. It becomes yours, with the commands to
+settle it by hand, when the lead forwards it (`wsh jarvis dag forward`) or stops. A new failure of that task, or a new
+attempt at it, is the lead's again.
 
 To do it yourself: fix the tree where lanes land (the run's own branch tree, which the card names), commit, then `resolve` on the DAG node (or
 `wsh jarvis dag merge <task> --continue`).
@@ -1073,7 +1073,7 @@ The way back depends on whether the run has a submitted plan:
   the picks instead. The run reads Executing and the timeline gains a **Worker resumed** row. Claude and pi runs that
   recorded a session have it; any other offers **Cancel run** alone.
 - **Cancel run** ends the run. It stands beside the way back in the Waiting tray, on the run's page and in the
-  agent's header; the Runs row has **Stop**, which does the same. The tree row and the tile have no room for it, so
+  agent's header; the Runs row has **Cancel**, which does the same. The tree row and the tile have no room for it, so
   they show it only when there is nothing to resume.
 
 A refusal shows its reason under the button. Relaunch lead and Resume clear all five. After `dag submit` so does a

@@ -102,7 +102,7 @@ export function autonomyFace(
     const gate = gateWaitText(a);
     if (gate != null) {
         return {
-            state: "waiting",
+            state: "queued",
             tone: "muted",
             mark: null,
             who: "conductor",
@@ -112,7 +112,7 @@ export function autonomyFace(
     }
     if (waiting(a)) {
         return {
-            state: "waiting",
+            state: "asleep",
             tone: "muted",
             mark: null,
             who: "tab closed",
@@ -130,6 +130,7 @@ export function autonomyFace(
     };
 }
 
+// four characters, as the band's "what finishes" reads; a run's id is eight everywhere else (shortId)
 const short = (oref: string) => oref.replace(/^[a-z]+:/, "").slice(0, 4);
 
 // what a pause lets finish: the newest run or worker on each active chunk
@@ -410,6 +411,9 @@ export function chunkWorkers(e: Effort, stages: Map<string, string>, now: number
     return out;
 }
 
+const RUN_ID_CHARS = 8;
+const shortId = (oref: string) => oref.replace(/^[a-z]+:/, "").slice(0, RUN_ID_CHARS);
+
 function chunkWorker(
     c: EffortChunk,
     i: { handoff: number; added?: number; done?: number; stages: Map<string, string>; now: number }
@@ -421,11 +425,11 @@ function chunkWorker(
     if (ref?.kind === "run") {
         const stage = i.stages.get(ref.oref);
         return stage != null
-            ? { text: `run ${short(ref.oref)} · ${stage}`, tone: "live" }
-            : { text: `run ${short(ref.oref)}`, tone: "muted" };
+            ? { text: `run ${shortId(ref.oref)} · ${stage}`, tone: "live" }
+            : { text: `run ${shortId(ref.oref)}`, tone: "muted" };
     }
     if (ref != null) {
-        return { text: `worker ${short(ref.oref)}`, tone: c.status === "active" ? "live" : "muted" };
+        return { text: `worker ${shortId(ref.oref)}`, tone: c.status === "active" ? "live" : "muted" };
     }
     if (c.owner) {
         return { text: c.owner, tone: "muted" };

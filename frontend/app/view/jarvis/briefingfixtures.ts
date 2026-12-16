@@ -7,7 +7,7 @@
 // out of production builds (only reachable through the briefingFixtureAtom seam, which import.meta.env.DEV
 // gates).
 import type { AgentAskQuestion, AgentVM } from "@/app/view/agents/agentsviewmodel";
-import { missingLegs } from "./briefingmodel";
+import { chunkKey, missingLegs } from "./briefingmodel";
 import type { BriefingLoadState } from "./briefingstore";
 
 export type BriefingFixtureName =
@@ -27,7 +27,7 @@ export type BriefingFixtureName =
 export interface BriefingFixture {
     load: BriefingLoadState;
     agents: AgentVM[];
-    // the waiting-on-you queue reads the live attention poll, not the snapshot, so a fixture has to
+    // the waiting-on-you queue reads the needs-you list, not the snapshot, so a fixture has to
     // seed it separately or the queue is invisible in every fixture state.
     attention: AttentionItem[];
 }
@@ -590,11 +590,12 @@ const keylessFirst = keylessRun(KEYLESS_RUN_GOAL, NOW - 2 * HOUR);
 
 // "autonomy": initiatives the conductor drives, in each state Hub draws (board Main of the autonomous
 // initiatives plan). Waiting holds the five initiative cards and a chunk the conductor parked; Initiatives
-// holds an auto row with the conductor's latest move, one whose start the CPU gate refused, a paused row with a run
-// finishing, and an ordinary row that offers Run autonomously.
+// holds an auto row with the conductor's latest move, one whose start the CPU gate refused, one whose conductor's tab is
+// closed, a paused row with a run finishing, and an ordinary row that offers Run autonomously.
 export const AUTONOMY_FIXTURE = {
     auto: "Conductor mode",
     gated: "Ingest lag replay",
+    asleep: "Nightly label drift",
     paused: "Cockpit polish follow-ups",
     checkin: "Detector rules",
     review: "Consumer lag alerts",
@@ -765,6 +766,15 @@ const AUTONOMY_EFFORTS: EffortSummary[] = [
         chunksOf(5, 0),
         { state: "done", landing: "main", summary: "done line moved once", report: AUTO_REPORT },
         { ts: NOW - 3 * HOUR, text: "wrote the final report" }
+    ),
+    // its conductor's tab was closed, and Arc opens a new one for the next event
+    autoEffort(
+        "auto-asleep",
+        AUTONOMY_FIXTURE.asleep,
+        6 * HOUR,
+        chunksOf(1, 3),
+        { state: "auto", baseline: 4, landing: "main", handoffts: HANDOFF, workspace: "ws-fixture" },
+        { ts: NOW - 6 * HOUR, text: "nothing to do until tomorrow" }
     ),
     // stopped at its check-in before anything was built
     autoEffort(
@@ -1571,23 +1581,49 @@ const hubStoppedState: WorkState = {
     ],
 };
 
+// the items the server lists for a state's blocked chunks, oldest first (blockedChunkItems in pkg/jarvis)
+const blockedChunkItems = (state: WorkState): AttentionItem[] =>
+    (state.efforts ?? [])
+        .flatMap((e) =>
+            (e.chunks ?? [])
+                .filter((c) => c.status === "blocked")
+                .map((c) => ({
+                    kind: "chunk-blocked",
+                    key: chunkKey(e.oref, c.label),
+                    source: e.title,
+                    text: c.label,
+                    action: "Open",
+                    phaseidx: 0,
+                    waitingsince: c.blocked?.since || e.updatedts,
+                    effortoid: e.oref.replace(/^effort:/, ""),
+                    chunklabel: c.label,
+                    why: c.blocked?.needs ?? "",
+                }))
+        )
+        .sort((a, b) => a.waitingsince - b.waitingsince);
+const listOf = (state: WorkState, items: AttentionItem[] = []) => [...items, ...blockedChunkItems(state)];
+
 export const BRIEFING_FIXTURES: Record<BriefingFixtureName, BriefingFixture> = {
-    normal: { load: loaded(normalState), agents, attention: [] },
-    attention: { load: loaded(attentionState), agents, attention: attentionItems },
+    normal: { load: loaded(normalState), agents, attention: listOf(normalState) },
+    attention: { load: loaded(attentionState), agents, attention: listOf(attentionState, attentionItems) },
     empty: { load: loaded(emptyState), agents, attention: [] },
     partial: { load: loaded(partialState), agents, attention: [] },
     failed: { load: { snapshot: null, loading: false, error: "fixture failure" }, agents: [], attention: [] },
-    act: { load: loaded(actState), agents: [], attention: actAttention },
+    act: { load: loaded(actState), agents: [], attention: listOf(actState, actAttention) },
     review: { load: loaded(reviewState), agents: [REVIEW_ASKER], attention: reviewAttention },
-    initiatives: { load: loaded(initiativesState), agents: [], attention: reviewAttention },
+    initiatives: {
+        load: loaded(initiativesState),
+        agents: [],
+        attention: listOf(initiativesState, reviewAttention),
+    },
     "keyless-one": { load: loaded(keylessState([keylessFirst])), agents: [], attention: [] },
     "keyless-two": {
         load: loaded(keylessState([keylessFirst, keylessRun("Keyless run: a second one, newer", NOW - HOUR)])),
         agents: [],
         attention: [],
     },
-    autonomy: { load: loaded(autonomyState), agents: [], attention: autonomyAttention },
-    hub: { load: loaded(hubState, HUB_CURSOR), agents: HUB_AGENTS, attention: hubAttention },
+    autonomy: { load: loaded(autonomyState), agents: [], attention: listOf(autonomyState, autonomyAttention) },
+    hub: { load: loaded(hubState, HUB_CURSOR), agents: HUB_AGENTS, attention: listOf(hubState, hubAttention) },
     "hub-stopped": {
         load: loaded(hubStoppedState, HUB_CURSOR),
         agents: HUB_STOPPED_AGENTS,

@@ -15,7 +15,7 @@ export const LINK_BTN =
 // LINK_BTN's type and hover without its border: a link inside the body, not a control beside it
 export const BODY_LINK =
     "inline-flex cursor-pointer items-center gap-1 self-start font-mono text-[10.5px] text-accent-soft hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
-// the row action buttons: Open / Stop
+// the row action buttons: Open / Cancel
 export const SMALL_BTN =
     "cursor-pointer rounded-[6px] border border-border bg-surface-raised px-2 py-[3px] text-[10.5px] font-semibold text-secondary hover:border-edge-strong hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
@@ -55,6 +55,7 @@ export const RUN_DOT = {
     live: "bg-accent pulse-dot-slow",
     asking: "bg-asking pulse-dot-slow",
     done: "bg-success/45",
+    error: "bg-error",
     idle: "bg-feed-glyph",
 };
 // the run kind badge, on a Runs row and a Shipped row

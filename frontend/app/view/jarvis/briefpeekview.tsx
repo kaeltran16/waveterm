@@ -17,12 +17,13 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { channelMessagesAtom, channelsAtom } from "@/app/view/agents/channelsstore";
 import { harnessesAtom } from "@/app/view/agents/harnessstore";
 import { fleetCounts } from "@/app/view/agents/jarviscards";
-import type { RunStatusTone } from "@/app/view/agents/runmodel";
+import { runUnfinished, type WordTone } from "@/app/view/agents/statuswords";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Check, ChevronDown, ChevronUp, Waypoints } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { buildRecordPeek, statusConfirmCopy, type PeekRunRow, type PeekStatusRow } from "./briefpeek";
+import { runReadsAtom } from "./briefrunstore";
 import { BODY_LINK, MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { DecisionLog } from "./decisionlog";
 import { fleetForRecord } from "./fleetscope";
@@ -49,14 +50,12 @@ const STATUS_FG: Record<string, string> = {
 
 // The run's outcome column is scanned as colour rather than read as more grey text. Mirrors recordthread's
 // mapping — the same runs, described the same way.
-export const RUN_TONE: Record<RunStatusTone, string> = {
-    planning: "text-accent-soft",
-    review: "text-warning",
-    running: "text-success",
-    done: "text-success/70",
-    blocked: "text-warning",
-    failed: "text-error",
-    cancelled: "text-muted",
+export const RUN_TONE: Record<WordTone, string> = {
+    working: "text-accent-soft",
+    warning: "text-warning",
+    error: "text-error",
+    success: "text-success",
+    muted: "text-muted",
 };
 
 const SEGMENT = "rounded-[6px] px-3 py-1 text-[11.5px] font-semibold";
@@ -294,6 +293,10 @@ export function RecordPeekBody({
     const readError = detail == null ? readErrors[recordId] : undefined;
     // undefined until the scope read lands: the peek draws skeleton rows rather than claiming no runs
     const runs = runsByRecord[recordId];
+    // the record's copy of a run is as old as the scope read, so one still going is read live
+    const reads = useAtomValue(
+        useMemo(() => runReadsAtom((runs ?? []).filter(runUnfinished).map((r) => r.id)), [runs])
+    );
     const fleet = fleetForRecord({
         channels: channels ?? [],
         messagesByChannel,
@@ -305,6 +308,7 @@ export function RecordPeekBody({
             ? buildRecordPeek({
                   detail,
                   runs,
+                  reads,
                   fleet,
                   counts: fleetCounts(fleet.workers),
                   harnesses,

@@ -1,6 +1,6 @@
 // motion-brief: the motion sweep's moments on the initiative brief's pages
 // (docs/superpowers/plans/2026-11-10-motion-sweep.md, Task 6): the Behind you line's count and History's day chips,
-// the record tab's disclosures, runs table and inline confirm, a Runs row's Answer, Stop and chunk label, and the
+// the record tab's disclosures, runs table and inline confirm, a Runs row's Answer, Cancel and chunk label, and the
 // launcher tab's launch states.
 // The data is brief-peek's arrange (a project with one deferred run, reloaded into the Brief) and the briefing
 // fixtures; brief-peek's teardown removes it.
@@ -383,7 +383,7 @@ const RUN_LIB = (runId) => `
 
 async function runRowSteps(h, rec, ctx) {
     if (ctx.arrangeError != null || ctx.runId == null) {
-        rec("8. a run row's Stop fades out and back in", false, ctx.arrangeError ?? "arrange made no run");
+        rec("8. a run row's Cancel fades out and back in", false, ctx.arrangeError ?? "arrange made no run");
         return;
     }
     // the arranged run is live data: the fixture behindSteps picked would hide it
@@ -392,23 +392,23 @@ async function runRowSteps(h, rec, ctx) {
         (await mod("app/store/jotaiStore.ts")).globalStore.set(briefingFixtureAtom, null);
         refreshBriefing();
     `);
-    const found = await polishWaitFor(h, `${RUN_ROW(ctx.runId)}?.querySelector('button[title="Stop this session"]') != null`, 20000);
+    const found = await polishWaitFor(h, `${RUN_ROW(ctx.runId)}?.querySelector('button[title="Cancel run"]') != null`, 20000);
     await h.ev(`${RUN_ROW(ctx.runId)}?.scrollIntoView({ block: "center" })`);
     await polishNap(600);
 
-    // 8. the run ending takes Stop out with a fade, attached part way; the run back in planning fades it in from 0
+    // 8. the run ending takes Cancel out with a fade, attached part way; the run back in planning fades it in from 0
     const stopOut = await lookEval(h, `${RUN_LIB(ctx.runId)}
-        const stop = btn(/^Stop$/);
+        const stop = btn(/^Cancel$/);
         patch((r) => ({ ...r, status: "cancelled" }));
         return await sampleExit(stop, 800);
     `);
-    await h.ev(watch("stop", `(n) => n.matches?.('button[title="Stop this session"]') && ${RUN_ROW(ctx.runId)}?.contains(n) ? n : null`));
+    await h.ev(watch("stop", `(n) => n.matches?.('button[title="Cancel run"]') && ${RUN_ROW(ctx.runId)}?.contains(n) ? n : null`));
     await lookEval(h, `${RUN_LIB(ctx.runId)} patch((r) => ({ ...r, status: "planning" }));`);
     await polishNap(500);
     const stopAdds = await h.ev(seen("stop"));
-    const stopSettled = await h.ev(settledOpacity(`${RUN_ROW(ctx.runId)}?.querySelector('button[title="Stop this session"]')`));
+    const stopSettled = await h.ev(settledOpacity(`${RUN_ROW(ctx.runId)}?.querySelector('button[title="Cancel run"]')`));
     rec(
-        "8. a run ending fades its Stop out while still attached, then removes it; back in planning, Stop fades in from 0",
+        "8. a run ending fades its Cancel out while still attached, then removes it; back in planning, Cancel fades in from 0",
         found && stopOut.mid && stopOut.goneAfter && fadedIn(stopAdds[0], stopSettled),
         { found, stopOut, stopAdds, stopSettled }
     );

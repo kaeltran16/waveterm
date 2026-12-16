@@ -8,7 +8,9 @@
 // number here is derived from the rows beneath it (invariant 5), and nothing claims a reading the record
 // does not carry (invariant 7) — see updatedLabel.
 
-import { runStatusView, type RunStatusTone } from "@/app/view/agents/runmodel";
+import { runTitle as runName } from "@/app/view/agents/runlineage";
+import { runFacts, runUnfinished, runWord, type WordTone } from "@/app/view/agents/statuswords";
+import type { RunRead } from "./briefrows";
 import { headline, kilo } from "./effortfeed";
 import { fleetCountsLine, type RecordFleet } from "./fleetscope";
 import { ageLabel } from "./recallderive";
@@ -32,7 +34,7 @@ export interface PeekRunRow {
     headline: string;
     meta: string;
     state: string;
-    tone: RunStatusTone;
+    tone: WordTone;
 }
 
 export interface RecordPeek {
@@ -183,6 +185,8 @@ export interface RecordPeekInput {
     detail: DossierDetail;
     // undefined while the record's scope read is in flight: not loaded is not "never attributed"
     runs: Run[] | undefined;
+    // what each run still going says of itself now, by id; one that has not loaded says nothing
+    reads?: ReadonlyMap<string, RunRead>;
     fleet: RecordFleet;
     // the worker counts the fleet rollup produced; passed in rather than recomputed so the meta line and
     // the roster it describes can never disagree
@@ -192,7 +196,7 @@ export interface RecordPeekInput {
 }
 
 export function buildRecordPeek(input: RecordPeekInput): RecordPeek {
-    const { detail, runs, fleet, counts, harnesses, now } = input;
+    const { detail, runs, reads, fleet, counts, harnesses, now } = input;
     const objective = detail.objective?.trim() ?? "";
     const named = recordTitle(objective, runs);
     return {
@@ -207,18 +211,16 @@ export function buildRecordPeek(input: RecordPeekInput): RecordPeek {
         // note), and the rows are runs, which is a different number on purpose.
         fleetMeta: fleetCountsLine(counts, 0, fleet),
         runs: (runs ?? []).map((r) => {
-            const row = runRow(r, objective, now, harnesses);
-            const view = runStatusView(r.status);
+            const row = runRow(r, now, harnesses);
+            const read = reads?.get(r.id);
+            const word = read?.word ?? (runUnfinished(r) ? null : runWord(runFacts(r)));
             return {
                 runId: r.id,
                 shortId: row.shortId,
-                // runRow returns a null headline when the run's goal merely echoes the record's objective —
-                // it suppresses N identical lines. A row still needs something to read, so it falls back to
-                // naming the run rather than rendering blank.
-                headline: row.headline ?? `run ${row.shortId}`,
+                headline: read?.title ?? runName(r, undefined),
                 meta: row.meta.join(" · "),
-                state: view.label,
-                tone: view.tone,
+                state: word?.text ?? "",
+                tone: word?.tone ?? "muted",
             };
         }),
         runsLoading: runs == null,

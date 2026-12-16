@@ -250,6 +250,9 @@ export function treeRailRoster(runId, now, leadName = TREE_RAIL_LEAD, leadExtra 
     ];
 }
 
+// a create reads the channel and the checkout first, which outlasts the default 5s on a busy machine
+export const CREATE_TIMEOUT_MS = 60_000;
+
 // a real orchestrator run held in planning, and the fixture roster whose lead carries its id
 export async function arrangeFixtureRun(h, ctx, label, leadName, leadExtra, runExtra) {
     const wslist = await h.rpc("workspacelist", null);
@@ -263,7 +266,7 @@ export async function arrangeFixtureRun(h, ctx, label, leadName, leadExtra, runE
         mode: "orchestrator",
         deferstart: true,
         ...runExtra,
-    });
+    }, { timeout: CREATE_TIMEOUT_MS });
     ctx.runId = created.run.id;
     ctx.landPath = created.run.landpath;
     mkdirSync(new URL(".", TREE_RAIL_FIXTURE), { recursive: true });

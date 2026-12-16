@@ -1,32 +1,28 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Waiting tray: everything waiting on you, grouped by kind, with the blocked orchestrator runs the server's
-// queue leaves out. Pure: no React.
+// The Waiting tray: everything waiting on you, grouped by kind, with the records that say they are blocked after it.
+// Pure: no React.
 
 import { formatAge } from "@/app/view/agents/agentsviewmodel";
 import { normProjectPath } from "@/app/view/agents/channelderive";
-import { projectLabel } from "@/app/view/agents/projectlabel";
 import {
     ackableRuns,
+    BLOCKED_RECORD_KIND,
     KIND_PLURAL,
     queueActions,
     queueKindLabel,
     type QueueAct,
     type QueueRow,
-    type RunRow,
 } from "./briefingmodel";
-import { queueLine, shortTitle, type BriefLine } from "./briefrows";
-import type { EffortCardModel } from "./effortmodel";
+import { queueLine, type BriefLine } from "./briefrows";
 
 type Projects = Record<string, { path?: string }> | null;
 
 export type TrayItem = {
-    // id "waiting:<queue key>", or "waiting:run:<oid>" for a run the queue does not list
+    // id "waiting:<queue key>"
     line: BriefLine;
-    queue: QueueRow | null;
-    // set on a run the queue does not list: what its open asks load under
-    run: { oid: string; channelId: string } | null;
+    queue: QueueRow;
     kind: string;
     title: string;
     reason: string;
@@ -38,6 +34,7 @@ export type TrayItem = {
 };
 // ack: how many runs the group's Acknowledge N settles, 0 when it offers none
 export type TrayGroup = { id: string; label: string; ack: number; items: TrayItem[] };
+// total, stats and oldestTs leave the blocked records out: nobody is asked for anything there
 export type WaitingTray = { total: number; stats: string; oldestTs: number | null; groups: TrayGroup[] };
 
 const BLOCKED_RUN = "blocked run";
@@ -61,6 +58,8 @@ const PLURAL: Record<TrayKind, string> = {
 const joined = (parts: string[]) => parts.filter((p) => p !== "").join(" · ");
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+const isRecord = (q: QueueRow) => q.wireKind === BLOCKED_RECORD_KIND;
+
 function trayKind(q: QueueRow): TrayKind {
     const word = queueKindLabel(q);
     if (word !== "blocked") {
@@ -69,7 +68,7 @@ function trayKind(q: QueueRow): TrayKind {
     if (q.chunk != null) {
         return BLOCKED_CHUNK;
     }
-    return q.wireKind === "blocker" ? BLOCKED_RECORD : BLOCKED_RUN;
+    return isRecord(q) ? BLOCKED_RECORD : BLOCKED_RUN;
 }
 
 // a path under a registered project reads from that project's root, the most specific one; any other stays whole
@@ -116,7 +115,7 @@ function unverifiedText(q: QueueRow): Pick<TrayItem, "title" | "reason" | "where
 // a group's head names its rows; the counts line keeps the shorter plural
 const groupLabel = (kind: TrayKind) => (kind === "stopped" ? "Stopped runs" : capitalize(PLURAL[kind]));
 
-function queueItem(q: QueueRow, kind: TrayKind, conductors: Set<string>, projects: Projects, now: number): TrayItem {
+function queueItem(q: QueueRow, kind: TrayKind, projects: Projects, now: number): TrayItem {
     // the conductor mark says who parked the chunk, so the line does not
     const line = queueLine(q.chunk != null ? { ...q, chunk: { ...q.chunk, parked: false } } : q, now);
     const text =
@@ -126,53 +125,17 @@ function queueItem(q: QueueRow, kind: TrayKind, conductors: Set<string>, project
     return {
         line,
         queue: q,
-        run: null,
         kind: kind === BLOCKED_RUN ? line.kind : kind,
         ...text,
         title: shortenPaths(text.title, projects),
-        conductor: q.chunk != null && conductors.has(q.chunk.effortOref),
+        conductor: q.chunk?.parked === true,
         age: line.age,
         acts: queueActions(q),
     };
 }
 
-function runItem(r: RunRow, projects: Projects, now: number): TrayItem {
-    const title = shortTitle(shortenPaths(r.goal, projects));
-    const where = joined(["orchestrator", projectLabel(r.project, projects)]);
-    const age = formatAge(now - stateTs(r));
-    const kind = "blocked";
-    return {
-        line: {
-            id: "waiting:run:" + r.oid,
-            kind,
-            kindTone: "asking",
-            title,
-            note: "",
-            meta: where,
-            state: "",
-            stateTone: "asking",
-            progress: null,
-            target: { oref: r.oref },
-            why: "",
-            age,
-            detail: "",
-            runOid: r.oid,
-        },
-        queue: null,
-        run: { oid: r.oid, channelId: r.channelId ?? "" },
-        kind,
-        title,
-        reason: "",
-        where,
-        conductor: false,
-        age,
-        acts: [{ label: "Open", kind: "open" }],
-    };
-}
-
-const stateTs = (r: RunRow) => r.statusTs ?? r.ts;
-
-// Groups keep the queue's order by their first row, except that blocked runs sit directly before blocked chunks.
+// Groups keep the queue's order by their first row, except that blocked runs sit directly before blocked chunks. The
+// records come last already: the queue ends with them.
 function groupOrder(kinds: TrayKind[]): TrayKind[] {
     if (!kinds.includes(BLOCKED_RUN) || !kinds.includes(BLOCKED_CHUNK)) {
         return kinds;
@@ -182,25 +145,12 @@ function groupOrder(kinds: TrayKind[]): TrayKind[] {
         .flatMap((k) => (k === BLOCKED_CHUNK ? [BLOCKED_RUN, BLOCKED_CHUNK] : [k]));
 }
 
-export function waitingTray(input: {
-    queue: QueueRow[];
-    runs: RunRow[];
-    efforts: EffortCardModel[];
-    projects: Projects;
-    now: number;
-}): WaitingTray {
+export function waitingTray(input: { queue: QueueRow[]; projects: Projects; now: number }): WaitingTray {
     const { queue, projects, now } = input;
-    const conductors = new Set(input.efforts.filter((e) => e.autonomy != null).map((e) => e.oref));
-    const listed = new Set(queue.map((q) => q.runId));
-    const runs = input.runs.filter((r) => r.mode === "orchestrator" && r.status === "blocked" && !listed.has(r.oid));
     const byKind = new Map<TrayKind, TrayItem[]>();
-    const add = (kind: TrayKind, item: TrayItem) => byKind.set(kind, [...(byKind.get(kind) ?? []), item]);
     for (const q of queue) {
         const kind = trayKind(q);
-        add(kind, queueItem(q, kind, conductors, projects, now));
-    }
-    for (const r of runs) {
-        add(BLOCKED_RUN, runItem(r, projects, now));
+        byKind.set(kind, [...(byKind.get(kind) ?? []), queueItem(q, kind, projects, now)]);
     }
     const ackable = ackableRuns(queue).length;
     const groups = groupOrder([...byKind.keys()]).map((kind) => ({
@@ -209,11 +159,14 @@ export function waitingTray(input: {
         ack: kind === "unverified" && ackable > 1 ? ackable : 0,
         items: byKind.get(kind)!,
     }));
-    const times = [...queue.flatMap((q) => (q.ts != null ? [q.ts] : [])), ...runs.map(stateTs)];
+    const waiting = queue.filter((q) => !isRecord(q));
+    const times = waiting.flatMap((q) => (q.ts != null ? [q.ts] : []));
     const oldestTs = times.length > 0 ? Math.min(...times) : null;
-    const counts = groups.map((g) => `${g.items.length} ${g.items.length === 1 ? g.id : PLURAL[g.id]}`);
+    const counts = groups
+        .filter((g) => g.id !== BLOCKED_RECORD)
+        .map((g) => `${g.items.length} ${g.items.length === 1 ? g.id : PLURAL[g.id]}`);
     return {
-        total: queue.length + runs.length,
+        total: waiting.length,
         stats: joined([...counts, oldestTs != null ? `oldest ${formatAge(now - oldestTs)}` : ""]),
         oldestTs,
         groups,

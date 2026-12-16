@@ -1,6 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { runWord } from "@/app/view/agents/statuswords";
 import { describe, expect, it } from "vitest";
 import {
     buildRecordPeek,
@@ -258,19 +259,29 @@ describe("buildRecordPeek", () => {
         expect(peek.runsAbsent).toBeNull();
     });
 
-    // runRow suppresses a goal that merely echoes the objective, to stop N identical lines. A suppressed
-    // headline still has to leave something readable in the row.
-    it("names the run when its goal only echoes the record's objective", () => {
-        const peek = buildRecordPeek(
-            input({ runs: [run({ goal: "Make attention polling reliable", evidence: undefined })] })
-        );
-        expect(peek.runs[0].headline).toBe("run r-123456");
+    // the name its page and the tree give it, also where that repeats the record's own
+    it("names a run by its plan's title, else by its goal's first line", () => {
+        const runs = [run({ title: "Poller rework" }), run({ id: "r-2" })];
+        expect(buildRecordPeek(input({ runs })).runs.map((r) => r.headline)).toEqual([
+            "Poller rework",
+            "rewrite the poller",
+        ]);
     });
 
-    it("carries each run's own status label and tone", () => {
-        const peek = buildRecordPeek(input({ runs: [run({ status: "blocked" })] }));
-        expect(peek.runs[0].state).toBe("blocked");
-        expect(peek.runs[0].tone).toBe("blocked");
+    it("reads a finished run by its own word, and one still going by what the app holds of it now", () => {
+        const runs = [
+            run({ land: { state: "landed" } }),
+            run({ id: "live", status: "executing", dagoref: "d1" }),
+            run({ id: "unloaded", status: "executing", dagoref: "d2" }),
+        ];
+        const word = runWord({ status: "executing", dag: { status: "finalizing" } as TaskGroup });
+        const reads = new Map([["live", { title: "Poller rework", word }]]);
+        const rows = buildRecordPeek(input({ runs, reads })).runs;
+        expect(rows.map((r) => [r.headline, r.state, r.tone])).toEqual([
+            ["rewrite the poller", "landed", "success"],
+            ["Poller rework", "verifying", "working"],
+            ["rewrite the poller", "", "muted"],
+        ]);
     });
 
     // the line is the toggle for the peek's own log, so it no longer points somewhere else

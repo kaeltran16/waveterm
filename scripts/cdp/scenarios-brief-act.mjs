@@ -7,6 +7,7 @@ import {
     arrangeFixtureRun,
     closeWaitingTray,
     failRpc,
+    fstWriteRun,
     holdRpc,
     hubRest,
     lookEval,
@@ -50,7 +51,9 @@ const actLandChunk = (oref, chunk) => `
     await (await mod("app/view/jarvis/openref.ts")).openTarget(model, { kind: "effort", effortId: ${JSON.stringify(oref)}.replace(/^effort:/, ""), chunk: ${JSON.stringify(chunk)} });`;
 // opens an initiative row's context menu and clicks one of its top-level items
 async function actMenuClick(h, title, label) {
+    // the row comes with the Hub's snapshot, which can land after the live list's rows. One evaluation has 30s
     return lookEval(h, `
+        await until(() => ${actInitRow(title)} != null, 20000);
         const row = ${actInitRow(title)};
         if (row == null) return { row: false, clicked: false };
         const r = row.getBoundingClientRect();
@@ -106,6 +109,21 @@ async function actFixture(h, name) {
     await h.ev("new Promise((r) => setTimeout(r, 700))");
 }
 
+// the act fixture's two runs History names, as the runs they stand for: a row reads its run's own word, and no backend
+// holds these
+const actSeedRuns = (h) =>
+    lookEval(h, `
+        const WOS = await mod("app/store/wos.ts");
+        const run = (oid, over) => WOS.updateWaveObject({
+            updatetype: "update", otype: "run", oid,
+            obj: { otype: "run", oid, id: oid, version: 1, meta: {}, phases: [], mode: "orchestrator", createdts: Date.now(), ...over },
+        });
+        const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const [work] = BRIEFING_FIXTURES.act.load.snapshot.state.projects;
+        run("r-act-cancelled", { status: "cancelled", goal: work.delta.find((d) => d.navtarget === "run:r-act-cancelled").title });
+        run("r-act-shipped", { status: "done", land: { state: "landed" }, goal: work.shipped[0].goal });
+    `);
+
 // History, the rest tab of Hub's pane, shown by the Behind you line's History button
 const ACT_HISTORY = `document.querySelector('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history]')`;
 async function actHistory(h) {
@@ -135,9 +153,11 @@ const ACT_CLOCK = /^([A-Z][a-z]{2} \d{1,2}( \d{4})? )?\d\d:\d\d$/;
 // the review fixture's direct-agent ask (briefingfixtures.ts REVIEW_AGENT_ASK_TEXT)
 const REVIEW_AGENT_ASK = "Can I rename the tenant table?";
 
-// steps 41-45. The act fixture's shipped run: a goal past a tooltip's length, a report whose H1 is "Run report:
-// Portfolio hero" (briefingfixtures.ts r-act-shipped).
-const ACT_SHIPPED_TITLE = "Portfolio hero";
+// steps 9 and 41-45. The act fixture's shipped run: a goal past a tooltip's length, named by its first sentence as its
+// page and the tree name it, whatever its report's H1 says (briefingfixtures.ts r-act-shipped).
+const ACT_SHIPPED_TITLE = "Redesign the portfolio's hero so a visitor reads who it is for in one glance.";
+// the arranged run: a lead at work with no plan in
+const ACT_PLANNING_RUN = "verify brief-act: do nothing";
 // a real run's goal, so CreateRun captures a record with it as the objective: a path full of dots and a ";"
 // mid-sentence, the shape the old headline cut at the ";"
 const ACT_RECORD_HEAD =
@@ -225,6 +245,7 @@ export const briefAct = {
             // a real run: step 27 stops it
             ctx.cwd = mkdtempSync(join(tmpdir(), "verify-brief-act-"));
             await arrangeFixtureRun(h, ctx, "brief-act", "brief-act lead");
+            await fstWriteRun(h, ctx.runId, (run) => ({ ...run, status: "executing" }));
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }
@@ -346,6 +367,7 @@ export const briefAct = {
         });
 
         // the rest reads the act fixture
+        await actSeedRuns(h);
         await actFixture(h, "act");
         await openWaitingTray(h);
         await h.ev("new Promise((r) => setTimeout(r, 500))");
@@ -423,7 +445,9 @@ export const briefAct = {
                 shipped?.text === "t-1: rebuilt the hero in hero.tsx" &&
                 shipped.where === "portfolio-redesign · Anomaly-to-rule pipeline › G9 draft the rule · orchestrator · report" &&
                 shipped.outcome === "landed" &&
-                actTipMatches(shipped) &&
+                // the tooltip holds all three lines, cut to its length
+                shipped.tip.split("\n").length === 3 &&
+                shipped.tip.startsWith(`${shipped.title}\n${shipped.text}\nportfolio-redesign`) &&
                 !/[#*`]|:\\/.test(shipped.tip),
             detail: JSON.stringify(shipped),
         });
@@ -637,13 +661,41 @@ export const briefAct = {
 
         // 20. live: mark seen empties History's new rows at the click; its Undo brings them back
         await actHistory(h);
+        // 49. the arranged run's line in History, a lead at work with no plan in: its row reads the run, not the status
+        // the snapshot had
+        const planning = await lookEval(h, `return await (async () => {
+            ${ACT_HISTORY_LIB}
+            const row = () => historyRows().find((r) => flat(titleEl(r)) === ${JSON.stringify(ACT_PLANNING_RUN)});
+            await until(() => parts(row())?.text === "planning", 20000);
+            row()?.scrollIntoView({ block: "center" });
+            return parts(row());
+        })();`);
+        await h.shot("cdp-shots/brief-act-49-planning-history.png");
+        steps.push({
+            step: "49. History's line of a run whose lead is at work with no plan in reads planning, under the name the run has everywhere",
+            ok: planning?.text === "planning" && planning.where.endsWith("Run started"),
+            detail: JSON.stringify(planning),
+        });
         const deltaN = `document.querySelectorAll('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history] [data-jarvis-brief-row="delta"]').length`;
         const seen = await lookEval(h, `
-            await until(() => ${deltaN} > 0 && document.querySelector('[data-jarvis-brief-mark-seen]') != null, 20000);
+            const S = await mod("app/view/jarvis/briefingstore.ts");
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            // the snapshot and the newest event in it
+            const held = () => {
+                const snap = globalStore.get(S.briefingStateAtom).snapshot;
+                const newest = Math.max(0, ...(snap?.state.projects ?? []).flatMap((p) => (p.delta ?? []).map((d) => d.ts)));
+                return { started: snap?.queryStartedAt ?? 0, newest };
+            };
+            // mark seen covers what is older than its snapshot's query, and step 19 wrote while one could be under way:
+            // an event that snapshot holds but started before would rightly stay. So the Hub reads again first
+            const raced = held();
+            await S.loadBriefingAsync();
+            await until(() => held().newest < held().started && ${deltaN} > 0 && document.querySelector('[data-jarvis-brief-mark-seen]') != null, 20000);
             const before = ${deltaN};
+            const at = held();
             document.querySelector('[data-jarvis-brief-mark-seen]')?.click();
             const emptied = await until(() => ${deltaN} === 0, 1000);
-            return { before, emptied, after: ${deltaN} };
+            return { raced, at, before, emptied, after: ${deltaN} };
         `);
         await h.shot("cdp-shots/brief-act-20-marked-seen.png");
         const unseen = await lookEval(h, `
@@ -815,18 +867,18 @@ export const briefAct = {
             detail: JSON.stringify(f20),
         });
 
-        // 27. live: a Stop the server refuses shows the reason in an error toast, and the run still reads as before
+        // 27. live: a Cancel the server refuses shows the reason in an error toast, and the run still reads as before
         await actFixture(h, null);
-        const stopRow = `[...document.querySelectorAll('[data-jarvis-brief-region="sessions"] [data-jarvis-brief-row="session"]')].find((r) => (r.innerText || "").includes("verify brief-act: do nothing"))`;
+        const stopRow = `[...document.querySelectorAll('[data-jarvis-brief-region="sessions"] [data-jarvis-brief-row="session"]')].find((r) => (r.innerText || "").includes(${JSON.stringify(ACT_PLANNING_RUN)}))`;
         const STOP_REFUSED = "verify: the cancel was refused";
         const f22before = await lookEval(h, `
             (await mod("app/view/jarvis/briefingstore.ts")).refreshBriefing();
-            const found = await until(() => ${stopRow}?.querySelector('button[title="Stop this session"]') != null, 60000);
+            const found = await until(() => ${stopRow}?.querySelector('button[title="Cancel run"]') != null, 20000);
             return { found, text: flat(${stopRow}) };
         `);
         await failRpc(h, "CancelRunCommand", STOP_REFUSED);
         const f22 = await lookEval(h, `
-            ${stopRow}?.querySelector('button[title="Stop this session"]')?.click();
+            ${stopRow}?.querySelector('button[title="Cancel run"]')?.click();
             // the confirm button carries its ⏎ hint in its text, so the label is matched by its start
             await until(() => button(dialog(), /^Cancel run\\b/) != null, 5000);
             button(dialog(), /^Cancel run\\b/)?.click();
@@ -841,14 +893,14 @@ export const briefAct = {
         await h.shot("cdp-shots/brief-act-27-stop-refused.png");
         await releaseRpc(h, "CancelRunCommand");
         steps.push({
-            step: "27. F22: a Stop the server refuses shows an error toast with its message, and the run row is unchanged",
+            step: "27. F22: a Cancel the server refuses shows an error toast with its message, and the run row is unchanged",
             ok:
                 ctx.arrangeError == null &&
                 f22before.found &&
                 f22.error &&
                 f22.toast.includes(STOP_REFUSED) &&
                 f22.text === f22before.text &&
-                !/stopped/.test(f22.text),
+                !/cancelled/.test(f22.text),
             detail: ctx.arrangeError ?? JSON.stringify({ before: f22before, ...f22 }),
         });
 
@@ -1031,7 +1083,9 @@ export const briefAct = {
             const pick = [...document.querySelectorAll(band + ' button[data-jarvis-peek-status]')].find((b) => ["active", "paused"].includes(b.dataset.jarvisPeekStatus));
             const status = pick?.dataset.jarvisPeekStatus ?? null;
             pick?.click();
-            const shown = await until(() => document.querySelector('[data-jarvis-brief-toast="error"]') != null, 5000);
+            const refused = () => flat(document.querySelector('[data-jarvis-brief-toast="error"]')).includes(${JSON.stringify(STATUS_REFUSED)});
+            // the pause refusal of step 33 can still be up, so it waits for this one's own words
+            const shown = await until(refused, 5000);
             await nap(300);
             // the toast answers the open record tab, so it must draw above the pane, not under it
             const el = document.querySelector("[data-jarvis-brief-toast]");
@@ -1042,6 +1096,19 @@ export const briefAct = {
             return { record, status, shown, onTop, toast: flat(el) };
         `);
         await h.shot("cdp-shots/brief-act-34-status-refused.png");
+        // 50. the same planning run's row on its record's tab, which the step above opened
+        const peekRun = await lookEval(h, `
+            const row = () => document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-run="${ctx.runId}"]');
+            await until(() => /planning$/.test(flat(row())), 15000);
+            row()?.scrollIntoView({ block: "center" });
+            return { name: flat(row()?.children[1]), state: flat(row()?.lastElementChild) };
+        `);
+        await h.shot("cdp-shots/brief-act-50-record-run.png");
+        steps.push({
+            step: "50. a planning run's row on its record's tab reads planning, under the run's name",
+            ok: peekRun.name === ACT_PLANNING_RUN && peekRun.state === "planning",
+            detail: JSON.stringify(peekRun),
+        });
         await releaseRpc(h, "SetDossierStatusCommand");
         await lookEval(h, `
             const { closeWorkspaceTab } = await mod("app/view/agents/workspacestore.ts");
@@ -1221,21 +1288,25 @@ export const briefAct = {
         await actFixture(h, null);
 
         // 41-45: the 11-05 Brief live pass's titles and labels, at 1600x950.
-        // 41. a shipped run's History row is titled by its report's H1, not its goal, so its tooltip is short too
+        // 41. a shipped run's History row has the name its page gives it, not its report's H1, on one line and with a
+        // short tooltip
         await actFixture(h, "act");
         await actFilter(h, "");
         await actHistory(h);
         const f4ship = await h.ev(`(() => {
             ${ACT_HISTORY_LIB}
-            return parts(historyRows().find((r) => r.dataset.jarvisBriefRow === "shipped"));
+            const row = historyRows().find((r) => r.dataset.jarvisBriefRow === "shipped");
+            const title = titleEl(row);
+            return { ...parts(row), oneLine: title != null && title.getBoundingClientRect().height < parseFloat(getComputedStyle(title).fontSize) * 2 };
         })()`);
         await h.shot("cdp-shots/brief-act-41-shipped-title.png");
         await actFixture(h, null);
         steps.push({
-            step: "41. F4: a shipped run whose report has an H1 is titled by that H1, and its tooltip is under 200 characters",
+            step: "41. F4: a shipped run is titled by its goal's first sentence, the name its page gives it, not by its report's H1, on one line and with a tooltip under 200 characters",
             ok:
                 f4ship?.title === ACT_SHIPPED_TITLE &&
                 ACT_CLOCK.test(f4ship.clock) &&
+                f4ship.oneLine &&
                 f4ship.tip.startsWith(ACT_SHIPPED_TITLE + "\n") &&
                 f4ship.tip.length < 200,
             detail: JSON.stringify(f4ship),
