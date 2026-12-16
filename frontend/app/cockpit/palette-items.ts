@@ -24,6 +24,7 @@ import { rowsWithChannel, type ProjectRow } from "@/app/view/agents/projectsstor
 import type { RunInfo } from "@/app/view/agents/runlineage";
 import { openSessionHit } from "@/app/view/agents/sessionsfind";
 import { resumeLaunchOpts } from "@/app/view/agents/sessionsruns";
+import { eventTime } from "@/app/view/agents/sessionstime";
 import {
     runFacts,
     runInfoFacts,
@@ -269,17 +270,22 @@ export function runRows(
     { model, close }: PaletteDeps
 ): PaletteItem[] {
     const labels = new Map((channels ?? []).map((c) => [c.oid, channelProjectLabel(c, projects)]));
+    const now = Date.now();
     return runs.map(({ channelId, run: r }) => {
         const info = infos[r.id];
         const title = projectRunTitle(r, info?.dag);
         const label = labels.get(channelId);
+        // the time leads: the meta column truncates at its end, so a long project name is cut and the time is not
+        const meta = [r.createdts > 0 ? eventTime(r.createdts, now) : "", label ? `#${label}` : ""]
+            .filter(Boolean)
+            .join(" · ");
         return {
             key: `run:${r.id}`,
             kind: "run" as const,
             search: title === r.goal ? title : `${title} ${r.goal}`,
             title,
             status: wordStatus(runWord(info != null ? runInfoFacts(info) : runFacts(r))),
-            meta: label ? `#${label}` : undefined,
+            meta: meta || undefined,
             verb: "Open",
             echo: "Opens the run in Hub",
             run: () => {

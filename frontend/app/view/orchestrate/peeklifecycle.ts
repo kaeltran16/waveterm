@@ -4,7 +4,8 @@
 // Pure: the Lifecycle rows a DAG node's popup shows, one flat row per event, newest first. Title, tone, detail and
 // attention are the lifecycle rail's own projection, so the popup and the rail never describe one event differently.
 
-import { detailOf, eventTitle, eventTone, tsLabel } from "../agents/runtimeline";
+import { detailOf, eventTitle, eventTone } from "../agents/runtimeline";
+import { eventTime } from "../agents/sessionstime";
 import { ATTENTION_KINDS, FINAL_FAILED_BLOCK, taskIdOf } from "./timelinefilter";
 import { eventDetail, snippetOf } from "./timelinegroups";
 
@@ -23,10 +24,10 @@ export type LifecycleRow = {
 const FINAL_STAGE_KINDS = new Set(["final-step", "final-ended", "final-rerun", "land-held", "landed"]);
 const VERIFIER_ROLE = "verifier";
 
-function rowOf(e: RunEvent): LifecycleRow {
+function rowOf(e: RunEvent, now: number): LifecycleRow {
     return {
         id: e.id,
-        time: tsLabel(e.ts),
+        time: eventTime(e.ts, now),
         title: eventTitle(e),
         detail: eventDetail(e).text || snippetOf(e),
         tone: eventTone(e),
@@ -35,15 +36,15 @@ function rowOf(e: RunEvent): LifecycleRow {
 }
 
 // the run's log arrives newest first; the sort is stable, so events of one millisecond keep that order
-function lifecycleRows(events: RunEvent[], keep: (e: RunEvent) => boolean): LifecycleRow[] {
+function lifecycleRows(events: RunEvent[], keep: (e: RunEvent) => boolean, now: number): LifecycleRow[] {
     return events
         .filter(keep)
         .sort((a, b) => b.ts - a.ts)
-        .map(rowOf);
+        .map((e) => rowOf(e, now));
 }
 
-export function taskLifecycle(events: RunEvent[], taskId: string): LifecycleRow[] {
-    return lifecycleRows(events, (e) => taskIdOf(e) === taskId);
+export function taskLifecycle(events: RunEvent[], taskId: string, now: number): LifecycleRow[] {
+    return lifecycleRows(events, (e) => taskIdOf(e) === taskId, now);
 }
 
 // isFinalStageEvent: the stage's steps, its verifier's session, the dag blocking on its failure, and the land that
@@ -61,8 +62,8 @@ export function isFinalStageEvent(e: RunEvent): boolean {
     return e.kind === "dag-blocked" && detailOf<{ kind?: string }>(e)?.kind === FINAL_FAILED_BLOCK;
 }
 
-export function finalLifecycle(events: RunEvent[]): LifecycleRow[] {
-    return lifecycleRows(events, isFinalStageEvent);
+export function finalLifecycle(events: RunEvent[], now: number): LifecycleRow[] {
+    return lifecycleRows(events, isFinalStageEvent, now);
 }
 
 export function eventsCountText(n: number): string {

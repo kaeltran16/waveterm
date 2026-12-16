@@ -22,9 +22,9 @@ import { Radio, Terminal, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
+import { CLOCK_SECS_CHARS, datedChars, eventTimeSecs } from "./sessionstime";
 import {
     bufferedBy,
-    clockTime,
     monitorEventsSummary,
     monitorExpiresAt,
     monitorTimeLeft,
@@ -113,7 +113,7 @@ function OutputBody({ lines }: { lines: string[] | null }) {
     );
 }
 
-function EventsBody({ taskId, events }: { taskId: string; events: MonitorEvent[] }) {
+function EventsBody({ taskId, events, now }: { taskId: string; events: MonitorEvent[]; now: number }) {
     const { scrollRef, onScroll, atBottom, jumpToBottom } = useStickToBottom(events);
     // events only append, so an index is an event's id. One arriving while the peek is open enters as a card; keyed
     // on the task, so the events already there when the peek or the tab opens never cascade. Committed in a layout
@@ -124,6 +124,8 @@ function EventsBody({ taskId, events }: { taskId: string; events: MonitorEvent[]
     useLayoutEffect(() => {
         entranceRef.current = computeEntrances(entranceRef.current, taskId, ids).state;
     }, [events.length, taskId]);
+    const times = events.map((e) => (e.ts != null ? eventTimeSecs(e.ts, now) : ""));
+    const dated = datedChars(times, CLOCK_SECS_CHARS);
     return (
         <div className="relative border-t border-edge-mid bg-surface-code">
             {events.length === 0 ? (
@@ -147,9 +149,10 @@ function EventsBody({ taskId, events }: { taskId: string; events: MonitorEvent[]
                             >
                                 <span
                                     data-monitor-event-time
-                                    className="w-[62px] flex-none pt-[1px] text-[10.5px] text-muted"
+                                    style={dated != null ? { width: `${dated}ch` } : undefined}
+                                    className="w-[62px] flex-none pt-[1px] text-[10.5px] whitespace-nowrap text-muted"
                                 >
-                                    {e.ts != null ? clockTime(e.ts) : ""}
+                                    {times[i]}
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     {e.lines.map((line, j) => (
@@ -258,12 +261,12 @@ function MonitorPeekBody({ task, now }: { task: ShellTask; now: number }) {
                 <motion.div key={view} data-peek-view={view} variants={viewFade} initial="initial" animate="animate">
                     {view === "events" ? (
                         <>
-                            <EventsBody taskId={task.id} events={events} />
+                            <EventsBody taskId={task.id} events={events} now={now} />
                             <PeekFooter
                                 left={
                                     monitorEventsSummary(task, now) ??
                                     (task.startedTs != null
-                                        ? `watching since ${clockTime(task.startedTs)}`
+                                        ? `watching since ${eventTimeSecs(task.startedTs, now)}`
                                         : "watching")
                                 }
                             >
@@ -272,7 +275,7 @@ function MonitorPeekBody({ task, now }: { task: ShellTask; now: number }) {
                                 ) : expiresAt != null && timeLeft != null ? (
                                     <span
                                         data-monitor-expires
-                                        title={`expires ${clockTime(expiresAt)}`}
+                                        title={`expires ${eventTimeSecs(expiresAt, now)}`}
                                         className="flex-none"
                                     >
                                         {`expires in ${timeLeft}`}

@@ -862,6 +862,30 @@ async function paletteRunsAcrossProjects(h, ctx) {
                 stale.alert === `Couldn’t refresh the runs of #${tag}-a, so the ones listed may be out of date.`,
             { back, stale }
         );
+
+        // a run from an earlier day: its row names the date whole beside its project, as an age ("3d") would not
+        await releaseRunsRead(h);
+        const earlier = new Date(Date.now() - 3 * 86_400_000);
+        await fstWriteRun(h, b.runIds[0], (r) => ({ ...r, createdts: earlier.getTime() }));
+        await polishReload(h);
+        const clock = [earlier.getHours(), earlier.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+        const day = earlier.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        const year = earlier.getFullYear() === new Date().getFullYear() ? "" : ` ${earlier.getFullYear()}`;
+        const want = `${day}${year} ${clock} · #${tag}-b`;
+        await openPalette(h);
+        await h.ev(setInputExpr(PALETTE_INPUT, "r:"));
+        const dated = await paletteStateWhen(
+            h,
+            (s) => s.groups.filter((g) => g.label === "Runs").flatMap((g) => g.rows).some((r) => r.includes(`${tag}-middle`) && r.includes(want)),
+            8000
+        );
+        const row = dated?.groups.filter((g) => g.label === "Runs").flatMap((g) => g.rows).find((r) => r.includes(`${tag}-middle`));
+        await h.shot("cdp-shots/palette-actions-runs-dated.png");
+        rec(
+            "10. a run created on an earlier day shows its date whole beside its project",
+            row != null && row.includes(want),
+            { want, row: row ?? null }
+        );
     } catch (e) {
         rec("7. runs were made in two projects and listed", false, String(e?.message ?? e));
     } finally {

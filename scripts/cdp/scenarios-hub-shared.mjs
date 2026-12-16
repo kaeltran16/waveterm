@@ -146,7 +146,7 @@ export async function arrangeStoppedRun(h, ctx, label) {
         runtime: "claude",
         mode: "quick",
         deferstart: true,
-    }, { timeout: CREATE_TIMEOUT_MS });
+    });
     ctx.stoppedRunId = made.run.id;
     await fstWriteRun(h, ctx.stoppedRunId, (run) => ({
         ...run,

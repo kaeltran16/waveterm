@@ -60,7 +60,8 @@ import { fmtDuration } from "./runcompletion";
 import { ensureRunEvents, runEventsAtom } from "./runeventstore";
 import { roleRunId, stageLabel } from "./runlineage";
 import { openRunBeside } from "./runrailsections";
-import { eventText, tsLabel } from "./runtimeline";
+import { eventText } from "./runtimeline";
+import { datedChars, eventTime } from "./sessionstime";
 import type { TranscriptContext } from "./transcriptcontext";
 import { FinalVerdictCard } from "./wshcards-dag";
 import { useWshData, type WshDataState } from "./wshdata";
@@ -583,6 +584,9 @@ function WaitedFold({
     ]
         .filter(Boolean)
         .join(", ");
+    const now = Date.now();
+    const times = summary.events.map((e) => eventTime(e.ts, now));
+    const dated = datedChars(times);
     return (
         <div data-waited className={compact ? "mb-2" : "mb-3"}>
             <button
@@ -600,9 +604,14 @@ function WaitedFold({
             </button>
             {open && summary.events.length > 0 ? (
                 <EventBody compact={compact}>
-                    {summary.events.map((e) => (
+                    {summary.events.map((e, i) => (
                         <div key={e.id} data-waited-event className="flex gap-2.5">
-                            <span className="shrink-0 font-mono text-[11.5px] text-muted">{tsLabel(e.ts)}</span>
+                            <span
+                                style={dated != null ? { width: `${dated}ch` } : undefined}
+                                className="shrink-0 font-mono text-[11.5px] whitespace-nowrap text-muted"
+                            >
+                                {times[i]}
+                            </span>
                             <span className="min-w-0 [overflow-wrap:anywhere]">{eventText(e)}</span>
                         </div>
                     ))}

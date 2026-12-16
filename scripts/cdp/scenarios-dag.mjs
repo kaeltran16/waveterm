@@ -11,6 +11,7 @@ import {
     arrangeSheetDagRun,
     channelRuns,
     clickByText,
+    dayTime,
     deleteChannelWorkerBlocks,
     flatText,
     floorDetail,
@@ -25,6 +26,8 @@ import {
     polishWaitFor,
     seedDag,
     teardownFixtureRun,
+    timeText,
+    UNCUT_LIB,
     waitForDispatch,
     arrangeHeldRun,
     seedHeldRun,
@@ -1091,8 +1094,9 @@ const DAG_PEEK_CATALOG_MS = 30_000;
 const DAG_PEEK_FLIP_PX = 200;
 const DAG_PEEK_REFUSAL_KEY = "__dagPeekRefusal";
 // published as the engine's run:events (a run's events cannot be written through an RPC): [kind, detail, ms ago]
-const DAG_PEEK_T3_EVENTS = [
-    ["task-spawned", { taskid: "t-3", worktreems: 1200, setupms: 4000, spawnms: 300 }, 6 * 60_000],
+// t-3 was spawned at noon the day before, another day at any hour
+const dagPeekT3Events = (spawnedAt) => [
+    ["task-spawned", { taskid: "t-3", worktreems: 1200, setupms: 4000, spawnms: 300 }, Date.now() - spawnedAt],
     ["task-done", { taskid: "t-3" }, 3 * 60_000],
     ["task-verify-started", { taskid: "t-3" }, 3 * 60_000 - 1000],
     ["task-verify-failed", { taskid: "t-3", reason: "exit 1", detail: "FAIL\tfrontend/app/view/orchestrate\t0.4s" }, 2 * 60_000],
@@ -1175,8 +1179,10 @@ const DAG_PEEK_RAIL_STATE = `(() => {
         tasks: [...(rail?.querySelectorAll("[data-timeline-row]") ?? [])].map((r) => r.getAttribute("data-timeline-task") ?? ""),
     };
 })()`;
-// a popup's Lifecycle section: its count, each row's title and attention, and the type sizes of the first row with a detail
+// a popup's Lifecycle section: its count, each row's title, attention, time (and whether it is drawn whole) and where
+// its text starts, and the type sizes of the first row with a detail
 const dagPeekLifecycle = (sel) => `(() => {
+    ${UNCUT_LIB}
     const lc = ${dagPeekCard(sel)}?.querySelector("[data-dag-peek-lifecycle]");
     const rows = [...(lc?.querySelectorAll("[data-dag-peek-lifecycle-row]") ?? [])];
     const size = (el) => (el ? getComputedStyle(el).fontSize : null);
@@ -1188,6 +1194,8 @@ const dagPeekLifecycle = (sel) => `(() => {
         empty: (lc?.querySelector("[data-dag-peek-lifecycle-empty]")?.textContent ?? "").trim(),
         titles: rows.map((r) => (r.children[2]?.children[0]?.textContent ?? "").trim()),
         attention: rows.map((r) => r.getAttribute("data-dag-peek-lifecycle-row") === "attention"),
+        times: rows.map((r) => ({ text: r.children[0]?.textContent ?? "", whole: uncut(r.children[0]) })),
+        textLefts: [...new Set(rows.map((r) => Math.round(r.children[2]?.getBoundingClientRect().left)))],
         sizes: first ? { time: size(first[0]), title: size(first[2]?.children[0]), detail: size(first[2]?.children[1]) } : null,
     };
 })()`;
@@ -1908,7 +1916,8 @@ export const dagPeekScenario = {
 
         // n. t-3's popup carries its own lifecycle, newest first, and the rail follows the selection to Task · t-3
         await polishWaitFor(h, DAG_PEEK_RAIL_LIVE, 10000);
-        await dagPeekPublish(h, ctx, DAG_PEEK_T3_EVENTS);
+        const spawnedAt = dayTime(-1, 12, 0);
+        await dagPeekPublish(h, ctx, dagPeekT3Events(spawnedAt));
         const openedLc = await dagPeekOpen(h, t3, "t-3");
         await polishWaitFor(h, dagPeekLifecycleRows(t3, DAG_PEEK_T3_TITLES.length), 4000);
         await polishNap(400);
@@ -1958,6 +1967,16 @@ export const dagPeekScenario = {
                 railAll.pressed.length === 1 &&
                 railAll.pressed[0].startsWith("All"),
             { openedLc, lc, railTask, floor: floorDetail(read.floor), mutedText: read.mutedText, closedLc, railAll }
+        );
+        // the other four happened minutes ago, so near midnight they are dated too
+        rec(
+            "n2. t-3's event from the day before shows its date and clock whole, and every row's text starts on one line",
+            () =>
+                lc.times.length === DAG_PEEK_T3_TITLES.length &&
+                lc.times.at(-1).text === timeText(spawnedAt) &&
+                lc.times.every((t) => t.whole) &&
+                lc.textLefts.length === 1,
+            { want: timeText(spawnedAt), times: lc.times, textLefts: lc.textLefts }
         );
 
         await dagPeekFinishedTask(h, ctx, rec);

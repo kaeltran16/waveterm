@@ -90,14 +90,23 @@ function dropEnterUntilReleased() {
     });
 }
 
+// a held Enter clicks the focused button again on every auto-repeat; true for a repeat, which it stops
+export function dropHeldEnter(e: KeyboardEvent): boolean {
+    const held = e.key === "Enter" && e.repeat;
+    if (held) {
+        e.preventDefault();
+    }
+    return held;
+}
+
 // rows are buttons, so Enter picks one by itself
 function onListKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    // still held from opening the list
+    if (dropHeldEnter(e)) {
+        return;
+    }
     if (e.key === "Enter") {
-        if (e.repeat) {
-            e.preventDefault(); // still held from opening the list
-        } else {
-            dropEnterUntilReleased();
-        }
+        dropEnterUntilReleased();
         return;
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") {

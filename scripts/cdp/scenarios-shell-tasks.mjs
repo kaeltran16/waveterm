@@ -2,7 +2,16 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { APP_MOD, RAIL_VISIBLE_KEY, TREE_RAIL_FIXTURE, restoreLocalStorage, teardownFixtureRun } from "./scenarios-shared.mjs";
+import {
+    APP_MOD,
+    RAIL_VISIBLE_KEY,
+    TREE_RAIL_FIXTURE,
+    UNCUT_LIB,
+    dayTime,
+    restoreLocalStorage,
+    teardownFixtureRun,
+    timeText,
+} from "./scenarios-shared.mjs";
 import { closeTabs, makeTab, offIdleLine, pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
 
 // --- shell-tasks: an idle agent with a background shell task still running reads watching -----------
@@ -696,7 +705,8 @@ export const shellTasksScenario = {
 // --- monitor-tasks: Claude Code Monitor tasks beside shell tasks in the Agent tree, the peek and the card ----------
 // docs/superpowers/plans/2026-10-27-monitor-tasks.md, boards Main / PeekOutput / PeekEmpty. Two fixture agents idle
 // past the grace window: one with a shell task, two live monitors and three that ended (expired, stream ended,
-// TaskStop), which must not list; one with a persistent monitor. Only standing by keeps their cards on the grid.
+// TaskStop), which must not list; one with a persistent monitor. Only standing by keeps their cards on the grid. A third
+// agent's monitors were started the day before.
 const MONITOR_AGENT = { id: "fx-monitor-tasks", name: "monitor-tasks agent" };
 const MONITOR_PERSIST_AGENT = { id: "fx-monitor-persistent", name: "monitor-persistent agent" };
 const MIN = 60_000;
@@ -767,6 +777,32 @@ const MONITOR_PERSIST = {
         { ago: 3 * MIN, lines: ["build 813 queued"] },
     ],
 };
+const MONITOR_DATED_AGENT = { id: "fx-monitor-dated", name: "monitor-dated agent" };
+const MONITOR_DATED_TIMEOUT = 3 * 24 * 60 * MIN;
+// started at noon the day before and expiring two days out: both another day at any hour
+const datedMonitors = (startedAt, now) => [
+    {
+        id: "bmtdated",
+        description: "nightly build results",
+        command: "tail -f nightly.log",
+        startedAgo: now - startedAt,
+        timeoutMs: MONITOR_DATED_TIMEOUT,
+        events: [
+            { ago: now - startedAt, lines: ["PASS nightly 411"] },
+            { ago: 2 * MIN, lines: ["PASS nightly 412"] },
+        ],
+    },
+    {
+        id: "bmtdatedquiet",
+        description: "nightly build failures",
+        command: 'tail -f nightly.log | grep --line-buffered "FAIL"',
+        startedAgo: now - startedAt,
+        timeoutMs: MONITOR_DATED_TIMEOUT,
+        events: [],
+    },
+];
+// shelltaskpeek's times: the date comes with the clock for a time on another day, as near midnight a recent one is
+const MONITOR_TIME = /^([A-Z][a-z]{2} \d{1,2}( \d{4})? )?\d\d:\d\d:\d\d$/;
 const MONITOR_LIB = `
     // the agent row's fold chip for its task list, whatever kinds it holds
     const chip = (name) =>
@@ -877,8 +913,7 @@ function monitorEnd(m, transcript, now) {
     ];
 }
 
-function writeMonitorTranscript(cwd, name, shellTasks, monitors) {
-    const now = Date.now();
+function writeMonitorTranscript(cwd, name, shellTasks, monitors, now = Date.now()) {
     const transcript = join(cwd, `${name}.jsonl`);
     const records = [];
     for (const t of shellTasks) {
@@ -912,10 +947,19 @@ export const monitorTasksScenario = {
         try {
             ctx.transcript = writeMonitorTranscript(cwd, "monitor-tasks", [MONITOR_SHELL], MONITORS);
             const persistTranscript = writeMonitorTranscript(cwd, "monitor-persistent", [], [MONITOR_PERSIST]);
+            const datedNow = Date.now();
+            ctx.datedStart = dayTime(-1, 12, 0);
+            const datedTranscript = writeMonitorTranscript(
+                cwd,
+                "monitor-dated",
+                [],
+                datedMonitors(ctx.datedStart, datedNow),
+                datedNow
+            );
             // a real block with no controller per agent: the Agent surface mounts the focused agent's terminal, and a
             // made-up block reads failed to start
             const blockIds = {};
-            for (const a of [MONITOR_AGENT, MONITOR_PERSIST_AGENT]) {
+            for (const a of [MONITOR_AGENT, MONITOR_PERSIST_AGENT, MONITOR_DATED_AGENT]) {
                 blockIds[a.id] = (await makeTab(h, ctx, { label: `verify-${a.id}`, blockMeta: { view: "term", controller: null } })).blockId;
             }
             const now = Date.now();
@@ -940,6 +984,7 @@ export const monitorTasksScenario = {
                     [
                         agent(MONITOR_AGENT, ctx.transcript, "watch final-verify and stand by"),
                         agent(MONITOR_PERSIST_AGENT, persistTranscript, "watch the CI queue"),
+                        agent(MONITOR_DATED_AGENT, datedTranscript, "watch the nightly build"),
                     ],
                     null,
                     2
@@ -1182,11 +1227,11 @@ export const monitorTasksScenario = {
                 events.events.selected === "true" &&
                 events.events.text === `Events ${evMon.events.length}` &&
                 events.eventTimes.length === evMon.events.length &&
-                events.eventTimes.every((t) => /^\d\d:\d\d:\d\d$/.test(t)) &&
+                events.eventTimes.every((t) => MONITOR_TIME.test(t)) &&
                 evMon.events.every((e) => e.lines.every((l) => events.text.includes(l))) &&
                 events.footer.startsWith(`${evMon.events.length} events ·`) &&
                 /^expires in \d+m$/.test(events.expires?.text ?? "") &&
-                /^expires \d\d:\d\d:\d\d$/.test(events.expires?.title ?? ""),
+                MONITOR_TIME.test((events.expires?.title ?? "").replace(/^expires /, "")),
             JSON.stringify(events)
         );
 
@@ -1236,6 +1281,55 @@ export const monitorTasksScenario = {
             JSON.stringify(shell)
         );
         await closePeek(MONITOR_SHELL.id);
+
+        // 8. Started the day before: the row's expiry, the peek's events, its expiry and watching since name their day
+        const started = `${timeText(ctx.datedStart)}:00`;
+        const expiry = `expires ${timeText(ctx.datedStart + MONITOR_DATED_TIMEOUT)}:00`;
+        const rowExpiry = await h.ev(`(async () => {
+            ${SHELL_LIB}
+            ${MONITOR_LIB}
+            await until(() => left("bmtdated") != null);
+            return left("bmtdated")?.getAttribute("title") ?? null;
+        })()`);
+        const drawn = (id) =>
+            h.ev(`(async () => {
+                ${SHELL_LIB}
+                ${UNCUT_LIB}
+                const p = peek();
+                const rows = [...(p?.querySelectorAll("[data-monitor-event]") ?? [])];
+                return {
+                    id: p?.getAttribute("data-shell-task-peek") === ${JSON.stringify(id)},
+                    times: rows.map((r) => ({ text: text(r.firstElementChild), whole: uncut(r.firstElementChild) })),
+                    textLefts: [...new Set(rows.map((r) => Math.round(r.lastElementChild.getBoundingClientRect().left)))],
+                    footer: text(p?.querySelector("[data-peek-footer]")?.firstElementChild),
+                    footerWhole: uncut(p?.querySelector("[data-peek-footer]")?.firstElementChild),
+                };
+            })()`);
+        await clickRow("bmtdated");
+        const datedPeek = await peekState("bmtdated", "PASS nightly 412");
+        const datedDrawn = await drawn("bmtdated");
+        await h.shot("cdp-shots/monitor-tasks-8.png");
+        await closePeek("bmtdated");
+        await clickRow("bmtdatedquiet");
+        await peekState("bmtdatedquiet", "No events yet.");
+        const quietDrawn = await drawn("bmtdatedquiet");
+        await h.shot("cdp-shots/monitor-tasks-8-quiet.png");
+        await closePeek("bmtdatedquiet");
+        rec(
+            "8. Started the day before: the row's and the peek's expiry, the first event and watching since show their date and clock whole, and both events' text starts on one line",
+            rowExpiry === expiry &&
+                datedPeek?.expires?.title === expiry &&
+                datedDrawn.id &&
+                datedDrawn.times.length === 2 &&
+                datedDrawn.times[0].text === started &&
+                MONITOR_TIME.test(datedDrawn.times[1].text) &&
+                datedDrawn.times.every((t) => t.whole) &&
+                datedDrawn.textLefts.length === 1 &&
+                quietDrawn.id &&
+                quietDrawn.footer === `watching since ${started}` &&
+                quietDrawn.footerWhole,
+            JSON.stringify({ started, expiry, rowExpiry, peekExpiry: datedPeek?.expires, datedDrawn, quietDrawn })
+        );
 
         return steps;
     },

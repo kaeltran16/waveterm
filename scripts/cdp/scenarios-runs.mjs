@@ -805,8 +805,6 @@ export const autonomousRuns = {
 const RSD_PROJECT = "verify-run-sheet-designing";
 const RSD_GOAL = "verify run-sheet-designing: ask nothing, make no changes, stop";
 const RSD_TOPIC = "verify-run-sheet-designing";
-// Design first spawns the session before CreateRun returns, and the route may resolve against a cold catalog
-const RSD_CREATE_RPC = { timeout: 120_000 };
 // the attach starts the lead before it replies
 const RSD_ATTACH_WAIT_MS = 120_000;
 const RSD_STATE = "__runSheetDesigning";
@@ -847,11 +845,14 @@ const rsdRun = async (h, ctx, runId) => (await channelRuns(h, ctx.channelId)).fi
 
 // a Design first run and the session it waits on: the session's block, its tab, and the run's workspace
 async function rsdCreate(h, ctx, workspaceId, kind) {
-    const created = await h.rpc(
-        "createrun",
-        { channelid: ctx.channelId, workspaceid: workspaceId, goal: RSD_GOAL, runtime: "claude", mode: "orchestrator", designfirst: kind },
-        RSD_CREATE_RPC
-    );
+    const created = await h.rpc("createrun", {
+        channelid: ctx.channelId,
+        workspaceid: workspaceId,
+        goal: RSD_GOAL,
+        runtime: "claude",
+        mode: "orchestrator",
+        designfirst: kind,
+    });
     const runId = created?.run?.id;
     if (!runId) throw new Error(`createrun (${kind}) returned no run`);
     const blockId = (await rsdRun(h, ctx, runId))?.design?.blockid;

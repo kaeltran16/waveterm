@@ -41,10 +41,10 @@ import {
     type LaneState,
 } from "./runrail";
 import { SEG_FILL } from "./runstrip";
-import { tsLabel } from "./runtimeline";
 import { useRunUsage } from "./runtokenstore";
 import { estimateText, summarizeUsage, tokensText, type UsageSummary } from "./runusage";
 import { SectionLabel, SubLabel } from "./sectionlabel";
+import { datedChars, eventTime } from "./sessionstime";
 import { runInfoFacts, runWord, type WordTone } from "./statuswords";
 import type { RunView } from "./workspacemodel";
 import { openBeside } from "./workspacestore";
@@ -413,17 +413,32 @@ function Lanes({ model, run, leadAsks }: { model: AgentsViewModel; run: RunInfo;
     );
 }
 
-// one row of a run's activity: when, then what happened
-export function ActivityRow({ ts, text, className }: { ts: number; text: string; className?: string }) {
+// one row of a run's activity: when, then what happened. dated is its list's datedChars
+export function ActivityRow({
+    time,
+    dated,
+    text,
+    className,
+}: {
+    time: string;
+    dated: number | null;
+    text: string;
+    className?: string;
+}) {
     return (
         <div className={cn("flex gap-[9px] font-mono text-[11px] leading-[1.45] text-secondary", className)}>
-            <span className="flex-none text-muted">{tsLabel(ts)}</span>
+            <span
+                style={dated != null ? { width: `${dated}ch` } : undefined}
+                className="flex-none whitespace-nowrap text-muted"
+            >
+                {time}
+            </span>
             <span className="min-w-0">{text}</span>
         </div>
     );
 }
 
-function Activity({ model, run }: { model: AgentsViewModel; run: RunInfo }) {
+function Activity({ model, run, now }: { model: AgentsViewModel; run: RunInfo; now: number }) {
     const events = useRunEvents(run.runId, run.channelId);
     const [open, setOpen] = useState(false);
     const log = runLog(events, ACTIVITY_MAX);
@@ -434,7 +449,10 @@ function Activity({ model, run }: { model: AgentsViewModel; run: RunInfo }) {
     // above it
     const [newest, ...older] = log;
     const more = older.length;
-    const row = (l: (typeof log)[number]) => <ActivityRow key={l.id} ts={l.ts} text={l.text} />;
+    const dated = datedChars((open ? log : log.slice(0, 1)).map((l) => eventTime(l.ts, now)));
+    const row = (l: (typeof log)[number]) => (
+        <ActivityRow key={l.id} time={eventTime(l.ts, now)} dated={dated} text={l.text} />
+    );
     return (
         <div className="flex flex-col gap-[5px] border-t border-edge-faint pt-[10px]">
             <div className="flex items-center gap-[4px]">
@@ -566,7 +584,7 @@ export function RunSection({ model, run, asks }: { model: AgentsViewModel; run: 
                     </Reveal>
                 ))}
             </AnimatePresence>
-            <Activity model={model} run={run} />
+            <Activity model={model} run={run} now={now} />
         </div>
     );
 }

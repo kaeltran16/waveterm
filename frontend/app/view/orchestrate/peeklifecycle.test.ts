@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { tsLabel } from "../agents/runtimeline";
 import { eventsCountText, finalLifecycle, isFinalStageEvent, taskLifecycle } from "./peeklifecycle";
 
 function ev(kind: string, detail: Record<string, unknown> | undefined, ts: number): RunEvent {
@@ -18,6 +17,7 @@ function ev(kind: string, detail: Record<string, unknown> | undefined, ts: numbe
 
 const MIN = 60_000;
 const T0 = new Date(2026, 9, 20, 15, 46).getTime();
+const NOW = new Date(2026, 9, 20, 18, 0).getTime();
 
 describe("taskLifecycle", () => {
     const events = [
@@ -31,7 +31,7 @@ describe("taskLifecycle", () => {
     ];
 
     it("keeps only the task's own events, newest first", () => {
-        expect(taskLifecycle(events, "t-3").map((r) => r.title)).toEqual([
+        expect(taskLifecycle(events, "t-3", NOW).map((r) => r.title)).toEqual([
             "Task failed",
             "Verify failed",
             "Verify started",
@@ -41,29 +41,36 @@ describe("taskLifecycle", () => {
     });
 
     it("orders by time whatever order the log arrives in", () => {
-        expect(taskLifecycle([...events].reverse(), "t-3").map((r) => r.id)).toEqual(
-            taskLifecycle(events, "t-3").map((r) => r.id)
+        expect(taskLifecycle([...events].reverse(), "t-3", NOW).map((r) => r.id)).toEqual(
+            taskLifecycle(events, "t-3", NOW).map((r) => r.id)
         );
     });
 
     it("marks attention kinds, and only those", () => {
-        expect(taskLifecycle(events, "t-3").map((r) => r.attention)).toEqual([true, true, false, false, false]);
+        expect(taskLifecycle(events, "t-3", NOW).map((r) => r.attention)).toEqual([true, true, false, false, false]);
     });
 
     it("gives each row its time, the rail's tone and its detail in words", () => {
-        const [, verifyFailed] = taskLifecycle(events, "t-3");
-        expect(verifyFailed.time).toBe(tsLabel(T0 + 7 * MIN));
+        const [, verifyFailed] = taskLifecycle(events, "t-3", NOW);
+        expect(verifyFailed.time).toBe("15:53");
         expect(verifyFailed.tone).toBe("text-warning");
         // the failing line, not the whole Verify output: that is the popup's Verify section
         expect(verifyFailed.detail).toBe("FAIL pkg/x 0.4s");
     });
 
+    it.each([
+        ["yesterday", new Date(2026, 9, 19, 23, 5), "Oct 19 23:05"],
+        ["another year", new Date(2025, 9, 20, 9, 5), "Oct 20 2025 09:05"],
+    ])("a row from %s names its day", (_, at, want) => {
+        expect(taskLifecycle([ev("task-done", { taskid: "t-3" }, at.getTime())], "t-3", NOW)[0].time).toBe(want);
+    });
+
     it("says which attempt failed and why", () => {
-        expect(taskLifecycle(events, "t-3")[0].detail).toBe("attempt 1 · test-failed");
+        expect(taskLifecycle(events, "t-3", NOW)[0].detail).toBe("attempt 1 · test-failed");
     });
 
     it("is empty for a task with no events yet", () => {
-        expect(taskLifecycle(events, "t-9")).toEqual([]);
+        expect(taskLifecycle(events, "t-9", NOW)).toEqual([]);
     });
 });
 
@@ -82,7 +89,7 @@ describe("finalLifecycle", () => {
     ];
 
     it("keeps the final stage's own run-level events, newest first", () => {
-        expect(finalLifecycle(events).map((r) => r.title)).toEqual([
+        expect(finalLifecycle(events, NOW).map((r) => r.title)).toEqual([
             "Run landed",
             "Land held",
             "Final stage unverified",
@@ -94,13 +101,13 @@ describe("finalLifecycle", () => {
     });
 
     it("tones a final step by its outcome", () => {
-        const rows = finalLifecycle(events);
+        const rows = finalLifecycle(events, NOW);
         expect(rows.find((r) => r.title === "Final Check passed")?.tone).toBe("text-success");
         expect(rows.find((r) => r.title === "Final Verify failed")?.tone).toBe("text-warning");
     });
 
     it("says what each row means in words", () => {
-        const byTitle = new Map(finalLifecycle(events).map((r) => [r.title, r.detail]));
+        const byTitle = new Map(finalLifecycle(events, NOW).map((r) => [r.title, r.detail]));
         expect(byTitle.get("Final Verify failed")).toBe("round 1 · 38.0s");
         expect(byTitle.get("Land held")).toBe("the base has uncommitted changes");
         expect(byTitle.get("Final stage unverified")).toBe("round 1");
@@ -110,12 +117,12 @@ describe("finalLifecycle", () => {
 
     it("lists a rerun with the stage's own events", () => {
         const rerun = [...events, ev("final-rerun", { round: 1 }, T0 + 7 * MIN)];
-        expect(finalLifecycle(rerun)[0]).toMatchObject({ title: "Final stage rerun", tone: "text-muted" });
+        expect(finalLifecycle(rerun, NOW)[0]).toMatchObject({ title: "Final stage rerun", tone: "text-muted" });
         expect(isFinalStageEvent(ev("final-rerun", { round: 1 }, 1))).toBe(true);
     });
 
     it("is empty while the stage has not run", () => {
-        expect(finalLifecycle(events.slice(0, 2))).toEqual([]);
+        expect(finalLifecycle(events.slice(0, 2), NOW)).toEqual([]);
     });
 });
 
