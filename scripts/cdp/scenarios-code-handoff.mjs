@@ -530,6 +530,32 @@ export const codeHandoff = {
             JSON.stringify({ heldCount, countAgain, heldReview, heldAgent })
         );
 
+        // the close gives the focus back to the button that opened the list, so the repeats land on it again
+        const holdEnterToClose = async (button, name) => {
+            const open = `${button}?.parentElement?.querySelector(":scope > .fixed") != null`;
+            await caretInEditor(h);
+            await h.ev(`${button}?.focus()`);
+            await press(h, "Enter");
+            const first = await onlyOpen(name);
+            const toButton = await tabTo(button, SHIFT);
+            const openBefore = await h.ev(open);
+            const samples = [];
+            await press(h, "Enter", { repeats: 5, onDown: async () => samples.push(await h.ev(open)) });
+            await h.shot(`cdp-shots/code-handoff-held-enter-closes-${name}.png`);
+            const after = await onlyOpen("");
+            await closeLeftovers();
+            const ok =
+                first.lists === name && first.focus === "first" && toButton && openBefore === true && samples.length === 6 && samples.every((o) => o === false) && after.lists === "" && after.unsaved === false && after.sentTo === "";
+            return { ok, first, toButton, openBefore, samples, after };
+        };
+        const closedReview = await holdEnterToClose(REVIEW_SEND, "review");
+        const closedAgent = await holdEnterToClose(SEND, "agent");
+        rec(
+            "holding Enter on the button of an open agent list closes the list once and it stays closed, with nothing sent",
+            closedReview.ok && closedAgent.ok,
+            JSON.stringify({ closedReview, closedAgent })
+        );
+
         await clickOn(h, SEND);
         const walk = [(await handoffState(h))?.focus];
         for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {

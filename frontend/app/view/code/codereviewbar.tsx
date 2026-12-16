@@ -170,6 +170,7 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
                     type="button"
                     data-code-review-send
                     title="Send the review (Alt+Shift+M)"
+                    onKeyDown={dropHeldEnter} // closing the list puts the focus back here, so a held Enter would reopen it
                     onClick={() => {
                         setError(null);
                         setOpenList(open ? null : "send");

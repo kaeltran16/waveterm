@@ -24,7 +24,7 @@ import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import { Check, Copy, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { AgentPicker } from "./codeagentpicker";
+import { AgentPicker, dropHeldEnter } from "./codeagentpicker";
 import { codeBlameOnAtom, toggleBlame } from "./codeblamestore";
 import { isMarkdownPath } from "./codeclassify";
 import { handoffLine, handoffProjectName, liveAgentsForProject } from "./codehandoff";
@@ -235,6 +235,7 @@ function SendToAgent({ model, path, projectName }: { model: AgentsViewModel; pat
                 type="button"
                 data-code-send-to-agent
                 title={status?.label}
+                onKeyDown={dropHeldEnter} // closing the list puts the focus back here, so a held Enter would reopen it
                 onClick={() => setOpenList(open ? null : "agent")}
                 className={cn(
                     "flex max-w-[280px] cursor-pointer items-center gap-1 rounded-[6px] border border-border px-2 py-[3px] text-[11px]",
