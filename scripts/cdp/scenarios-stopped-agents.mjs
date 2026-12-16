@@ -252,8 +252,9 @@ async function cancelStopped(h, ctx) {
     const keptBefore = (await workspace()).includes(tabId);
     await h.shot(SHOT(2, "before-cancel"));
     const clicked = await clickWay(h, "[data-workspace-run-stopped]", "cancel");
-    // cancelling always asks first; the button's text ends in its key hint
-    const confirm = `[...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim().startsWith("Cancel run"))`;
+    // cancelling always asks first; the button's text ends in its key hint. The run page's own head offers Cancel run
+    // too, which is not the confirm
+    const confirm = `[...document.querySelectorAll('[role="dialog"] button:not([data-workspace-run-cancel])')].findLast((b) => b.textContent.trim().startsWith("Cancel run"))`;
     const asked = await polishWaitFor(h, `${confirm} != null`, SAYS_MS);
     await h.ev(`${confirm}?.click()`);
     const status = await until(async () => ((await getRun(h, run)).status === "cancelled" ? "cancelled" : null), SAYS_MS);

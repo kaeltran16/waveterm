@@ -388,6 +388,14 @@ describe("initiativeOverview: header", () => {
 
     it.each<[string, Record<string, OverviewRunRead>, AgentVM[], string]>([
         ["one run", { r1: read(run("r1")) }, [], "1 run working"],
+        // Hub's live rule: a run quiet for a week leaves the count, unless it waits on you
+        ["a run quiet for eight days", { r1: read(run("r1", { createdts: NOW - 8 * 24 * 60 * MIN })) }, [], ""],
+        [
+            "a quiet run that waits on you",
+            { r1: read(run("r1", { createdts: NOW - 8 * 24 * 60 * MIN }), { wait: yours("r1") }) },
+            [],
+            "1 run working",
+        ],
         ["one agent", {}, [agent("w1", "working")], "1 agent working"],
         ["nothing", {}, [], ""],
     ])("live line: %s", (_, runs, agents, live) => {

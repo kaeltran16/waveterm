@@ -11,6 +11,7 @@ import { atoms, getApi } from "@/app/store/global";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import type { InitiativeOverview, WaitCard } from "@/app/view/agents/initiativeoverviewmodel";
 import { projectListAtom } from "@/app/view/agents/projectsstore";
+import { chunkCount } from "@/app/view/agents/statuswords";
 import { HUB_PANE, tabKey, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import { Header, useOverview } from "@/app/view/agents/workspaceoverview";
 import { closeWorkspaceTab, updateWorkspaceTab } from "@/app/view/agents/workspacestore";
@@ -91,7 +92,11 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
         onOpenRun: (runId) => openHubTab({ kind: "run", runId, view: "activity" }),
         onOpenAgent: (tabId) => fireAndForget(() => openTarget(model, { kind: "agent", tabId })),
     };
-    const done = effort.chunks.filter((c) => c.status === "done").length;
+    const plan = chunkCount({
+        done: effort.chunks.filter((c) => c.status === "done").length,
+        total: effort.chunks.length,
+        chunks: effort.chunks,
+    });
     return (
         <div
             data-hub-initiative={effort.oid}
@@ -123,7 +128,7 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
                     effortId={effort.oid}
                     view={view}
                     newCount={timeline.newCount}
-                    plan={`${done}/${effort.chunks.length}`}
+                    plan={`${plan.done}/${plan.total}`}
                     onPick={(next) => updateWorkspaceTab(HUB_PANE, key, { view: next })}
                 />
                 <ViewSwap swapKey={view} className="flex flex-none flex-col">

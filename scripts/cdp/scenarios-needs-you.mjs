@@ -8,12 +8,33 @@
 // Steps: permission, dialog (both move on at the agent's next report), trust, blocked chunk, kickoff, a failed final
 // stage its lead is on, the same once the lead sat idle for five minutes, a working agent off the Idle line, and an agent
 // and a chunk opened from the avatar's panel.
+//
+// Then one state on every surface (10-16): a planning run, a failed final stage its lead has, a lead wrapping up and a
+// held land, each a held run on real records (no session ever starts), with a fixture lead; an agent at a permission
+// prompt and one on your turn. Each is read on Hub's row and tray, the Cockpit's tile and badges, the tree, the header,
+// the run's page and Ctrl+P, and a step that fails names each surface whose word or count differs.
+//
+// Then live (17-19), a real claude on haiku in temp folders: asked to run a command, allowed, then refused; and one
+// started in an untrusted folder, whose tab is closed. The first is started the way Arc starts a worker, so Arc trusts
+// its folder (EnsureClaudeDirTrusted writes ~/.claude.json, as every run's worker does); the untrusted folder is never
+// trusted, which the step reads back from that file without writing it.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentPage, closeTabs, focusAgent, makeLiveAgent, makeTab, publishStatus } from "./agent-page-fixtures.mjs";
-import { polishWaitFor } from "./scenarios-shared.mjs";
+import {
+    arrangeHeldRun,
+    closeWaitingTray,
+    fstWriteRun,
+    git,
+    openAddressExpr,
+    openWaitingTray,
+    polishWaitFor,
+    seedHeldRun,
+    teardownHeldRuns,
+    waveService,
+} from "./scenarios-shared.mjs";
 
 const NAME = "needs-you";
 const WAIT_MS = 10_000;
@@ -31,6 +52,8 @@ const DAG = "5b1d7c40-2e3f-4a5b-8c6d-7e8f9a0b1c03";
 const FINAL_TEXT = "The final stage failed on the merged result: needs-you step 2";
 const EFFORT_TITLE = "Needs you fixture";
 const CHUNK = "needs a go-ahead";
+// a chunk left out of the plan, so the Plan switch counts 0/2 and not 0/3 (chunkCount)
+const SKIPPED = "left out";
 const KICKOFF_Q = "Where should the needs-you fixture land?";
 const TRUST_TEXT = "Claude asks whether you trust this folder";
 
@@ -230,14 +253,16 @@ async function chunkStep(h, ctx, rec) {
     await openRow(h, CHUNK);
     const landed = await onHubInitiative(h, ctx.effortId);
     const hub = await hubInitiative(h);
+    const plan = await readUntil(h, `flat(document.querySelector('[data-hub-initiative-switch="plan"]'))`, (t) => /^Plan ?0\/2$/.test(t ?? ""), WAIT_MS);
     await h.shot(`cdp-shots/${NAME}-4-chunk-open.png`);
     rec(
-        "4. blocked chunk: it counts on Hub's badge, is a blocked row of Ctrl+P, and opens its initiative's Plan at the chunk",
+        "4. blocked chunk: it counts on Hub's badge, is a blocked row of Ctrl+P, and opens its initiative's Plan at the chunk; the Plan switch leaves the skipped chunk out of its count",
         agree(needs, plus(base, { hub: 1 })) &&
             needs.row?.includes("blocked") &&
             landed &&
-            same(hub, { effort: ctx.effortId, view: "plan", open: 2 }),
-        JSON.stringify({ base, needs, landed, hub })
+            same(hub, { effort: ctx.effortId, view: "plan", open: 2 }) &&
+            /^Plan ?0\/2$/.test(plan ?? ""),
+        JSON.stringify({ base, needs, landed, hub, plan })
     );
 }
 
@@ -458,20 +483,424 @@ async function avatarStep(h, ctx, rec) {
     );
 }
 
+// --- one state, read on every surface: each seeded once, on real records, and read where it shows ---
+
+// a held run's next poll, Hub's briefing refresh and the tile's run load
+const SURFACE_MS = 15_000;
+const START_RPC = { timeout: 60_000 };
+
+// what each surface says of one target, as a page expression: a word, or null where it does not show it
+const HUB_ROW = (text) => `(() => {
+    const region = document.querySelector('[data-jarvis-brief-region="sessions"]');
+    const row = [...(region?.querySelectorAll('[data-jarvis-brief-row="session"]') ?? [])].find((r) => flat(r).includes(${JSON.stringify(text)}));
+    return row == null ? null : flat(row.querySelector("[data-jarvis-run-state]"));
+})()`;
+const TRAY_ROW = (text) => `(() => {
+    const row = [...document.querySelectorAll('[data-jarvis-waiting-tray] [data-jarvis-brief-row="queue"]')].find((r) => flat(r.querySelector("[data-jarvis-queue-title]")).includes(${JSON.stringify(text)}) || flat(r).includes(${JSON.stringify(text)}));
+    return row == null ? null : flat(row.querySelector("[data-jarvis-queue-kind]"));
+})()`;
+const TILE = (id) => `(() => {
+    const tile = document.querySelector('[data-cockpit-thumb="${id}"]');
+    if (tile == null) return null;
+    const lead = [...tile.querySelectorAll("[data-lead-text]")].find((e) => e.checkVisibility());
+    return [flat(tile.querySelector("[data-state-chip]")), flat(lead)].filter(Boolean).join(" | ");
+})()`;
+const TREE_ROW = (id) => `(() => {
+    const row = document.querySelector('[data-agent-tree] [data-tree-agent="${id}"]');
+    if (row == null) return null;
+    const line = row.querySelector("[data-tree-run-line]");
+    if (line != null) return flat(line);
+    // a plain agent's row says asking in words, and every standing by its dot
+    const word = [...row.querySelectorAll("span")].map(flat).find((t) => /^(asking|your turn|working|watching|idle)$/.test(t));
+    return [word, "dot:" + (row.querySelector("[data-status-dot]")?.dataset.statusDot ?? "none")].filter(Boolean).join(" ");
+})()`;
+const HEADER = `(() => {
+    const head = document.querySelector("[data-agent-header]");
+    if (head == null) return null;
+    const asks = head.querySelector("[data-header-run-asks]");
+    return [flat(head.querySelector("[data-agent-state-pill]")), asks == null ? "" : "asks " + flat(asks)].filter(Boolean).join(" | ");
+})()`;
+const RUN_PAGE = (runId) => `(() => {
+    const page = document.querySelector('[data-workspace-run="${runId}"]');
+    return page == null ? null : flat(page.querySelector("[data-workspace-run-state]"));
+})()`;
+
+// polls read until match passes or ms runs out, and returns the last read
+async function readUntil(h, read, match, ms = SURFACE_MS) {
+    let got = null;
+    for (const end = Date.now() + ms; ; ) {
+        got = await h.ev(`(() => { const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim(); return ${read}; })()`).catch(() => null);
+        if (match(got) || Date.now() > end) return got;
+        await new Promise((r) => setTimeout(r, 250));
+    }
+}
+
+// want: null is "does not show it", a string is a word the read holds (case aside), a list is every word it holds
+const holds = (want) => (got) => {
+    if (want === null) return got == null || got === "";
+    const words = Array.isArray(want) ? want : [want];
+    return got != null && words.every((w) => got.toLowerCase().includes(w.toLowerCase()));
+};
+
+// reads every surface the target shows on, each until it says what is wanted or its time runs out. { got, differs }:
+// differs names each surface whose word or count is not the one wanted
+async function readSurfaces(h, ctx, target, want, shot) {
+    const got = {};
+    const check = async (name, read) => {
+        if (!(name in want)) return;
+        got[name] = await readUntil(h, read, holds(want[name]));
+    };
+    await h.goto("jarvis");
+    await check("hubRow", HUB_ROW(target.title));
+    if ("tray" in want) {
+        await openWaitingTray(h).catch(() => {});
+        await check("tray", TRAY_ROW(target.title));
+        await h.shot(`${shot}-hub.png`);
+        await closeWaitingTray(h).catch(() => {});
+    }
+    const badges = plus(ctx.base, want.badges ?? {});
+    got.badges = await readUntil(h, BADGES, (b) => same(b, badges));
+    await h.goto("cockpit");
+    await check("tile", TILE(target.tabId));
+    await h.shot(`${shot}-cockpit.png`);
+    await focusAgent(h, target.tabId);
+    await check("tree", TREE_ROW(target.tabId));
+    await check("header", HEADER);
+    await h.shot(`${shot}-agent.png`);
+    if (target.runId != null) {
+        await h.ev(openAddressExpr(`run:${target.runId}`));
+        await check("runPage", RUN_PAGE(target.runId));
+        await h.shot(`${shot}-run.png`);
+    }
+    await openNeeds(h);
+    const rows = await h.ev(ROWS);
+    const tab = await h.ev(`document.querySelector('[data-palette-scope="needs"]')?.textContent ?? ""`);
+    got.palette = rows.find((r) => r.includes(target.title)) ?? null;
+    got.paletteCount = Number(/\d+$/.exec(tab)?.[0] ?? 0);
+    await h.shot(`${shot}-palette.png`);
+    await closePalette(h);
+    const differs = Object.keys(want)
+        .filter((name) => name !== "badges" && !holds(want[name])(got[name]))
+        .map((name) => `${name}: says ${JSON.stringify(got[name])}, wants ${JSON.stringify(want[name])}`);
+    if (!same(got.badges, badges)) differs.push(`badges: count ${JSON.stringify(got.badges)}, want ${JSON.stringify(badges)}`);
+    if (got.paletteCount !== badges.cockpit + badges.hub) differs.push(`palette: counts ${got.paletteCount}, the badges ${badges.cockpit + badges.hub}`);
+    if (!holds(want.palette ?? null)(got.palette)) differs.push(`palette: lists ${JSON.stringify(got.palette)}, wants ${JSON.stringify(want.palette ?? null)}`);
+    return { got, differs: [...new Set(differs)] };
+}
+
+// a held run (an unborn repo, so no session ever starts) whose records say state, and a lead tab the window reads as
+// its lead
+async function heldRun(h, ctx, key, seed) {
+    const title = `needs-you ${key} ${ctx.tag}`;
+    let run;
+    if (seed.plan === false) {
+        const cwd = mkdtempSync(join(tmpdir(), `verify-held-${key}-`));
+        run = { key, title, cwd, children: {} };
+        (ctx.held ??= []).push(run);
+        git(cwd, "init", "-q", "--initial-branch=main");
+        const ws = (await h.rpc("workspacelist", null))[0].workspacedata.oid;
+        run.channelId = (await h.rpc("createchannel", { name: `verify-held-${key}`, projectpath: cwd }, START_RPC)).oid;
+        const made = await h.rpc("createrun", { channelid: run.channelId, workspaceid: ws, goal: title, runtime: "claude", mode: "orchestrator", deferstart: true });
+        run.runId = made.run.id;
+    } else {
+        run = await arrangeHeldRun(h, ctx, { key, title, tasks: [{ id: "t-1", label: "one task" }] });
+        await seedHeldRun(h, run, { "t-1": { state: "done", merged: true } }, seed.dag);
+    }
+    if (seed.run) await fstWriteRun(h, run.runId, (r) => ({ ...r, ...seed.run }));
+    const lead = await makeLiveAgent(h, ctx, ctx.name(`lead-${key}`), { "jarvis:runoref": `run:${run.runId}` });
+    return { title, runId: run.runId, tabId: lead.tabId };
+}
+
+const LAND_HELD = { state: "held", reason: "main moved under the run's branch" };
+const CROSS_TOOLKEY = `${NAME}-cross`;
+
+// the six states and what each surface says of them; a surface left out does not show that kind of thing. The badges
+// are read against all six at once (CROSS_BADGES)
+const CROSS = [
+    {
+        key: "planning",
+        make: (h, ctx) => heldRun(h, ctx, "planning", { plan: false }),
+        want: { hubRow: "planning", tray: null, tile: "planning", tree: "planning", header: "working", runPage: "planning" },
+    },
+    {
+        key: "final-failed",
+        make: (h, ctx) => heldRun(h, ctx, "final", { dag: { status: "blocked", final: { state: "failed", round: 1 } } }),
+        want: {
+            hubRow: ["final failed", "lead has it"],
+            tray: null,
+            tile: ["final failed", "lead has it"],
+            tree: "final failed",
+            header: "working",
+            runPage: "final failed",
+        },
+    },
+    {
+        key: "wrapping-up",
+        make: (h, ctx) => heldRun(h, ctx, "wrap", { dag: { status: "done", final: { state: "passed", round: 1 } } }),
+        want: { hubRow: "lead wrapping up", tray: null, tile: "lead wrapping up", tree: "lead wrapping up", header: "working", runPage: "lead wrapping up" },
+    },
+    {
+        key: "land-held",
+        make: (h, ctx) =>
+            heldRun(h, ctx, "land", {
+                dag: { status: "done", final: { state: "passed", round: 1 } },
+                run: { status: "done", land: LAND_HELD, completedts: Date.now() },
+            }),
+        want: {
+            hubRow: ["land held", "waits on you"],
+            tray: "land held",
+            tile: ["land held", "waits on you"],
+            tree: "land held",
+            header: "working",
+            runPage: "land held",
+            palette: "land held",
+        },
+    },
+    {
+        key: "permission",
+        async make(h, ctx) {
+            const title = ctx.name("cross-permission");
+            const agent = await makeLiveAgent(h, ctx, title);
+            await listItems(h, [agentItem(ctx, "agent-permission", { ...agent, label: title }, { text: "Allow this command? git log", action: "Answer" })]);
+            await h.rpc("agentpermission", { oref: `block:${agent.blockId}`, toolname: "Bash", toolinput: JSON.stringify({ command: "git log" }), toolkey: CROSS_TOOLKEY, hassuggestions: true });
+            return { title, tabId: agent.tabId, blockId: agent.blockId };
+        },
+        want: { hubRow: "asking", tray: "ask", tile: "asking", tree: ["asking", "dot:asking"], header: "asking", palette: "asking" },
+    },
+    {
+        key: "your-turn",
+        async make(h, ctx) {
+            const title = ctx.name("cross-turn");
+            const agent = await makeLiveAgent(h, ctx, title);
+            await publishStatus(h, ctx, agent.blockId, { state: "idle", hook: "Stop" });
+            return { title, tabId: agent.tabId };
+        },
+        // Hub's Runs lists an agent only while it works or asks
+        want: { hubRow: null, tray: null, tile: "your turn", tree: "dot:your-turn", header: "your turn" },
+    },
+];
+
+// Hub's briefing is one slow load over every session, so the six states are seeded together and read after it: each
+// badge then counts all six, which hold one wait of yours for each, the held land on Hub's and the prompt on the
+// Cockpit's
+const CROSS_BADGES = { hub: 1, cockpit: 1 };
+const HUB_LOAD_MS = 120_000;
+
+// Hub's rows once a briefing load that started after the seed has listed every run title; another load starts when one
+// ends without them. { listed, ms }
+async function hubLists(h, titles) {
+    const t0 = Date.now();
+    await h.goto("jarvis");
+    const rows = `[${titles.map((t) => HUB_ROW(t)).join(", ")}]`;
+    let listed = false;
+    for (const end = Date.now() + HUB_LOAD_MS; !listed && Date.now() < end; ) {
+        await agentPage(h, `const B = await mod("app/view/jarvis/briefingstore.ts"); if (!globalStore.get(B.briefingStateAtom).loading) B.loadBriefing(); return true;`);
+        await agentPage(h, `const B = await mod("app/view/jarvis/briefingstore.ts"); await until(() => !globalStore.get(B.briefingStateAtom).loading, 25000); return true;`);
+        listed = await readUntil(h, rows, (r) => Array.isArray(r) && r.every((w) => w != null), 2_000).then((r) => r?.every((w) => w != null) ?? false);
+    }
+    return { listed, ms: Date.now() - t0 };
+}
+
+async function crossSteps(h, ctx, rec) {
+    await listItems(h, []);
+    const base = await h.ev(BADGES);
+    const targets = [];
+    try {
+        for (const state of CROSS) targets.push({ state, target: await state.make(h, ctx) });
+    } catch (e) {
+        rec("10. one state on every surface: seed the six states", false, String(e?.message ?? e));
+        return;
+    }
+    ctx.base = plus(base, CROSS_BADGES);
+    const runs = targets.filter((t) => t.target.runId != null).map((t) => t.target.title);
+    const hub = await hubLists(h, runs);
+    const counted = await readUntil(h, BADGES, (b) => same(b, ctx.base));
+    await openNeeds(h);
+    const tab = await h.ev(`document.querySelector('[data-palette-scope="needs"]')?.textContent ?? ""`);
+    await closePalette(h);
+    const palette = Number(/\d+$/.exec(tab)?.[0] ?? 0);
+    rec(
+        "10. one state on every surface: with the six seeded, Hub lists each run, and the two badges and Ctrl+P's count hold the two that wait on you",
+        hub.listed && same(counted, ctx.base) && palette === ctx.base.cockpit + ctx.base.hub,
+        JSON.stringify({ hub, base, counted, want: ctx.base, palette })
+    );
+    for (const [i, { state, target }] of targets.entries()) {
+        const n = 11 + i;
+        const label = `${n}. one state on every surface: ${state.key}`;
+        try {
+            const { got, differs } = await readSurfaces(h, ctx, target, state.want, `cdp-shots/${NAME}-${n}-${state.key}`);
+            rec(`${label}: Hub's row and tray, the Cockpit's tile and badges, the tree, the header, the run's page and Ctrl+P say the same${differs.length ? ` (differs: ${differs.map((d) => d.split(":")[0]).join(", ")})` : ""}`, differs.length === 0, JSON.stringify({ differs, got }));
+        } catch (e) {
+            rec(label, false, String(e?.message ?? e));
+        }
+    }
+    // its tool ran, as step 1's did, so the request retires
+    for (const { target } of targets) {
+        if (target.blockId != null) await publishStatus(h, ctx, target.blockId, { state: "working", hook: "PostToolUse", toolkey: CROSS_TOOLKEY });
+    }
+    await listItems(h, []);
+}
+
+// --- live: a real claude on haiku in a temp folder ---
+
+// a session's start up to its first permission prompt
+const UP_MS = 120_000;
+// the first command keeps the tool running, so working shows between the allow and the next prompt
+const LIVE_PROMPT =
+    'Use the Bash tool to run exactly this command: node -e "setTimeout(() => console.log(1), 4000)". ' +
+    'Only after you have seen its output, use the Bash tool again to run exactly: node -e "console.log(2)". ' +
+    "Run nothing else, change no file, and do not explain.";
+const permissionsOf = async (h, blockId) => ((await h.rpc("agentpermissionlist", null)) ?? []).filter((p) => p.oref === `block:${blockId}`);
+const itemsOf = async (h, tabId, blockId) =>
+    ((await h.rpc("getattention", null)).items ?? []).filter((it) => it.oref === `tab:${tabId}` || (it.key ?? "").endsWith(`block:${blockId}`));
+
+// the request at the head of the agent's queue, once a new one is raised; null past ms
+async function nextPermission(h, blockId, seen, ms) {
+    for (const end = Date.now() + ms; Date.now() < end; ) {
+        const p = (await permissionsOf(h, blockId)).find((x) => !seen.has(x.permid));
+        if (p != null) return p;
+        await new Promise((r) => setTimeout(r, 500));
+    }
+    return null;
+}
+
+// the agent's standing and what the tree, header and tile say, read in the page every frame until want holds or ms
+const liveWords = (h, id, want, ms) =>
+    agentPage(
+        h,
+        `const { standingsAtomFor } = await mod("app/view/agents/cockpitsessionstore.ts");
+        const read = () => ({
+            standing: globalStore.get(standingsAtomFor(agentsModel()))[${JSON.stringify(id)}] ?? null,
+            header: flat(document.querySelector("[data-agent-header] [data-agent-state-pill]")) || null,
+        });
+        const t0 = Date.now();
+        await until(() => read().standing === ${JSON.stringify(want)}, ${ms});
+        return { ...read(), ms: Date.now() - t0 };`
+    );
+
+// an agent started the way Arc starts a worker, so Arc itself trusts its folder (EnsureClaudeDirTrusted), then made a
+// top-level agent: its parent is a tab with no process, and a worker another agent started never reads your turn
+async function startLiveAgent(h, ctx) {
+    ctx.liveDir = mkdtempSync(join(tmpdir(), "verify-needs-you-live-"));
+    const parent = await makeTab(h, ctx, { label: ctx.name("live-parent"), blockMeta: { view: "term", controller: null, "cmd:cwd": ctx.liveDir } });
+    const started = await h.rpc("agentsstart", { fromoref: `block:${parent.blockId}`, prompt: LIVE_PROMPT, harness: "claude", model: "haiku", permissionmode: "default" }, START_RPC);
+    ctx.tabIds.push(started.tabid);
+    const tab = await waveService(h, "object", "GetObject", [`tab:${started.tabid}`]);
+    const label = ctx.name("live");
+    await h.rpc("setmeta", { oref: `tab:${started.tabid}`, meta: { "agent:parenttab": null, "session:label": label } });
+    await h.rpc("setmeta", { oref: `block:${tab.blockids[0]}`, meta: { "agent:noticeowed": null } });
+    return { tabId: started.tabid, blockId: tab.blockids[0], label };
+}
+
+async function liveSteps(h, ctx, rec) {
+    let agent;
+    try {
+        agent = await startLiveAgent(h, ctx);
+    } catch (e) {
+        rec("17. live: start a claude agent on haiku", false, String(e?.message ?? e));
+        return;
+    }
+    const seen = new Set();
+    await listItems(h, []);
+    const base = await h.ev(BADGES);
+    const first = await nextPermission(h, agent.blockId, seen, UP_MS);
+    if (first == null) {
+        rec("17. live: the agent asks to run its command", false, JSON.stringify({ agent, permissions: await permissionsOf(h, agent.blockId) }));
+        return;
+    }
+    seen.add(first.permid);
+    const target = { title: agent.label, tabId: agent.tabId };
+    const asked = await readSurfaces(h, { ...ctx, base }, target, { hubRow: "asking", tray: "ask", tile: "asking", tree: "asking", header: "asking", palette: "asking", badges: { cockpit: 1 } }, `cdp-shots/${NAME}-17-live-asks`);
+    const listed = await itemsOf(h, agent.tabId, agent.blockId);
+    await focusAgent(h, agent.tabId);
+    await h.rpc("answeragentpermission", { oref: first.oref, permid: first.permid, choice: 0 });
+    const allowed = await liveWords(h, agent.tabId, "working", AT_ONCE_MS);
+    await h.shot(`cdp-shots/${NAME}-17-live-allowed.png`);
+    rec(
+        "17. live: a claude agent in default permission mode asked to run a command reads asking on every surface and is listed once; working as soon as it is allowed",
+        asked.differs.length === 0 && listed.length === 1 && allowed.standing === "working" && allowed.header === "working",
+        JSON.stringify({ differs: asked.differs, got: asked.got, listed: listed.map((i) => i.key), allowed })
+    );
+
+    const second = await nextPermission(h, agent.blockId, seen, UP_MS);
+    if (second == null) {
+        rec("18. live: refused, the agent reads your turn", false, `no second permission request: ${JSON.stringify(await permissionsOf(h, agent.blockId))}`);
+        return;
+    }
+    await focusAgent(h, agent.tabId);
+    await liveWords(h, agent.tabId, "asking", WAIT_MS);
+    await h.rpc("answeragentpermission", { oref: second.oref, permid: second.permid, choice: second.choices.length - 1 });
+    const refused = await liveWords(h, agent.tabId, "your-turn", AT_ONCE_MS);
+    await h.goto("cockpit");
+    const tile = await readUntil(h, TILE(agent.tabId), holds("your turn"), AT_ONCE_MS);
+    await h.shot(`cdp-shots/${NAME}-18-live-refused.png`);
+    const cleared = await polishWaitFor(h, badgesRead(base), AT_ONCE_MS);
+    rec(
+        "18. live: the same agent's next command refused reads your turn within a few seconds, on its tile and header, and leaves the badge",
+        refused.standing === "your-turn" && refused.header === "your turn" && holds("your turn")(tile) && cleared,
+        JSON.stringify({ refused, tile, cleared, badges: await h.ev(BADGES), base })
+    );
+}
+
+// claude's config says whether it trusts a folder; read only, never written
+function trustedInConfig(dir) {
+    try {
+        const cfg = JSON.parse(readFileSync(join(homedir(), ".claude.json"), "utf8"));
+        const key = dir.replace(/\\/g, "/");
+        return Object.entries(cfg.projects ?? {}).some(([k, v]) => k.toLowerCase() === key.toLowerCase() && v?.hasTrustDialogAccepted === true);
+    } catch {
+        return false;
+    }
+}
+
+async function trustStepLive(h, ctx, rec) {
+    ctx.trustDir = mkdtempSync(join(tmpdir(), "verify-needs-you-untrusted-"));
+    await listItems(h, []);
+    const base = await h.ev(BADGES);
+    const label = ctx.name("live-trust");
+    // a tab as the New agent dialog makes it: claude in the folder, no trust written by anyone
+    const agent = await makeTab(h, ctx, {
+        label,
+        blockMeta: { view: "term", controller: "cmd", cmd: "claude", "cmd:args": ["--model", "haiku"], "cmd:shell": false, "cmd:jwt": true, "cmd:cwd": ctx.trustDir },
+        tabMeta: { "session:label": label },
+        // the New agent dialog's launch, which lists the agent before it reports anything
+        pending: true,
+    });
+    await h.rpc("controllerresync", { tabid: agent.tabId, blockid: agent.blockId, forcerestart: true });
+    let item = null;
+    for (const end = Date.now() + UP_MS; item == null && Date.now() < end; ) {
+        item = (await itemsOf(h, agent.tabId, agent.blockId)).find((i) => i.kind === "agent-trust") ?? null;
+        if (item == null) await new Promise((r) => setTimeout(r, 500));
+    }
+    const asked = await readSurfaces(h, { ...ctx, base }, { title: label, tabId: agent.tabId }, { hubRow: "asking", tray: "ask", tile: "asking", tree: "asking", header: "asking", palette: "asking", badges: { cockpit: 1 } }, `cdp-shots/${NAME}-19-live-trust`);
+    await waveService(h, "workspace", "CloseTab", [ctx.workspaceId, agent.tabId, false]);
+    ctx.tabIds = ctx.tabIds.filter((id) => id !== agent.tabId);
+    await h.goto("cockpit");
+    const gone = await polishWaitFor(h, badgesRead(base), POLL_WAIT_MS);
+    const left = await itemsOf(h, agent.tabId, agent.blockId);
+    const trusted = trustedInConfig(ctx.trustDir);
+    rec(
+        "19. live: an agent started in an untrusted folder is listed for its trust prompt, reads asking everywhere, and leaves the list when its tab closes; the folder stays untrusted",
+        item != null && asked.differs.length === 0 && gone && left.length === 0 && !trusted,
+        JSON.stringify({ item: item?.key ?? null, differs: asked.differs, got: asked.got, gone, left: left.map((i) => i.key), trusted })
+    );
+}
+
 export const NEEDS_YOU_SCENARIOS = [
     {
         name: NAME,
         surface: "agent",
         async arrange(h) {
             const tag = Date.now().toString(36);
-            const ctx = { tabIds: [], name: (what) => `needs-${what}-${tag}` };
+            const ctx = { tag, tabIds: [], name: (what) => `needs-${what}-${tag}` };
             try {
                 const { effortoid } = await h.rpc("effortcreate", {
                     title: EFFORT_TITLE,
                     project: "verify",
-                    chunks: [{ label: "first" }, { label: CHUNK }],
+                    chunks: [{ label: "first" }, { label: CHUNK }, { label: SKIPPED }],
                 });
                 ctx.effortId = effortoid;
+                await h.rpc("effortmutate", { effortoid, author: "you", ops: [{ op: "setChunkStatus", chunk: SKIPPED, status: "skipped" }] });
                 for (const what of ["permission", "dialog", "kickoff"]) {
                     ctx[what] = { ...(await makeLiveAgent(h, ctx, ctx.name(what))), label: ctx.name(what) };
                 }
@@ -497,7 +926,7 @@ export const NEEDS_YOU_SCENARIOS = [
                 rec("arrange the fixture", false, ctx.arrangeError);
                 return steps;
             }
-            for (const step of [permissionStep, dialogStep, trustStep, chunkStep, kickoffStep, finalSteps, idleLineStep, avatarStep]) {
+            for (const step of [permissionStep, dialogStep, trustStep, chunkStep, kickoffStep, finalSteps, idleLineStep, avatarStep, crossSteps, liveSteps, trustStepLive]) {
                 await step(h, ctx, rec);
             }
             return steps;
@@ -522,7 +951,10 @@ export const NEEDS_YOU_SCENARIOS = [
             );
             if (ctx.effortId) await step("delete the initiative", () => h.rpc("effortdelete", { effortoid: ctx.effortId }));
             await closeTabs(h, ctx);
-            if (ctx.dir) rmSync(ctx.dir, { recursive: true, force: true });
+            await teardownHeldRuns(h, ctx, NAME);
+            for (const dir of [ctx.dir, ctx.liveDir, ctx.trustDir].filter(Boolean)) {
+                await step(`remove ${dir}`, async () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
+            }
         },
     },
 ];

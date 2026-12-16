@@ -15,6 +15,7 @@ import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import type { RunInfo } from "@/app/view/agents/runlineage";
 import { useRunDigests } from "@/app/view/agents/runlineagestore";
 import { datedChars, eventTime } from "@/app/view/agents/sessionstime";
+import type { WordTone } from "@/app/view/agents/statuswords";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight, Bot, MessagesSquare, Pause, Play, Workflow } from "lucide-react";
@@ -50,11 +51,8 @@ const STATE_TONE: Record<string, CardTone> = {
     started: "live",
     resumed: "live",
     answered: "live",
-    landed: "ok",
-    held: "held",
     orphaned: "held",
     exited: "failed",
-    failed: "failed",
 };
 const STATE_INK: Record<CardTone, string> = {
     live: "text-accent-soft",
@@ -78,6 +76,14 @@ const CARD_FILL: Record<CardTone, string> = {
     quiet: "border-edge-mid bg-surface-raised",
 };
 
+// a run's card takes its word's tone
+const WORD_TONE: Record<WordTone, CardTone> = {
+    working: "live",
+    success: "ok",
+    warning: "held",
+    error: "failed",
+    muted: "quiet",
+};
 const toneOf = (state: string): CardTone => STATE_TONE[state] ?? "quiet";
 const shortId = (id: string) => id.slice(0, SHORT_ID);
 const ageOf = (since: number, now: number) => formatAgeShort(Math.max(0, now - since));
@@ -310,6 +316,8 @@ type CardFace = {
     title: string;
     state: string;
     reason: string | null;
+    // set where the state's own word does not decide it
+    tone?: CardTone;
     // an ask's answer, drawn under the worker's question
     answer?: string;
     icon: ReactNode;
@@ -324,6 +332,7 @@ function cardOf(e: Entry, actions: TimelineActions, resumeHint: boolean): CardFa
                 id: shortId(e.runId),
                 title: e.title,
                 state: e.state,
+                tone: WORD_TONE[e.tone],
                 reason: e.reason,
                 icon: <Workflow size={10} aria-hidden />,
                 foot: (
@@ -386,7 +395,7 @@ function cardOf(e: Entry, actions: TimelineActions, resumeHint: boolean): CardFa
 }
 
 function CardEntry({ e, time, face }: { e: Entry; time: string; face: CardFace }) {
-    const tone = toneOf(face.state);
+    const tone = face.tone ?? toneOf(face.state);
     return (
         <Row
             time={time}

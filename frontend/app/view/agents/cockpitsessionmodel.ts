@@ -251,7 +251,8 @@ function startOfDay(now: number): number {
     return new Date(now).setHours(0, 0, 0, 0);
 }
 
-// a held land still waits on someone, so it counts as live with a landing in flight
+// a held land still waits on someone, so it counts as live with a landing in flight. This picks which runs to read and
+// draw; it is not Hub's live, which a count takes from runLive
 export const isLiveRun = (run: Run): boolean => runUnfinished(run);
 
 function inWindow(run: Run, midnight: number): boolean {

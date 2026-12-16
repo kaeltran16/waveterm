@@ -363,7 +363,7 @@ export const HUB_TIMELINE_SCENARIOS = [
                 const o = await read(h);
                 await h.shot(SHOT(1, "timeline"));
                 const feed = o?.feed ?? [];
-                const held = feed.findIndex((e) => e.kind === "run" && e.state === "held");
+                const held = feed.findIndex((e) => e.kind === "run" && e.state === "land held");
                 const retry = held > 0 ? feed[held - 1] : null;
                 const divider = feed.findIndex((e) => e.divider);
                 const fresh = feed.filter((e) => e.isNew).length;
@@ -512,7 +512,7 @@ export const HUB_TIMELINE_SCENARIOS = [
             await step(`${NAME}: open-run`, async () => {
                 const clicked = await agentPage(
                     h,
-                    `const card = document.querySelector("[data-hub-initiative-view] [data-hub-timeline-card=run][data-hub-timeline-state=held]");
+                    `const card = document.querySelector("[data-hub-initiative-view] [data-hub-timeline-card=run][data-hub-timeline-state='land held']");
                     const open = card?.querySelector("[data-hub-timeline-open=run]");
                     open?.click();
                     return open != null;`

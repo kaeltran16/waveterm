@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
     agentRunDone,
-    agentStateLabel,
     agentVMFromInput,
     answerHint,
     applyAgentOrder,
@@ -1333,9 +1332,7 @@ describe("withRunDone / agentRunDone", () => {
         const worker = withRunDone(mk("w", "idle", { runId: "r1" }), run("quick", "done"));
         const idle = withRunDone(mk("i", "idle"), undefined);
         expect(agentRunDone(worker)).toBe(true);
-        expect(agentStateLabel(worker)).toBe("done");
         expect(agentRunDone(idle)).toBe(false);
-        expect(agentStateLabel(idle)).toBe("idle");
     });
 
     it("leaves an agent whose quick run is still going, cancelled or not loaded as it is", () => {
@@ -1353,7 +1350,6 @@ describe("withRunDone / agentRunDone", () => {
     it("reads a done run's worker by its live state once it works or asks again", () => {
         expect(agentRunDone(withRunDone(mk("w", "working"), run("quick", "done")))).toBe(false);
         expect(agentRunDone(withRunDone(mk("w", "asking"), run("quick", "done")))).toBe(false);
-        expect(agentStateLabel(withRunDone(mk("w", "working"), run("quick", "done")))).toBe("working");
     });
 
     it("lets a running shell task say standing by rather than done", () => {

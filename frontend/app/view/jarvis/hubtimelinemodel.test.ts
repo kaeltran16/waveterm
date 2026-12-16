@@ -180,7 +180,16 @@ describe("hubTimeline: runs", () => {
             },
         ]);
         expect(feed(input({ effort: e, runs: [r] }))).toEqual([
-            { kind: "run", ts: at(60), runId: "r1", title: "Fix the race", state: "started", reason: null, chunk: 2 },
+            {
+                kind: "run",
+                ts: at(60),
+                runId: "r1",
+                title: "Fix the race",
+                state: "started",
+                tone: "working",
+                reason: null,
+                chunk: 2,
+            },
         ]);
     });
 
@@ -214,25 +223,41 @@ describe("hubTimeline: runs", () => {
     });
 
     it.each([
-        ["landed", { status: "done", land: { state: "landed" } }, "landed", null],
-        ["held", { status: "done", land: { state: "held", reason: "main moved" } }, "held", "main moved"],
-        ["failed", { status: "failed", report: "# Verify failed on pkg/x\n\nmore" }, "failed", "more"],
+        ["landed", { status: "done", land: { state: "landed" } }, "landed", "success", null],
+        [
+            "held",
+            { status: "done", land: { state: "held", reason: "main moved" } },
+            "land held",
+            "warning",
+            "main moved",
+        ],
+        ["failed", { status: "failed", report: "# Verify failed on pkg/x\n\nmore" }, "failed", "error", "more"],
         [
             "labelled",
             { status: "done", report: "Tasks:\n- t-1: per-host counters\n- t-2: stats page" },
-            "landed",
+            "done",
+            "success",
             "t-1: per-host counters",
         ],
-        ["label-only", { status: "done", report: "Tasks:" }, "landed", null],
-        ["cancelled", { status: "cancelled" }, "cancelled", null],
-        ["done without landing", { status: "done", land: { state: "skipped" } }, "done", null],
-    ])("ends a %s run with its state and reason, unpinned", (_, over, state, reason) => {
+        ["label-only", { status: "done", report: "Tasks:" }, "done", "success", null],
+        ["cancelled", { status: "cancelled" }, "cancelled", "muted", null],
+        ["done without landing", { status: "done", land: { state: "skipped" } }, "done", "success", null],
+    ])("ends a %s run with its word and reason, unpinned", (_, over, state, tone, reason) => {
         const r = run("r1", { ...(over as Partial<Run>), completedts: at(10) });
         const t = hubTimeline(input({ effort: e, runs: [r] }));
         expect(t.pinned).toEqual([]);
         expect(feed(input({ effort: e, runs: [r] }))).toEqual([
-            { kind: "run", ts: at(10), runId: "r1", title: "goal of r1", state, reason, chunk: null },
-            { kind: "run", ts: at(60), runId: "r1", title: "goal of r1", state: "started", reason: null, chunk: null },
+            { kind: "run", ts: at(10), runId: "r1", title: "goal of r1", state, tone, reason, chunk: null },
+            {
+                kind: "run",
+                ts: at(60),
+                runId: "r1",
+                title: "goal of r1",
+                state: "started",
+                tone: "working",
+                reason: null,
+                chunk: null,
+            },
         ]);
     });
 

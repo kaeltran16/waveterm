@@ -14,7 +14,7 @@ import { fmtElapsed } from "./dagcards";
 import { tabBadge } from "./kickoffmodel";
 import { STRIP_MAX } from "./runstrip";
 import { eventTime } from "./sessionstime";
-import { sentence, STANDING_WORDS, type AgentStanding } from "./statuswords";
+import { runLive, sentence, STANDING_WORDS, type AgentStanding } from "./statuswords";
 import { initiativeChunkRows, type InitiativeNote } from "./workspaceinitiativemodel";
 
 const RUN_PREFIX = "run:";
@@ -336,7 +336,7 @@ function liveLine(i: OverviewInput, done: boolean): string {
     }
     const runs = [...runIds].filter((id) => {
         const r = i.runs[id];
-        return r != null && isLiveRun(r.run);
+        return r != null && runLive(r.run, i.now, yours(r.wait));
     }).length;
     const agents = i.agents.filter((a) => agentIds.has(a.id) && a.state === "working").length;
     const counts = joinCounts(runs, agents, " and ");

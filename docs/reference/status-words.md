@@ -105,3 +105,19 @@ A new surface reads that list, never the server's, and never decides an owner of
 
 The Cockpit's badge counts the items its tiles show: an agent's own, those of the agents it started, and a check-in. Hub's
 counts every other one, so the two add up to the list.
+
+## Word functions that stay outside the module
+
+Each of these turns something into a word, and none of them names a run's, an agent's or a chunk's state, so they stay
+where they are. A new one that does goes into `statuswords.ts`.
+
+| Function | Where | Why it stays |
+|---|---|---|
+| `taskStateLabel`, `taskStripLabel`, `treeStripLabel`, `wordTone`, `timedWord`, `laneWord`, `reviewStateText` | `runlineage.ts`, `runstrip.ts`, `dagnodes.tsx`, `workspacerungraphmodel.ts`, `taskroute.ts` | A task's state and its review's, not a run's. An ended worker that reads as its task takes `taskEndWord` |
+| the final stage's step and hold words (`finalStageHold`, `FINAL_SLOT_WORDS`, `finalEndedWords`) | `finalstage.ts`, `runstrip.ts`, `runtimeline.ts` | The stage's own progress; `runWord` puts the hold in place of "verifying" through `finalStageHold` |
+| `waitShort`, `waitLabel`, `queueKindLabel`, `NEEDS_STATUS`, `rowKindLabel` | `cockpitsessionmodel.ts`, `briefingmodel.ts`, `palette-items.ts`, `petpeekmodel.ts` | Name a kind of wait, not a state. `waitShort` takes a run's word from `RUN_WORDS` where one fits |
+| `stepLabel`, `eventTone`, the feed's worker and check-in words | `timelinegroups.ts`, `runtimeline.ts`, `cockpitevents.ts`, `hubtimeline.tsx` | What happened at a time, not the state now. The Hub feed's run-end card reads `runWord` |
+| `chunkTone`, `chunkParts` | `effortmodel.ts`, `conductortile.ts` | A chunk dot's class and a bar's part, with no text; the word is `chunkWord` |
+| `autonomyWord`, `tileWord` | `conductortile.ts` | An initiative's autonomy state, which the conductor run's band owns ("Not here" in the spec) |
+| `judgeRunState`, `statusTone` (narration, Jira) | `runlineage.ts`, `narrationtimelinemodel.ts`, `jiraticket.ts` | A judge's link, a narration line and a Jira status, none of them a run's word |
+| `isLiveRun` | `cockpitsessionmodel.ts` | `runUnfinished` under another name: it picks which runs a surface reads and draws. A count of live runs takes `runLive` |

@@ -15,6 +15,7 @@
 
 import { meetsNameFloor } from "@/app/cockpit/palette-groups";
 import { fuzzyMatch, highlightRuns, rankPaletteItems } from "@/app/cockpit/palette-match";
+import { chunkCount } from "@/app/view/agents/statuswords";
 
 // The mockup caps the list at 8 (docs/prototype/jarvis-brief-launch.dc.html).
 export const BRIEF_PALETTE_CAP = 8;
@@ -82,16 +83,17 @@ export function buildBriefIndex(input: BriefPaletteInput): BriefRow[] {
             r.updated
         )
     );
-    const efforts = (input.efforts ?? []).map((e) =>
-        row(
+    const efforts = (input.efforts ?? []).map((e) => {
+        const { done, total } = chunkCount(e);
+        return row(
             "effort",
             e.oref,
             e.title || "(untitled initiative)",
-            metaLine([e.status, e.total > 0 && `${e.done}/${e.total}`, e.project, e.ticket]),
+            metaLine([e.status, total > 0 && `${done}/${total}`, e.project, e.ticket]),
             isArchivedStatus(e.status),
             e.updatedts
-        )
-    );
+        );
+    });
     // sessions are never archived — a finished session reads as done, not filed away
     const sessions = (input.sessions ?? []).map((s) =>
         row(

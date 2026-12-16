@@ -104,6 +104,12 @@ describe("brief palette index", () => {
         expect(byKey.get("session:claude:s-1").meta).toBe("done · waveterm · main");
     });
 
+    it("leaves skipped chunks out of an initiative's count", () => {
+        const skipped = { label: "c", status: "skipped" } as EffortChunkSummary;
+        const rows = buildBriefIndex({ efforts: [effort({ chunks: [skipped, skipped], done: 3, total: 5 })] });
+        expect(rows[0].meta).toBe("active · 3/3 · waveterm");
+    });
+
     it("survives absent and empty input lists", () => {
         expect(buildBriefIndex({})).toEqual([]);
         expect(buildBriefIndex({ records: null, efforts: undefined, sessions: null })).toEqual([]);

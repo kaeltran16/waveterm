@@ -39,6 +39,9 @@ Each names its revive condition in `docs/deferred.md` unless a source is given.
 
 Cockpit and surfaces:
 
+- **Hub's seven-day live rule reaches counts, not lists** (2026-12-16) — the initiative overview's chunk lines, the
+  workspace overview, the conductor tile's pause line and Hub's feed still draw a week-quiet unfinished run; revive
+  when that line is reported as noise.
 - **A card's edits chip blank after `commit-tree` Permission denied** (2026-11-20) — seen once in 2576 builds;
   revive when it recurs, with the waveapp.log line.
 - **Rendered view: plan checklist from TodoWrite** (2026-11-16) — revive when transcripts show TodoWrite calls

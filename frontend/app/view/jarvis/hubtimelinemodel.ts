@@ -12,7 +12,14 @@
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { isLiveRun, runLineFace, type RunRead } from "@/app/view/agents/cockpitsessionmodel";
 import { isTerminal } from "@/app/view/agents/runmodel";
-import { sentence, STANDING_WORDS, type AgentStanding } from "@/app/view/agents/statuswords";
+import {
+    runFacts,
+    runWord,
+    sentence,
+    STANDING_WORDS,
+    type AgentStanding,
+    type WordTone,
+} from "@/app/view/agents/statuswords";
 import { plainSummary } from "./briefrows";
 
 export type TimelineInput = {
@@ -35,7 +42,6 @@ export type PinnedLine = {
     state: string;
     since: number;
 };
-export type RunEndState = "landed" | "held" | "failed" | "cancelled" | "done";
 export type WorkerEndState = "done" | "exited" | "orphaned" | "closed";
 export type TimelineEntry =
     | { kind: "call"; ts: number; text: string; why: string | null; chunk: number | null }
@@ -54,7 +60,9 @@ export type TimelineEntry =
           ts: number;
           runId: string;
           title: string;
-          state: "started" | RunEndState;
+          // "started", or the ended run's runWord
+          state: string;
+          tone: WordTone;
           reason: string | null;
           chunk: number | null;
       }
@@ -173,26 +181,16 @@ const firstLine = (s: string | undefined): string | null =>
 
 const runTitle = (run: Run): string => run.title || firstLine(run.goal) || run.id;
 
-// a done run with no land, or a landed one, landed
-function runEndState(run: Run): RunEndState {
-    if (run.status === "failed" || run.status === "cancelled") {
-        return run.status;
-    }
-    if (run.land?.state === "held") {
-        return "held";
-    }
-    return run.land == null || run.land.state === "landed" ? "landed" : DONE;
-}
-
 function runEntries(e: Effort, run: Run): TimelineEntry[] {
     const base = { kind: "run" as const, runId: run.id, title: runTitle(run), chunk: runChunk(e, run) };
-    const started: TimelineEntry = { ...base, ts: run.createdts, state: "started", reason: null };
+    const started: TimelineEntry = { ...base, ts: run.createdts, state: "started", tone: "working", reason: null };
     if (!runEnded(run)) {
         return [started];
     }
     const ts = run.completedts || run.statusts || run.createdts;
     const reason = run.land?.reason || plainSummary(run.report ?? "") || null;
-    return [started, { ...base, ts, state: runEndState(run), reason }];
+    const { text, tone } = runWord(runFacts(run));
+    return [started, { ...base, ts, state: text, tone, reason }];
 }
 
 function runPin(e: Effort, run: Run, i: TimelineInput): PinnedLine {

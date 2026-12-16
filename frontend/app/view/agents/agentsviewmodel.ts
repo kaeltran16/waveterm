@@ -591,11 +591,6 @@ export function agentRunDone(agent: Pick<AgentVM, "state" | "runDone">, standing
     return agent.state === "idle" && !standingBy && agent.runDone === true;
 }
 
-/** Pure: the state word an agent is listed under, "done" for one whose quick run is done. */
-export function agentStateLabel(agent: Pick<AgentVM, "state" | "runDone">): string {
-    return agentRunDone(agent) ? "done" : agent.state;
-}
-
 /** A session-sidebar row, narrowed to the fields terminal-derivation needs. */
 export interface TerminalRowInput {
     tabId: string;
