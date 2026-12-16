@@ -12,13 +12,14 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { LEGACY, SCRATCH, legacyScratchDir, scratchDir } from "../scratchroot.mjs";
 import { inUse, killTree } from "./final-verify.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LOCAL = process.env.LOCALAPPDATA;
 const PACKAGED = join(LOCAL, "dev.arc.app");
 // short on purpose: wavesrv binds data\wave.sock under it, and Windows caps a unix socket path at 108 bytes
-const BASE = join(LOCAL, "arc-snap");
+const BASE = scratchDir(SCRATCH.snap);
 const DEV_PORTS = { CDP: 9222, Vite: 5174 };
 const DBS = ["waveterm.db", "filestore.db"];
 const DATA_DIRS = ["jarvis", "memhygiene"];
@@ -68,6 +69,14 @@ async function main() {
         rmSync(BASE, { recursive: true, force: true });
     } catch (e) {
         fail(`cannot clear ${BASE} (${e.code}); is a previous snapshot app still running?`);
+    }
+    // the base before arc-work. The port check ruled out a snapshot app running from it, and the new base does not
+    // need it gone, so a held file only leaves it for the next start
+    const legacy = legacyScratchDir(LEGACY.snap);
+    try {
+        rmSync(legacy, { recursive: true, force: true });
+    } catch (e) {
+        console.warn(`snapshot-dev: could not remove the old snapshot store ${legacy} (${e.code}); carrying on`);
     }
 
     const dbDir = join(BASE, "data", "db");

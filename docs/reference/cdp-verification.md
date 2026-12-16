@@ -62,10 +62,10 @@ A worktree's dev app run beside the main checkout's needs its own everything:
   `WEBVIEW2_USER_DATA_FOLDER`);
 - Vite port (`task dev -- --config <json>` setting `build.devUrl` and a `beforeDevCommand` with
   `--port N --strictPort`);
-- store (`ARC_DEV_DATA_DIR`, a short path: wavesrv binds `data\wave.sock` under it, and Windows caps a unix
-  socket path at 108 bytes);
-- its own `CARGO_TARGET_DIR` and `dist/bin` instead of the junctions, which a build writes through into the
-  main checkout;
+- store (`ARC_DEV_DATA_DIR`, under the scratch root, e.g. `%LOCALAPPDATA%\arc-work\dev2\data`; keep it short:
+  wavesrv binds `data\wave.sock` under it, and Windows caps a unix socket path at 108 bytes);
+- its own `CARGO_TARGET_DIR` (e.g. `%LOCALAPPDATA%\arc-work\dev2\target`, so the root's Defender exclusion covers
+  it) and `dist/bin` instead of the junctions, which a build writes through into the main checkout;
 - `ARC_DEV_NO_GLOBAL_INSTALL=1`, which keeps it from installing its hooks and `~/.arc/bin/wsh` over yours, and
   its wavesrv from writing in `~/.claude`, `~/.codex` and `~/.pi` (`pkg/harness/homewrite.go`): the skills and
   instructions sync and Manage only report what they would do, and an account or API-key switch, a user-scope skill
@@ -73,8 +73,9 @@ A worktree's dev app run beside the main checkout's needs its own everything:
   the sync each agent launch runs deletes every Arc-managed skill the app's own vault lacks. It does not cover what
   the agents it starts write themselves (transcripts), nor `~/.claude.json`, where wavesrv still marks a worker's
   folder as trusted. Those entries, and Claude's own for each folder, are dropped once their folder is gone: every
-  wavesrv start prunes the gone folders under the temp dir, `arc-wt` and `arc-snap\scratch`
-  (`jarvis.PruneClaudeProjects`). A `CLAUDE_CONFIG_DIR` outside those folders stays writable.
+  wavesrv start prunes the gone folders under the temp dir, `%LOCALAPPDATA%\arc-work`, and the legacy `arc-wt`
+  and legacy `arc-snap\scratch` (`jarvis.PruneClaudeProjects`). A `CLAUDE_CONFIG_DIR` outside those folders stays
+  writable.
 
 `scripts/cdp/final-verify.mjs` does all of it; then `CDP_PORT=<port> task verify:ui`.
 

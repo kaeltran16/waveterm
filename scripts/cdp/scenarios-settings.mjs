@@ -542,6 +542,18 @@ const STORAGE_CONFIRM = `document.querySelector('[data-testid="storage-confirm"]
 const STORAGE_DELETE_CONFIRM = `document.querySelector('[data-testid="storage-delete-confirm"]')`;
 // storagefixtures.ts: the paths are the fixture machine's, never this one's
 const STORAGE_WT = String.raw`C:\Users\arc\AppData\Local\arc-wt`;
+const STORAGE_WT_NEW = String.raw`C:\Users\arc\AppData\Local\arc-work\wt`;
+const STORAGE_FINAL = String.raw`C:\Users\arc\AppData\Local\arc-final`;
+const STORAGE_FINAL_NEW = String.raw`C:\Users\arc\AppData\Local\arc-work\final`;
+// rows under the arc-work roots beside their legacy twins: each label names the folder its row sits in
+const STORAGE_ROOT_LABELS = {
+    [`runtree:${STORAGE_WT_NEW}\\7c1e4f2a`]: String.raw`wt\7c1e4f2a`,
+    [`runtree:${STORAGE_WT}\\bd67b1fe`]: String.raw`arc-wt\bd67b1fe`,
+    [`finalslot:${STORAGE_FINAL_NEW}\\target`]: String.raw`final\target`,
+    [`finalslot:${STORAGE_FINAL}\\target`]: String.raw`arc-final\target`,
+    [`finalstores:${STORAGE_FINAL_NEW}`]: String.raw`final\stores-* (1)`,
+    [`finalstores:${STORAGE_FINAL}`]: String.raw`arc-final\stores-* (2)`,
+};
 const STORAGE_LEGACY = String.raw`C:\Users\arc\IdeaProjects\waveterm\.waveterm\worktrees`;
 const STORAGE_SIEM = String.raw`C:\Users\arc\IdeaProjects\cyber_anomaly_detector`;
 const STORAGE_SKIPPED_ID = `legacytree:${STORAGE_LEGACY}\\9e473bf8-e50f-48e2-9a4d-bfb1b79dddcc`;
@@ -555,6 +567,7 @@ const STORAGE_KNOWN_TRANSCRIPTS_TITLE = "Clear run-tree transcripts, keep Usage 
 const STORAGE_UNKNOWN_TRANSCRIPTS = "runtranscripts:c03f9e12";
 // clearPlan(STORAGE_SCENARIOS.storage).ids
 const STORAGE_CLEAR_IDS = [
+    `runtree:${STORAGE_WT_NEW}\\7c1e4f2a`,
     ...["bd67b1fe", "3425249d", "009152b3", "866e3b50", "a6cf3f86"].map((k) => `runtree:${STORAGE_WT}\\${k}`),
     `legacygroup:${STORAGE_LEGACY}`,
     `branch:${STORAGE_SIEM}:refs/heads/wave/021cb57c-bf17-4c5c-9f41-ee7373a2cc11`,
@@ -638,6 +651,18 @@ export const settingsStorage = {
         const storageFloor = await floorStep(h, `1c. no visible text in the populated storage pane is under ${MIN_FONT_PX}px`, STORAGE_PANE);
         rec("1b. the muted tag chips render, and nothing in the pane has a raw white or black overlay background", paint.muted > 0 && paint.raw.length === 0, JSON.stringify(paint));
         steps.push(storageFloor);
+        const rootLabels = await h.ev(`(() => {
+            const rows = [...(${STORAGE_PANE}?.querySelectorAll('[data-storage-row]') ?? [])];
+            return Object.fromEntries(${JSON.stringify(Object.keys(STORAGE_ROOT_LABELS))}.map((id) => {
+                const r = rows.find((el) => el.getAttribute("data-storage-row") === id);
+                return [id, r ? (r.children[0]?.firstElementChild?.textContent || "").trim() : null];
+            }));
+        })()`);
+        rec(
+            String.raw`1d. rows under arc-work read wt\<key>, final\target and final\stores-* (N), beside the legacy arc-wt and arc-final rows`,
+            JSON.stringify(rootLabels) === JSON.stringify(STORAGE_ROOT_LABELS),
+            JSON.stringify(rootLabels)
+        );
 
         await storageResetAction(h);
         await h.ev(`${STORAGE_CLEAR}?.click()`);
@@ -672,7 +697,7 @@ export const settingsStorage = {
         const cleared = await storageAction(h);
         await shot("3-clear-cta");
         rec(
-            "3. Clear left over closes the dialog and clears the 12 clearable fixture ids",
+            "3. Clear left over closes the dialog and clears the 13 clearable fixture ids",
             ctaGone &&
                 cleared?.kind === "clear" &&
                 JSON.stringify([...(cleared.ids ?? [])].sort()) === JSON.stringify([...STORAGE_CLEAR_IDS].sort()),
@@ -756,9 +781,9 @@ export const settingsStorage = {
             };
         })()`);
         rec(
-            "8. clearing: Clear reads Clearing 7 of 12… and is disabled, Rescan too; rows say Cleared and Clearing…; no Delete anyway",
+            "8. clearing: Clear reads Clearing 8 of 13… and is disabled, Rescan too; rows say Cleared and Clearing…; no Delete anyway",
             clearing != null &&
-                clearing.clear === "Clearing 7 of 12…" &&
+                clearing.clear === "Clearing 8 of 13…" &&
                 clearing.clearDisabled === true &&
                 clearing.rescanDisabled === true &&
                 clearing.text.includes("Cleared") &&

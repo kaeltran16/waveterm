@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -348,7 +349,7 @@ func TestDocDiff(t *testing.T) {
 			t.Fatalf("the diff must contain %q, got:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "arc-plandiff") || strings.Contains(got, os.TempDir()) || strings.Contains(got, filepath.ToSlash(os.TempDir())) {
+	if tmp := wavebase.ScratchTempDir(); strings.Contains(got, "plandiff-") || strings.Contains(got, tmp) || strings.Contains(got, filepath.ToSlash(tmp)) {
 		t.Fatalf("the temp dir is stripped, got:\n%s", got)
 	}
 	if got, err := docDiff(ctx, "", "x\n", "p.md"); err != nil || !strings.Contains(got, "\n+x") {

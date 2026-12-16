@@ -2075,14 +2075,15 @@ export function paneView(s: { file: BrainstormFile | null; error: string | null;
     return s.file?.check != null ? "check" : "design";
 }
 
-const RUN_WORKTREES = "arc-wt";
+// a run's worktree under the current or the legacy run-tree root; pkg/wavebase/scratch.go defines the layout
+const RUN_WORKTREE = /(?:^|[\\/])(arc-work[\\/]wt|arc-wt)[\\/]([^\\/]+)/;
 
 // why the gone view's file is gone, saying only what the path shows: a run's worktree, once removed, takes it along
 export function brainstormGoneText(path: string): string {
-    const segs = path.split(/[\\/]/);
-    const at = segs.indexOf(RUN_WORKTREES);
-    if (at >= 0 && segs[at + 1]) {
-        return `It lived in a run's worktree (${RUN_WORKTREES}\\${segs[at + 1]}), which has been removed.`;
+    const found = RUN_WORKTREE.exec(path);
+    if (found) {
+        const root = found[1].replace("/", "\\");
+        return `It lived in a run's worktree (${root}\\${found[2]}), which has been removed.`;
     }
     return `It is no longer at ${path}.`;
 }

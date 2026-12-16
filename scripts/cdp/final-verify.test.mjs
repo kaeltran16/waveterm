@@ -2,11 +2,12 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
+import { SCRATCH, scratchDir } from "../scratchroot.mjs";
 import {
     BUILD_SLOTS,
     EXIT_UNVERIFIED,
@@ -231,12 +232,12 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
         expect(cfg.build.beforeDevCommand).toContain(`--port ${port} --strictPort`);
 
         const env = JSON.parse(readFileSync(envFile, "utf8"));
-        const base = join(dir, "localappdata", "arc-final");
+        const base = join(dir, "localappdata", "arc-work", "final");
         expect(env.CARGO_TARGET_DIR).toBe(join(base, "target"));
         // wavesrv binds <store>/data/wave.sock, and windows caps a unix socket path at 108 bytes: measured on the
         // real base, since this test's base sits under a longer temp dir
         expect(dirname(env.ARC_DEV_DATA_DIR)).toBe(join(base, "stores"));
-        const realBase = join(process.env.LOCALAPPDATA || join(homedir(), ".cache"), "arc-final");
+        const realBase = scratchDir(SCRATCH.final);
         expect(join(realBase, "stores", basename(env.ARC_DEV_DATA_DIR), "data", "wave.sock").length).toBeLessThan(108);
         expect(existsSync(env.ARC_DEV_DATA_DIR)).toBe(false);
         expect(readFileSync(join(out, "waveapp.log"), "utf8")).toBe("boot log");
@@ -377,12 +378,16 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
 
     function makeBase() {
         dir = mkdtempSync(join(tmpdir(), "final-lock-"));
-        const base = join(dir, "localappdata", "arc-final");
+        const base = join(dir, "localappdata", "arc-work", "final");
         mkdirSync(base, { recursive: true });
         return base;
     }
 
-    // takes every free slot, as that many running stages would
+    // the base a pre-change copy of the script, still in a run tree branched before arc-work, builds in and locks on
+    const legacyBase = () => join(dir, "localappdata", "arc-final");
+
+    // takes every free slot, as that many running stages would: pre-change copies, so the stage under test must
+    // compute the same lock for each slot to wait for them
     async function holdSlots(base, count) {
         const held = [];
         for (let i = 0; i < count; i++) held.push((await acquireBuildSlot(base, 0)).lock);
@@ -429,9 +434,9 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
     }, TWO_STAGE_CHILD_MS + AFTER_CHILD_MS);
 
     it("runs two final stages one after the other when one slot is free", async () => {
-        const base = makeBase();
-        const first = await acquireBuildSlot(base, 0);
-        const held = await holdSlots(base, BUILD_SLOTS - 1);
+        makeBase();
+        const first = await acquireBuildSlot(legacyBase(), 0);
+        const held = await holdSlots(legacyBase(), BUILD_SLOTS - 1);
         await close(first.lock);
         try {
             expect(await runTwo(join(dir, "dev.log"))).toEqual(["start", "end", "start", "end"]);
@@ -441,10 +446,10 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
     }, TWO_STAGE_CHILD_MS + AFTER_CHILD_MS);
 
     it("is unverified when other final stages keep every slot past the wait", async () => {
-        const base = makeBase();
-        const held = await holdSlots(base, BUILD_SLOTS);
+        makeBase();
+        const held = await holdSlots(legacyBase(), BUILD_SLOTS);
         try {
-            expect(await acquireBuildSlot(base, 0)).toBeNull();
+            expect(await acquireBuildSlot(legacyBase(), 0)).toBeNull();
             const r = await run({ ...fakeDevEnv("out", join(dir, "dev.log"), 0), ARC_FINAL_LOCK_WAIT_MS: "500" }, [], dir);
             expect(r.killed, `the CLI was still running after ${STAGE_CHILD_MS / 1000} s`).toBe(false);
             expect(r.code).toBe(EXIT_UNVERIFIED);

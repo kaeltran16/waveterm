@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -1753,7 +1753,7 @@ func TestWorkerContractSealsTheReportFromAFile(t *testing.T) {
 
 func TestWorkerReportPathIsPerTaskOutsideTheTree(t *testing.T) {
 	p := WorkerReportPath("dag-1", "t-2")
-	if want := filepath.ToSlash(filepath.Join(os.TempDir(), "arc-reports", "dag-1", "t-2.md")); p != want {
+	if want := filepath.ToSlash(filepath.Join(wavebase.ScratchTempDir(), "reports", "dag-1", "t-2.md")); p != want {
 		t.Fatalf("WorkerReportPath = %q, want %q", p, want)
 	}
 	// Git Bash eats unquoted backslashes, so the path the brief puts on a command line has none

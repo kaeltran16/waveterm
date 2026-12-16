@@ -28,8 +28,12 @@ func TestMain(m *testing.M) {
 	if err := wstore.InitWStore(); err != nil {
 		panic(err)
 	}
-	// a backstop for a test that makes trees without its own root: none may land in the real user cache dir
-	restore := orchestrate.UseWorktreeRootForTest(filepath.Join(dir, "arc-wt"))
+	// a backstop for a test that scans or makes trees without its own roots: none may read or land in the real user
+	// cache dir (the worktree override also turns the legacy root off)
+	restore := orchestrate.UseWorktreeRootForTest(filepath.Join(dir, "arc-work", "wt"))
+	finalBases = func() []string {
+		return []string{filepath.Join(dir, "arc-work", "final"), filepath.Join(dir, "arc-final")}
+	}
 	jarvis.UseClaudeConfigForTest(filepath.Join(dir, "claude", ".claude.json"))
 	code := m.Run()
 	restore()

@@ -39,9 +39,9 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { LEGACY, SCRATCH, legacyScratchDir, scratchDir } from "../scratchroot.mjs";
 import { attach } from "./attach.mjs";
 
 export const EXIT_UNVERIFIED = 3;
@@ -57,7 +57,10 @@ const FIRST_VITE_PORT = 5175;
 // the dirs worktree:prepare junctions into the main checkout that a build writes to. node_modules is left: npm
 // install replaces its junction with a real dir without touching the main checkout's
 const BUILD_JUNCTIONS = ["dist/bin", "src-tauri/target"];
-const FINAL_BASE = join(process.env.LOCALAPPDATA || join(homedir(), ".cache"), "arc-final");
+const FINAL_BASE = scratchDir(SCRATCH.final);
+// the base the build-slot locks are keyed on: a run tree branched before arc-work still runs a copy of this script that
+// builds in arc-final, and that copy and this one must still exclude each other per slot
+const LOCK_BASE = legacyScratchDir(LEGACY.final);
 // each slot is a target dir outside any checkout that pays one cold cargo build and then stays warm (~4.5 GB each)
 export const BUILD_SLOTS = 3;
 // keeps the port scans of stages on different slots apart: they pick ports long before anything binds them
@@ -171,12 +174,12 @@ function slotExeRunning(base, slot) {
 }
 
 // resolves the first free slot and its held lock (close it to release), or null when other stages kept every slot
-// past waitMs
-export async function acquireBuildSlot(base, waitMs, slots = BUILD_SLOTS) {
+// past waitMs. The slots live under base, their locks are keyed on lockBase
+export async function acquireBuildSlot(base, waitMs, slots = BUILD_SLOTS, lockBase = base) {
     const deadline = Date.now() + waitMs;
     for (let waited = false; ; waited = true) {
         for (let slot = 0; slot < slots; slot++) {
-            const path = buildLockPath(base, slot);
+            const path = buildLockPath(lockBase, slot);
             const lock = await listenOn(path);
             if (lock && !slotExeRunning(base, slot)) return { slot, lock };
             if (lock) {
@@ -576,12 +579,14 @@ async function main() {
     const bootMs = Number(process.env.ARC_FINAL_BOOT_MS) || DEFAULT_BOOT_MS;
     const lockWaitMs = Number(process.env.ARC_FINAL_LOCK_WAIT_MS) || DEFAULT_LOCK_WAIT_MS;
     mkdirSync(FINAL_BASE, { recursive: true });
+    // a pipe on windows; elsewhere the lock is a socket file in the dir
+    if (process.platform !== "win32") mkdirSync(LOCK_BASE, { recursive: true });
     const root = process.cwd();
     // refused, not waited for: two stages in one tree are a caller's mistake, and the second would only redo the first
     const treeLock = await acquireTreeLock(FINAL_BASE, root);
     if (!treeLock) unverified(`another final-verify is running in ${root}; run one at a time per tree`);
     const slotStart = Date.now();
-    const held = await acquireBuildSlot(FINAL_BASE, lockWaitMs);
+    const held = await acquireBuildSlot(FINAL_BASE, lockWaitMs, BUILD_SLOTS, LOCK_BASE);
     if (!held) unverified(`other final stages held every build slot for ${Math.round(lockWaitMs / 1000)}s`);
     const timing = { slot: Date.now() - slotStart };
     const { slot, lock } = held;

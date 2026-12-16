@@ -103,13 +103,13 @@ func TestScanRoot_readsOnlyNewestUpToLimit(t *testing.T) {
 	mk("old.jsonl", 3)
 
 	// instrument content reads: only the newest `limit` files should be read, not all 3.
-	orig := readLines
+	orig := readFrom
 	var reads []string
-	readLines = func(path string) []string {
+	readFrom = func(path string, offset int64) ([]byte, error) {
 		reads = append(reads, filepath.Base(path))
-		return orig(path)
+		return orig(path, offset)
 	}
-	defer func() { readLines = orig }()
+	defer func() { readFrom = orig }()
 
 	got := scanProvider(claudeProvider(dir), 0, 2)
 	if len(got) != 2 || got[0].ID != "new" || got[1].ID != "mid" {
@@ -346,13 +346,13 @@ func TestScanCache_reusesUnchangedFiles(t *testing.T) {
 	writeJSONL(t, dir, "a.jsonl", `{"type":"user","cwd":"/x","message":{"content":"hi a"}}`)
 	writeJSONL(t, dir, "b.jsonl", `{"type":"user","cwd":"/x","message":{"content":"hi b"}}`)
 
-	orig := readLines
+	orig := readFrom
 	var reads []string
-	readLines = func(path string) []string {
+	readFrom = func(path string, offset int64) ([]byte, error) {
 		reads = append(reads, filepath.Base(path))
-		return orig(path)
+		return orig(path, offset)
 	}
-	defer func() { readLines = orig }()
+	defer func() { readFrom = orig }()
 
 	first := scanProvider(claudeProvider(dir), 0, 10)
 	if len(first) != 2 {
@@ -413,13 +413,13 @@ func TestScanProviders_mergesByGlobalRecency(t *testing.T) {
 			`{"type":"event_msg","payload":{"type":"user_message","message":"newest codex"}}`, 30*time.Minute)
 	mk(filepath.Join(claudeDir, "claude-old.jsonl"), `{"type":"user","cwd":"/x","message":{"content":"older claude"}}`, 3*time.Hour)
 
-	orig := readLines
+	orig := readFrom
 	var reads []string
-	readLines = func(path string) []string {
+	readFrom = func(path string, offset int64) ([]byte, error) {
 		reads = append(reads, filepath.Base(path))
-		return orig(path)
+		return orig(path, offset)
 	}
-	defer func() { readLines = orig }()
+	defer func() { readFrom = orig }()
 
 	// limit 2 across both providers: the newer codex session must outrank the older claude one, and
 	// only the global top-2 candidates may be read (claude-old never parsed).
@@ -443,14 +443,15 @@ func TestScanProviders_mergesByGlobalRecency(t *testing.T) {
 // and when the transcript is a print-mode run — every model call Wave's own backend makes is print-mode,
 // so that one field excludes all of them without matching a word of any prompt.
 func extractClaudeSession(id string, lines []string) *SessionInfo {
-	return claudeSessionFrom(id, parseClaudeLines(lines))
+	f := new(claudeFold).addLines(lines)
+	return f.session.info(id, f.tokens.total())
 }
 
 // extractClaudeEvents ports frontend/app/view/agents/activityevents.ts:extractClaudeEvents. It does
 // NOT gate the synthetic "finished" on liveness (Go can't know the live roster); assembleEvents only
 // appends "finished" for done sessions, and the frontend strips it for live ones.
 func extractClaudeEvents(lines []string) sessionEvents {
-	return claudeEventsFrom(parseClaudeLines(lines))
+	return new(claudeFold).addLines(lines).events.result()
 }
 
 // scanProvider returns up to limit sessions from one provider's root, newest-first (single-provider

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
@@ -176,18 +177,19 @@ func TestWriteJiraAttachmentStaysInDirAndNeverOverwrites(t *testing.T) {
 }
 
 func TestJiraAttachmentDirIsNewPerCall(t *testing.T) {
+	root := t.TempDir()
+	t.Cleanup(wavebase.UseScratchRootForTest(root))
 	a, err := jiraAttachmentDir("PAY-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(a) })
 	b, err := jiraAttachmentDir("PAY-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(b) })
-	if a == b || !strings.Contains(filepath.Base(a), "PAY-1") {
-		t.Fatalf("dirs %q, %q", a, b)
+	tmp := filepath.Join(root, "tmp")
+	if a == b || filepath.Dir(a) != tmp || filepath.Dir(b) != tmp || !strings.HasPrefix(filepath.Base(a), "jira-PAY-1-") {
+		t.Fatalf("dirs %q, %q; want two jira-PAY-1-* under %s", a, b, tmp)
 	}
 	if entries, _ := os.ReadDir(a); len(entries) != 0 {
 		t.Fatalf("%s is not empty", a)

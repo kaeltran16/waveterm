@@ -12,8 +12,8 @@
 //   arrange/teardown; assertSetupFixtureInstalled(h) is the hard gate before any mutation click.
 //   readSetupFixture(h) / controlSetupFixture(h, op, arg) / callSummary(snapshot) drive and inspect it.
 import * as nodeFs from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, relative, isAbsolute } from "node:path";
+import { scratchTempDir } from "../scratchroot.mjs";
 import { APP_MOD } from "./scenarios-shared.mjs";
 
 export const SETUP_SCENARIO_NAMES = ["setup-instructions", "setup-skills", "setup-import", "setup-narrow"];
@@ -799,7 +799,7 @@ export async function resetSetupStores(h) {
 // down a context that arrange never returned
 export async function arrangeSetupFixture(h, name, deps = {}) {
     const fs = deps.fs ?? nodeFs;
-    const root = fs.mkdtempSync(join(deps.tmpdir ?? tmpdir(), "arc-setup-fixture-"));
+    const root = fs.mkdtempSync(join(deps.tmpdir ?? scratchTempDir(), "setup-fixture-"));
     try {
         const fixture = createSetupFixture(name, root);
         const handle = await installSetupFixture(h, fixture, deps);

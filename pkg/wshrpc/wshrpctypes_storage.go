@@ -15,12 +15,12 @@ type StorageCommands interface {
 }
 
 const (
-	StorageKind_RunTree     = "runtree"     // a folder under the worktree root (arc-wt)
+	StorageKind_RunTree     = "runtree"     // a folder under a worktree root (arc-work\wt, or the legacy arc-wt)
 	StorageKind_LegacyTree  = "legacytree"  // <project>\.waveterm\worktrees\<key>
 	StorageKind_LegacyGroup = "legacygroup" // a project's emptied, untracked legacy folders of finished runs, one row
 	StorageKind_Branch      = "branch"      // a wave/* branch with no tree
-	StorageKind_FinalSlot   = "finalslot"   // %LOCALAPPDATA%\arc-final\target[-N]
-	StorageKind_FinalStores = "finalstores" // %LOCALAPPDATA%\arc-final\stores[-N], one row
+	StorageKind_FinalSlot   = "finalslot"   // <Final base>\target[-N]; the bases are arc-work\final and the legacy arc-final
+	StorageKind_FinalStores = "finalstores" // <Final base>\stores[-N], one row per base
 	StorageKind_FinalShots  = "finalshots"  // <data>\final-shots, one row
 	StorageKind_FinalOut    = "finalout"    // hand-run Final output, one row per location
 	StorageKind_Transcripts = "transcripts" // ~/.claude/projects or ~/.pi, one row each

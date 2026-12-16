@@ -22,6 +22,19 @@ var ErrTreeBusy = errors.New("the engine is removing it")
 
 func WorktreeRoot() string { return worktreeRoot() }
 
+// WorktreeRoots are the roots engine trees live under: the new one first, then the legacy one, each only when
+// resolvable.
+func WorktreeRoots() []string {
+	var roots []string
+	root, legacy := worktreeRoots()
+	for _, r := range []string{root, legacy} {
+		if r != "" {
+			roots = append(roots, r)
+		}
+	}
+	return roots
+}
+
 func LegacyWorktreesDir(projectPath string) string {
 	return filepath.Join(projectPath, ".waveterm", "worktrees")
 }

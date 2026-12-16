@@ -45,18 +45,19 @@ function item(r: StorageReportData, shortPath: string): StorageItem {
 const text = (parts: { text: string }[]) => parts.map((p) => p.text).join("");
 
 describe("storage (board Main)", () => {
-    it("lists three sections with 13 Left over rows", () => {
+    it("lists three sections with 14 Left over rows", () => {
         const sections = storageSections(S.storage, NOW);
         expect(sections.map((s) => [s.group, s.title, s.meta])).toEqual([
             ["left", "Left over", "its run finished, or no run owns it"],
             ["inuse", "In use", "a run is working in it"],
             ["kept", "Kept on purpose", "caches and history Arc reads"],
         ]);
-        expect(sections.map((s) => s.rows.length)).toEqual([13, 1, 7]);
+        expect(sections.map((s) => s.rows.length)).toEqual([14, 1, 9]);
     });
     it("orders Left over by kind then newest, and Kept by size", () => {
         const [left, , kept] = storageSections(S.storage, NOW);
         expect(left.rows.map((w) => w.path)).toEqual([
+            "wt\\7c1e4f2a",
             "arc-wt\\bd67b1fe",
             "arc-wt\\3425249d",
             "arc-wt\\009152b3",
@@ -73,31 +74,33 @@ describe("storage (board Main)", () => {
         ]);
         expect(kept.rows.map((w) => w.path)).toEqual([
             "arc-final\\target",
+            "final\\target",
             "arc-final\\target-1",
             "arc-final\\target-2",
             ".claude\\projects",
             "data\\final-shots (31)",
             ".pi",
             "arc-final\\stores-* (2)",
+            "final\\stores-* (1)",
         ]);
     });
     it("shows the stat tiles, the Clear button and the nav summary", () => {
         expect(storageStats(S.storage)).toEqual([
-            { group: "left", label: "Left over", value: "375 MB", bytes: expect.any(Number), sub: "13 items" },
+            { group: "left", label: "Left over", value: "375 MB", bytes: expect.any(Number), sub: "14 items" },
             { group: "inuse", label: "In use", value: "51 MB", bytes: expect.any(Number), sub: "1 live run" },
             {
                 group: "kept",
                 label: "Kept on purpose",
-                value: "14.2 GB",
+                value: "17.5 GB",
                 bytes: expect.any(Number),
-                sub: "7 items · caches and history",
+                sub: "9 items · caches and history",
             },
         ]);
         // the tile rolls bytes, so it has to be the number the shown value was formatted from
-        expect(storageStats(S.storage).map((t) => fmtSize(t.bytes ?? -1))).toEqual(["375 MB", "51 MB", "14.2 GB"]);
+        expect(storageStats(S.storage).map((t) => fmtSize(t.bytes ?? -1))).toEqual(["375 MB", "51 MB", "17.5 GB"]);
         expect(clearButton(S.storage)).toEqual({ show: true, enabled: true, label: "Clear 326 MB left over" });
         expect(rescanEnabled(S.storage)).toBe(true);
-        expect(navSummary(S.storage)).toEqual({ count: "14.6 GB", pill: "375 MB left over" });
+        expect(navSummary(S.storage)).toEqual({ count: "17.9 GB", pill: "375 MB left over" });
         expect(scannedLabel(S.storage, NOW)).toBe("scanned 09:40");
         expect(resultNotice(S.storage)).toBeNull();
         expect(pollWanted(S.storage)).toBe(false);
@@ -209,7 +212,7 @@ describe("clearPlan (board Confirm)", () => {
         expect(plan.lead).toBe(CLEAR_LEAD);
         expect(plan.lead).toBe("Deletes what no run needs and loses nothing:");
         expect(plan.lines).toEqual([
-            "21 empty run folders",
+            "22 empty run folders",
             "2 wave branches whose commits are on other branches",
             "23 output folders of Finals run by hand",
             "5 agent transcript folders of finished runs: those runs lose their agent replay but keep their Usage",
@@ -217,7 +220,7 @@ describe("clearPlan (board Confirm)", () => {
         expect(plan.skipped).toEqual([{ path: SKIPPED, reason: "2 commits are only on its branch." }]);
         expect(plan.tail).toBe(CLEAR_TAIL);
         expect(plan.tail).toBe("Live runs and kept items are never touched.");
-        expect(plan.ids).toHaveLength(12);
+        expect(plan.ids).toHaveLength(13);
         expect(plan.ids).not.toContain(row(S.storage, SKIPPED).id);
     });
     it("drops a line whose count is 0", () => {
@@ -311,12 +314,12 @@ describe("deletePlan (board DeleteOne)", () => {
 
 describe("states", () => {
     it("clearing: progress on the button, row tags, no Delete anyway, no Rescan", () => {
-        expect(clearButton(S.clearing)).toEqual({ show: true, enabled: false, label: "Clearing 7 of 12…" });
+        expect(clearButton(S.clearing)).toEqual({ show: true, enabled: false, label: "Clearing 8 of 13…" });
         expect(rescanEnabled(S.clearing)).toBe(false);
         expect(pollWanted(S.clearing)).toBe(true);
         const all = rows(S.clearing);
         expect(all.some((w) => w.canDelete)).toBe(false);
-        expect(all.filter((w) => w.tag?.text === "Cleared")).toHaveLength(6);
+        expect(all.filter((w) => w.tag?.text === "Cleared")).toHaveLength(7);
         expect(all.filter((w) => w.tag?.text === "Clearing…").map((w) => [w.path, w.tag.tone])).toEqual([
             ["wave/f15cd1a3", "accent"],
         ]);
@@ -325,7 +328,7 @@ describe("states", () => {
     });
     it("cleared: the notice names the held folder and that row says why", () => {
         expect(resultNotice(S.cleared)).toEqual({
-            text: "Cleared 11 items, 326 MB freed.",
+            text: "Cleared 12 items, 326 MB freed.",
             failure: "1 couldn’t be cleared",
             failureWhy: "a process still has arc-wt\\3425249d open.",
         });
@@ -337,7 +340,7 @@ describe("states", () => {
         expect(held.losesMuted).toBe(false);
         expect(clearButton(S.cleared)).toEqual({ show: true, enabled: true, label: "Clear again" });
         expect(storageStats(S.cleared)[0]).toMatchObject({ value: "49 MB", sub: "2 items" });
-        expect(navSummary(S.cleared)).toEqual({ count: "14.3 GB", pill: "49 MB left over" });
+        expect(navSummary(S.cleared)).toEqual({ count: "17.6 GB", pill: "49 MB left over" });
         expect(row(S.cleared, SKIPPED).canDelete).toBe(true);
     });
     it("scanning: pending stats, no sections, no Clear, polling", () => {
@@ -470,6 +473,20 @@ describe("storage row text", () => {
             expect(one({ onlycount: 2, dirty: 1, branch: BRANCH }).loses).toBe(
                 "2 commits only on wave/5c5c5c5c and 1 uncommitted file"
             );
+        });
+    });
+
+    describe("path label", () => {
+        const UUID = "1a2b3c4d-0000-4000-8000-000000000000";
+        it.each([
+            ["runtree", "C:\\L\\arc-work\\wt\\1a2b3c4d-t-1", 0, "wt\\1a2b3c4d-t-1"],
+            ["runtree", `C:\\L\\arc-wt\\${UUID}-final`, 0, "arc-wt\\1a2b3c4d-final"],
+            ["finalslot", "C:\\L\\arc-work\\final\\target", 0, "final\\target"],
+            ["finalslot", "C:\\L\\arc-final\\target-2", 0, "arc-final\\target-2"],
+            ["finalstores", "C:\\L\\arc-work\\final", 2, "final\\stores-* (2)"],
+            ["finalstores", "C:\\L\\arc-final", 3, "arc-final\\stores-* (3)"],
+        ])("names a %s at %s by the folder it sits in", (kind, path, count, label) => {
+            expect(one({ kind, path, count, group: "kept" }).path).toBe(label);
         });
     });
 

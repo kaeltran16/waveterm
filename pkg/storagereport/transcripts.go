@@ -38,7 +38,7 @@ var keepTranscriptDirs = usagestats.KeepTranscriptDirs
 type transcriptRoot struct {
 	harness string
 	dir     string
-	head    string // a run tree's folder name: head, then the tree's name (and any subfolder), then tail
+	heads   []string // a run tree's folder name: a worktree root's head, then the tree's name (and any subfolder), then tail
 	tail    string
 }
 
@@ -48,11 +48,14 @@ type transcriptFolder struct {
 
 // transcriptRoots: Claude names a session's folder SlugifyCwd(cwd); pi names it "--" + cwd with no leading
 // separator and every separator and colon a dash + "--".
-func transcriptRoots(home, worktreeRoot string) []transcriptRoot {
-	return []transcriptRoot{
-		{harness: "claude", dir: filepath.Join(home, ".claude", "projects"), head: agentobserve.SlugifyCwd(worktreeRoot) + "-"},
-		{harness: "pi", dir: filepath.Join(home, ".pi", "agent", "sessions"), head: "--" + piPathName(worktreeRoot) + "-", tail: "--"},
+func transcriptRoots(home string, worktreeRoots []string) []transcriptRoot {
+	claude := transcriptRoot{harness: "claude", dir: filepath.Join(home, ".claude", "projects")}
+	pi := transcriptRoot{harness: "pi", dir: filepath.Join(home, ".pi", "agent", "sessions"), tail: "--"}
+	for _, root := range worktreeRoots {
+		claude.heads = append(claude.heads, agentobserve.SlugifyCwd(root)+"-")
+		pi.heads = append(pi.heads, "--"+piPathName(root)+"-")
 	}
+	return []transcriptRoot{claude, pi}
 }
 
 func piPathName(path string) string {
@@ -62,11 +65,20 @@ func piPathName(path string) string {
 
 // runPrefix is the run prefix a session folder's name holds, "" when it is no run tree's folder.
 func (r transcriptRoot) runPrefix(name string) string {
+	for _, head := range r.heads {
+		if prefix := r.headRunPrefix(name, head); prefix != "" {
+			return prefix
+		}
+	}
+	return ""
+}
+
+func (r transcriptRoot) headRunPrefix(name, head string) string {
 	// both names come from a Windows path in practice, whose case Claude and pi keep as the cwd had it
-	if len(name) < len(r.head) || !strings.EqualFold(name[:len(r.head)], r.head) {
+	if len(name) < len(head) || !strings.EqualFold(name[:len(head)], head) {
 		return ""
 	}
-	rest, ok := strings.CutSuffix(name[len(r.head):], r.tail)
+	rest, ok := strings.CutSuffix(name[len(head):], r.tail)
 	if !ok || len(rest) < runPrefixLen || (len(rest) > runPrefixLen && rest[runPrefixLen] != '-') {
 		return ""
 	}
@@ -80,7 +92,7 @@ func (r transcriptRoot) runPrefix(name string) string {
 // runTranscriptFolders is every run tree's transcript folder by run prefix, Claude's before pi's.
 func runTranscriptFolders(home string) (map[string][]transcriptFolder, error) {
 	groups := map[string][]transcriptFolder{}
-	for _, root := range transcriptRoots(home, orchestrate.WorktreeRoot()) {
+	for _, root := range transcriptRoots(home, orchestrate.WorktreeRoots()) {
 		names, err := listDirs(root.dir)
 		if err != nil {
 			return nil, err
@@ -217,9 +229,13 @@ func (s *scanner) probeRunTranscripts(item wshrpc.StorageItem) (wshrpc.StorageIt
 	if len(folders) == 0 {
 		return item, ErrGone
 	}
-	trees, err := listDirs(orchestrate.WorktreeRoot())
-	if err != nil {
-		return item, err
+	var trees []string
+	for _, root := range orchestrate.WorktreeRoots() {
+		names, err := listDirs(root)
+		if err != nil {
+			return item, err
+		}
+		trees = append(trees, names...)
 	}
 	runs, err := runsByPrefix(s.ctx)
 	if err != nil {

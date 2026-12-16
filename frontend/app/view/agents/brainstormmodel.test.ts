@@ -1449,13 +1449,14 @@ describe("drawnDecisionParts", () => {
 });
 
 describe("brainstormGoneText", () => {
-    it("names the run's worktree for a path under arc-wt", () => {
-        const path = "C:\\Users\\x\\AppData\\Local\\arc-wt\\be10d02a\\.superpowers\\brainstorm\\t\\brainstorm.json";
-        expect(brainstormGoneText(path)).toBe(
-            "It lived in a run's worktree (arc-wt\\be10d02a), which has been removed."
-        );
-        expect(brainstormGoneText("/home/x/arc-wt/be10d02a/.superpowers/brainstorm/t/brainstorm.json")).toBe(
-            "It lived in a run's worktree (arc-wt\\be10d02a), which has been removed."
+    it.each([
+        ["C:\\Users\\x\\AppData\\Local\\arc-work\\wt\\be10d02a", "arc-work\\wt\\be10d02a"],
+        ["/home/x/.cache/arc-work/wt/be10d02a", "arc-work\\wt\\be10d02a"],
+        ["C:\\Users\\x\\AppData\\Local\\arc-wt\\be10d02a", "arc-wt\\be10d02a"],
+        ["/home/x/arc-wt/be10d02a", "arc-wt\\be10d02a"],
+    ])("names the run's worktree for a path under %s", (tree, named) => {
+        expect(brainstormGoneText(`${tree}/.superpowers/brainstorm/t/brainstorm.json`)).toBe(
+            `It lived in a run's worktree (${named}), which has been removed.`
         );
     });
 
