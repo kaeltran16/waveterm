@@ -23,14 +23,13 @@ import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } 
 import { briefingCursorAtom } from "./briefingstore";
 import {
     hubTimeline,
-    ofInitiative,
     unnamedLiveRuns,
     type HubTimeline,
     type PinnedLine,
     type TimelineEntry,
 } from "./hubtimelinemodel";
+import { ofInitiative } from "./initiativewaits";
 
-const TAB_PREFIX = "tab:";
 const SHORT_ID = 8;
 
 // the feed's time column, its width set once on the feed (timeColumn) in the column's own font, whose ch it counts
@@ -124,11 +123,9 @@ export function useHubTimeline(model: AgentsViewModel, effort: Effort): HubTimel
     const workers = useAtomValue(model.agentsAtom);
     const seenTs = useAtomValue(briefingCursorAtom);
     const now = useAtomValue(model.structuralNowAtom);
-    const conductor = effort.autonomy?.conductor;
-    const conductorTab = conductor?.startsWith(TAB_PREFIX) ? conductor.slice(TAB_PREFIX.length) : null;
     return useMemo(
-        () => hubTimeline({ effort, runs, workers, conductorTab, seenTs, now, runWaits, digests }),
-        [effort, runs, workers, conductorTab, seenTs, now, runWaits, digests]
+        () => hubTimeline({ effort, runs, workers, seenTs, now, runWaits, digests }),
+        [effort, runs, workers, seenTs, now, runWaits, digests]
     );
 }
 

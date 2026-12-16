@@ -6,8 +6,8 @@
 // live work (Working now) and the fresh feed (Since you looked), both from Hub's Timeline model. It reads the seen
 // mark and never moves it.
 
-import { autonomyFace, capitalize, gateWaitText, nextWake } from "@/app/view/jarvis/autonomymodel";
-import { chunkTone, type ChunkTone } from "@/app/view/jarvis/effortmodel";
+import { autonomyFace, capitalize, gateWaitText } from "@/app/view/jarvis/autonomymodel";
+import { chunkTone, nextWake, type ChunkTone } from "@/app/view/jarvis/effortmodel";
 import type { HubTimeline, PinnedLine, TimelineEntry } from "@/app/view/jarvis/hubtimelinemodel";
 import { formatAge, formatAgeShort, type AgentVM } from "./agentsviewmodel";
 import { plural } from "./cockpitsurfacemodel";
@@ -128,7 +128,7 @@ function lineOf(i: ConductorTabInput): ConductorLine {
     const a = i.effort.autonomy;
     // the badge is the mode's own word: the line says what the conductor waits for
     const mode = a != null ? { ...a, gatewait: undefined } : undefined;
-    const word = autonomyFace(mode, { finishing: [], wake: null, now: i.now })?.state ?? null;
+    const word = autonomyFace(mode, { waits: [], wake: null, now: i.now })?.state ?? null;
     const c = i.conductor;
     if (c.state === "asking") {
         return { tone: "asks", text: "Asks you", time: sinceClock(c.blockedMs, i.now), word };

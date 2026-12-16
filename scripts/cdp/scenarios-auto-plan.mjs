@@ -3,7 +3,7 @@
 // that opened in place became the tab with the conductor dashboard, 2026-12-04). The "autonomy" briefing fixture seeds
 // the rows; its plans (briefingfixtures.ts AUTONOMY_PLANS) are put in the effort detail cache, since a fixture oid never
 // reaches EffortGetCommand. The writes, Pause and Make manual, are caught, so no conductor is touched.
-import { lookEval, MODELS_VIEWPORT, releaseRpc } from "./scenarios-shared.mjs";
+import { lookEval, MODELS_VIEWPORT, releaseRpc, seedAutonomyRuns } from "./scenarios-shared.mjs";
 
 const FIXTURES = `await mod("app/view/jarvis/briefingfixtures.ts")`;
 
@@ -92,23 +92,25 @@ const rowMenuItems = (h, title) =>
         return labels;
     `);
 
-// closes the conductor of the initiative's fixture (or puts it back), with a wake on its last chunk, and redraws
-async function closeConductor(h, oid, closed) {
-    await seedPlans(h, false);
-    await setFixture(h, null);
-    await lookEval(h, `
-        const { AUTONOMY_PLANS, BRIEFING_FIXTURES } = ${FIXTURES};
-        const plan = AUTONOMY_PLANS.find((e) => e.oid === ${JSON.stringify(oid)});
-        const summary = BRIEFING_FIXTURES.autonomy.load.snapshot.state.efforts.find((e) => e.oref === "effort:" + plan.oid);
-        const wakets = ${closed} ? new Date(2099, 0, 5, 9, 0).getTime() : undefined;
-        for (const e of [plan, summary]) {
-            e.autonomy = { ...e.autonomy, conductor: ${closed} ? undefined : "tab:fixture-conductor", workspace: ${closed} ? "fixture-ws" : undefined };
-            e.chunks.at(-1).wakets = wakets;
-        }
+// the row's second line, the band's text and the Timeline's entries of the initiative titled `title`, whose tab is
+// open, once the band's text holds `want` (or as they read when it never does)
+const readWait = (h, title, want) =>
+    lookEval(h, `
+        ${TAB_OF}
+        const title = ${JSON.stringify(title)};
+        const text = () => flat(tabOf(title)?.querySelector("[data-jarvis-autonomy-band-text]"));
+        await until(() => text().includes(${JSON.stringify(want)}), 4000);
+        tabOf(title)?.querySelector('[data-hub-initiative-switch="timeline"]')?.click();
+        const entries = () => [...(tabOf(title)?.querySelectorAll("[data-hub-timeline-entry]") ?? [])].map((e) => e.dataset.hubTimelineEntry);
+        await until(() => entries().length > 0, 3000);
+        const row = [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((el) => flat(el).includes(title));
+        return {
+            band: text(),
+            row: flat(row?.querySelector("[data-jarvis-autonomy-line]")),
+            state: row?.querySelector("[data-jarvis-initiative-state]")?.dataset.jarvisInitiativeState ?? null,
+            entries: entries(),
+        };
     `);
-    await setFixture(h, "autonomy");
-    await seedPlans(h, true);
-}
 
 // the fixture's initiative with no conductor, as Make manual leaves one whose branch is not on main
 const KEPT_OID = "auto-plain";
@@ -181,6 +183,7 @@ export const autoPlan = {
         await h.goto("jarvis");
         await setFixture(h, "autonomy");
         await seedPlans(h, true);
+        await seedAutonomyRuns(h, {});
         const fx = await lookEval(h, `
             const { AUTONOMY_FIXTURE, AUTO_PLAN_FIXTURE } = ${FIXTURES};
             return { ...AUTONOMY_FIXTURE, plan: AUTO_PLAN_FIXTURE };
@@ -210,12 +213,12 @@ export const autoPlan = {
         // 2. paused: Resume, and Plan's status menus are back
         const paused = await openPlan(h, fx.paused);
         steps.push({
-            step: "2. a paused initiative's band offers Resume, and every Plan row's status menu is back",
+            step: "2. a paused initiative's band names the run that finishes and offers Resume, and every Plan row's status menu is back",
             ok:
                 paused?.state === "paused" &&
                 same(paused.controls, ["resume"]) &&
                 same(paused.primary, ["resume"]) &&
-                paused.text.startsWith("Paused by you.") &&
+                paused.text === `Paused by you. Run “${fx.pausedRun}” finishes; nothing new starts.` &&
                 !paused.locked &&
                 paused.rows > 0 &&
                 paused.menus === paused.rows,
@@ -298,23 +301,30 @@ export const autoPlan = {
             detail: JSON.stringify(sent),
         });
 
-        // 7. the auto initiative once its idle conductor's tab is closed: its row and band say when it next wakes
-        await closeConductor(h, fx.plan.oid, true);
-        const waiting = await openPlan(h, fx.auto);
-        const row = await lookEval(h, `
-            return flat([...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((el) => flat(el).includes(${JSON.stringify(fx.auto)})));
-        `);
-        await h.shot("cdp-shots/auto-plan-7-waiting.png");
-        await closeConductor(h, fx.plan.oid, false);
+        // 7. an auto initiative whose idle conductor's tab was closed: its row and band name the live run no chunk names,
+        // then, with no reload, its next wake once that run has landed; its Timeline keeps its conductor's entries. Its
+        // row is past its project's cap
+        await moreInitiatives("more");
+        const waiting = await openPlan(h, fx.closed);
+        const onRun = await readWait(h, fx.closed, fx.closedRun);
+        await h.shot("cdp-shots/auto-plan-7-waiting-run.png");
+        await seedAutonomyRuns(h, { closed: { status: "done", land: { state: "landed" }, completedts: Date.now() } });
+        const onWake = await readWait(h, fx.closed, "next wake");
+        await h.shot("cdp-shots/auto-plan-7-waiting-wake.png");
+        await moreInitiatives("less");
+        const WAKE = /next wake \w{3} \d+ \d{4} 09:00$/;
         steps.push({
-            step: "7. with its idle conductor's tab closed, the row and band read waiting and the next wake, with Pause and no Go to it",
+            step: "7. with its idle conductor's tab closed, the row and band name the live run, then the next wake once it has landed, with Pause and no Go to it, and the Timeline lists the chunks the conductor added",
             ok:
-                /next wake \w{3} \d+ \d{4} 09:00$/.test(waiting?.text ?? "") &&
-                same(waiting.controls, ["pause"]) &&
+                same(waiting?.controls, ["pause"]) &&
                 !waiting.go &&
-                row.includes("waiting") &&
-                row.includes("next wake"),
-            detail: JSON.stringify({ text: waiting?.text, controls: waiting?.controls, go: waiting?.go, row }),
+                onRun?.band === `Waiting, conductor tab closed: run “${fx.closedRun}”` &&
+                onRun.state === "waiting" &&
+                onRun.row === `tab closedwaits for run “${fx.closedRun}”` &&
+                WAKE.test(onWake?.band ?? "") &&
+                WAKE.test(onWake.row) &&
+                [onRun, onWake].every((r) => r.entries.includes("chunks-added")),
+            detail: JSON.stringify({ controls: waiting?.controls, go: waiting?.go, onRun, onWake }),
         });
 
         // 8. Make manual waits out the undo window: Undo sends nothing, and the commit sends leave, with the RPC caught
@@ -478,6 +488,7 @@ export const autoPlan = {
         `
         ).catch(() => {});
         await seedPlans(h, false).catch(() => {});
+        await seedAutonomyRuns(h, null).catch(() => {});
         await setFixture(h, null).catch(() => {});
     },
 };

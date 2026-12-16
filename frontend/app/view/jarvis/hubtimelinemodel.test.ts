@@ -64,7 +64,6 @@ const input = (over: Partial<TimelineInput>): TimelineInput => ({
     effort: effort([]),
     runs: [],
     workers: [],
-    conductorTab: "con",
     seenTs: null,
     now: NOW,
     runWaits: {},
@@ -285,6 +284,18 @@ describe("hubTimeline: workers", () => {
         ]);
     });
 
+    it("keeps its conductor's entries and its pinned workers once the conductor's tab is closed", () => {
+        const events = [ev(40, "worker-started", "w1 scout", "b"), ev(8, "auto-paused")];
+        const closed = {
+            ...e(events),
+            autonomy: { state: "auto", workspace: "ws-1" },
+        };
+        const workers = [agent("w1", { initiativeId: "e1" }), agent("x", { initiativeId: "e2" })];
+        const i = input({ effort: closed, workers });
+        expect(hubTimeline(i).pinned.map((p) => p.id)).toEqual(["w1"]);
+        expect(feed(i).map((x) => x.kind)).toEqual(["paused", "worker"]);
+    });
+
     it.each([
         ["orphaned", "w1 orphaned", "orphaned", null],
         ["closed", "w1 closed", "closed", null],
@@ -400,7 +411,7 @@ describe("hubTimeline: initiative events", () => {
             ev(30, "worker-started", "w1 scout", "a"),
         ];
         const r = run("r1", { conductoreffort: undefined, effortref: { effortoid: "e1", chunklabel: "a" } });
-        const entries = feed(input({ effort: effort(chunks, events, null), runs: [r], conductorTab: null }));
+        const entries = feed(input({ effort: effort(chunks, events, null), runs: [r] }));
         expect(entries.map((x) => x.kind)).toEqual(["call", "run"]);
     });
 

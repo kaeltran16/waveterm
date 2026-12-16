@@ -590,11 +590,12 @@ const keylessFirst = keylessRun(KEYLESS_RUN_GOAL, NOW - 2 * HOUR);
 
 // "autonomy": initiatives the conductor drives, in each state Hub draws (board Main of the autonomous
 // initiatives plan). Waiting holds the five initiative cards and a chunk the conductor parked; Initiatives
-// holds an auto row with the conductor's latest move, one whose start the CPU gate refused, a paused row with a run
-// finishing, and an ordinary row that offers Run autonomously.
+// holds an auto row with the conductor's latest move, one whose start the CPU gate refused, one whose conductor's tab
+// was closed, a paused row with a run finishing, and an ordinary row that offers Run autonomously.
 export const AUTONOMY_FIXTURE = {
     auto: "Conductor mode",
     gated: "Ingest lag replay",
+    closed: "Nightly eval sweep",
     paused: "Cockpit polish follow-ups",
     checkin: "Detector rules",
     review: "Consumer lag alerts",
@@ -606,6 +607,9 @@ export const AUTONOMY_FIXTURE = {
     latest: "started Pause gate on run and worker starts",
     checkinOid: "auto-checkin",
     gatedOid: "auto-gated",
+    closedOid: "auto-closed",
+    closedRun: "Score the sweep against the holdout",
+    pausedRun: "Even out the tile spacing",
     stoppedOid: "auto-stopped",
 };
 const autoEffort = (
@@ -707,6 +711,24 @@ const AUTONOMY_EFFORTS: EffortSummary[] = [
             gatewait: { resource: "cpu", project: REVIEW_PROJECT, role: "worker", ts: NOW - 11 * MIN },
         },
         { ts: NOW - 13 * MIN, text: "sized the replay worker" }
+    ),
+    // its run is on no chunk, and one chunk has a wake
+    autoEffort(
+        AUTONOMY_FIXTURE.closedOid,
+        AUTONOMY_FIXTURE.closed,
+        13 * MIN,
+        chunksOf(2, 2, [
+            { label: "read the next sweep", status: "pending", wakets: new Date(2099, 0, 5, 9, 0).getTime() },
+        ]),
+        {
+            state: "auto",
+            baseline: 5,
+            landing: "main",
+            handoffts: HANDOFF,
+            workspace: "fixture-ws",
+            session: "fixture-session",
+        },
+        { ts: NOW - 14 * MIN, text: "started the scoring run" }
     ),
     autoEffort(
         "auto-paused",
@@ -846,7 +868,27 @@ const autonomyAttention: AttentionItem[] = [
         "synced with main 5h ago"
     ),
 ];
-// the live runs on the autonomy fixture's chunks, whose status the plan's chunk rows read as their stage
+// the runs the closed and the paused initiative wait for. A row and a band read the loaded runs, which no briefing
+// fixture fills, so the scenarios put these among them
+const waitedRun = (id: string, title: string, effortOid: string): Run =>
+    ({
+        oid: id,
+        id,
+        version: 1,
+        goal: title,
+        title,
+        status: "executing",
+        mode: "orchestrator",
+        projectpath: REVIEW_PROJECT,
+        phases: [],
+        createdts: NOW - 20 * MIN,
+        conductoreffort: effortOid,
+    }) as Run;
+export const AUTONOMY_RUNS = {
+    closed: waitedRun("auto-closed-run", AUTONOMY_FIXTURE.closedRun, AUTONOMY_FIXTURE.closedOid),
+    paused: waitedRun("auto-paused-run", AUTONOMY_FIXTURE.pausedRun, "auto-paused"),
+};
+// the live runs on the auto initiative's chunks, as Runs lists them
 const autoRun = (oref: string, title: string, status: string): ActiveWorkItem => ({
     project: REVIEW_PROJECT,
     kind: "run",

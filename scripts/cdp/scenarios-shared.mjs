@@ -1430,6 +1430,26 @@ export const REPLY_LIB = `
         replyOf(card).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, code: key, shiftKey }));
 `;
 
+// Puts the runs the autonomy briefing fixture's initiatives wait for among the loaded runs, each with what `over` gives
+// under its name changed, so a run lands under an open page; null takes them out. They sit in a channel of their own: a
+// refresh replaces only the channels it fetched.
+export const seedAutonomyRuns = (h, over) =>
+    lookEval(h, `
+        const { AUTONOMY_RUNS } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const { cockpitRunsAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const CHANNEL = "fixture-autonomy";
+        const over = ${JSON.stringify(over)};
+        globalStore.set(cockpitRunsAtom, (prev) => {
+            const byChannel = { ...prev.byChannel };
+            delete byChannel[CHANNEL];
+            if (over != null) {
+                byChannel[CHANNEL] = Object.entries(AUTONOMY_RUNS).map(([name, run]) => ({ ...run, ...over[name] }));
+            }
+            return { ...prev, byChannel };
+        });
+    `);
+
 // The Skeleton placeholders under a root (Skeleton draws animate-pulse on bg-edge-strong), each with its size and
 // corner, and a step on the one at index i against what its class names: height or min-height in px, the width as a
 // share of its parent, the radius.

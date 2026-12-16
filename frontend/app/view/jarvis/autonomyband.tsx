@@ -14,20 +14,16 @@ import { TabRpcClient } from "@/app/store/wshrpcutil";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { fetchUsage } from "@/app/view/agents/usagestore";
 import { cn, fireAndForget } from "@/util/util";
+import { useAtomValue } from "jotai";
 import { GitBranch, Pause, Play } from "lucide-react";
-import { useEffect, useState } from "react";
-import {
-    autonomyBand,
-    finishingWork,
-    nextWake,
-    spentSoFar,
-    type AutonomyBand,
-    type BandControl,
-} from "./autonomymodel";
+import { useEffect, useMemo, useState } from "react";
+import { autonomyBand, spentSoFar, type AutonomyBand, type BandControl } from "./autonomymodel";
 import { stateRpcTimeoutMs } from "./briefingstore";
 import { MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 import { mergeEffort, mergeNotice } from "./effortmerge";
+import { nextWake } from "./effortmodel";
+import { initiativeWaitsAtom } from "./initiativewaitsstore";
 import { openAfter, openOrPeek } from "./openref";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -128,9 +124,12 @@ export function AutonomyBandView({
     const a = effort.autonomy!;
     const spent = useSpent(effort.oid, effort.createdts);
     const [busy, setBusy] = useState(false);
+    const waits = useAtomValue(
+        useMemo(() => initiativeWaitsAtom(model, effort.oid, a.conductor), [model, effort.oid, a.conductor])
+    );
     const band = autonomyBand(a, {
         latest,
-        finishing: finishingWork(effort.chunks ?? []),
+        waits,
         wake: nextWake(effort.chunks ?? []),
         total: effort.chunks?.length ?? 0,
         spent,

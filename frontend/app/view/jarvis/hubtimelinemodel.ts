@@ -13,12 +13,12 @@ import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { isLiveRun, runLineFace, runStage, type RunWait } from "@/app/view/agents/cockpitsessionmodel";
 import { isTerminal } from "@/app/view/agents/runmodel";
 import { plainSummary } from "./briefrows";
+import { isInitiativeWorker, ofInitiative } from "./initiativewaits";
 
 export type TimelineInput = {
     effort: Effort;
     runs: Run[];
     workers: AgentVM[];
-    conductorTab: string | null;
     seenTs: number | null;
     now: number;
     runWaits: Record<string, RunWait | null>;
@@ -147,9 +147,6 @@ function calls(e: Effort): TimelineEntry[] {
         })
     );
 }
-
-export const ofInitiative = (run: Run, effortOid: string) =>
-    run.conductoreffort === effortOid || run.effortref?.effortoid === effortOid;
 
 /** Pure: the initiative's live runs no chunk's work refs name. The overview beside the timeline loads the digests of
  *  those the refs name, so the timeline loads only these. */
@@ -314,12 +311,10 @@ function agentSince(a: AgentVM, now: number): number | null {
 
 // a worker is live until its newest turn event is an end: an answer starts its next turn
 function workerPins(i: TimelineInput, turns: WorkerTurn[], starts: WorkerStart[]): PinnedLine[] {
-    if (i.conductorTab == null) {
-        return [];
-    }
+    const { oid, autonomy } = i.effort;
     const newest = new Map(turns.map((t) => [t.tabId, t.kind]));
     return i.workers
-        .filter((a) => a.parentTabId === i.conductorTab && newest.get(a.id) !== "ended")
+        .filter((a) => isInitiativeWorker(a, oid, autonomy?.conductor) && newest.get(a.id) !== "ended")
         .map((a) => {
             const start = starts.find((s) => s.tabId === a.id);
             return {
@@ -403,8 +398,8 @@ export function hubTimeline(i: TimelineInput): HubTimeline {
     const runs = i.runs.filter((r) => ofInitiative(r, e.oid));
     const entries = [...calls(e), ...runs.flatMap((r) => runEntries(e, r))];
     const pinned = runs.filter((r) => !runEnded(r)).map((r) => runPin(e, r, i));
-    // a manual initiative's timeline holds its notes and its runs only
-    if (e.autonomy?.conductor) {
+    // a manual initiative's timeline holds its notes and its runs only; a closed conductor leaves its entries
+    if (e.autonomy != null) {
         const starts = workerStarts(events);
         const turns = workerTurns(events);
         entries.push(...workerEntries(e, turns, starts), ...planEntries(e, events), ...autonomyEntries(events));

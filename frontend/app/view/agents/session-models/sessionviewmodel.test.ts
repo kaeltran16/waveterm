@@ -274,6 +274,12 @@ describe("sessionWorkerOf", () => {
             { parentTabId: "p1", stopped: true },
         ],
         ["a worker with no block yet", { "agent:parenttab": "p1" }, undefined, { parentTabId: "p1", stopped: true }],
+        [
+            "a conductor's worker",
+            { "agent:parenttab": "p1", "agent:initiative": "effort:e1" },
+            { controller: "cmd" },
+            { parentTabId: "p1", initiativeORef: "effort:e1" },
+        ],
         ["an agent no parent started, disarmed", {}, { controller: "" }, {}],
     ])("%s", (_name, tabMeta, termMeta, want) => {
         expect(sessionWorkerOf(tabMeta, termMeta)).toEqual(want);

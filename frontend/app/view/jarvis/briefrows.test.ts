@@ -196,13 +196,9 @@ describe("initiativeLine", () => {
     });
 
     it("tells a paused initiative's row what is finishing", () => {
-        const card = buildEffortCard(
-            summary(
-                [{ label: "A", status: "active", workrefs: [{ kind: "run", oref: "run:77a0ffff", ts: 1 }] } as never],
-                { autonomy: { state: "paused" } }
-            )
-        );
-        expect(initiativeLine(card, NOW).autonomy?.text).toBe("run 77a0 finishing; nothing new starts");
+        const card = buildEffortCard(summary([{ label: "A", status: "active" }], { autonomy: { state: "paused" } }));
+        const line = initiativeLine(card, NOW, [{ kind: "run", id: "r1", name: "Fix pager" }]);
+        expect(line.autonomy?.text).toBe("run “Fix pager” finishing; nothing new starts");
     });
 });
 

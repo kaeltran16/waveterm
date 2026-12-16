@@ -175,6 +175,7 @@ export interface AgentVM {
     booting?: boolean; // a pending launch with no roster row yet: live, but not working
     startError?: string; // its controller refused to start: it reads idle, not booting, with this reason
     parentTabId?: string; // agent:parenttab on the tab: the agent that started this worker; the tree nests it there
+    initiativeId?: string; // agent:initiative on the tab: the initiative whose conductor started this worker, which outlives the conductor's tab
     stopped?: boolean; // a worker with no process between turns: it reads stopped, and a message resumes it
 }
 
@@ -485,6 +486,7 @@ export interface LiveAgentInput {
     brainstormJudge?: BuilderCheckRecord; // brainstorm:judge* on the tab
     pinned?: boolean; // session:pinned on the tab
     parentTabId?: string; // agent:parenttab on the tab
+    initiativeORef?: string; // agent:initiative on the tab: "effort:<oid>"
     stopped?: boolean; // a worker whose terminal block is disarmed
 }
 
@@ -534,6 +536,9 @@ export function agentVMFromInput(input: LiveAgentInput, now: number): AgentVM {
     }
     if (input.parentTabId) {
         vm.parentTabId = input.parentTabId;
+    }
+    if (input.initiativeORef?.startsWith("effort:")) {
+        vm.initiativeId = input.initiativeORef.slice("effort:".length);
     }
     if (input.stopped) {
         vm.stopped = true;
