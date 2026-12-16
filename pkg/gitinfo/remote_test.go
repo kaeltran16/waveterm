@@ -294,6 +294,15 @@ func TestPushTimedOutGitIsAnError(t *testing.T) {
 	}
 }
 
+func TestFetchTimedOutGitIsAnError(t *testing.T) {
+	var got *FetchResult
+	var err error
+	cutShortAtHang(t, "--is-inside-work-tree", func(ctx context.Context) { got, err = Fetch(ctx, t.TempDir(), "") })
+	if err == nil {
+		t.Fatalf("fetch = %+v, want an error", got)
+	}
+}
+
 func TestRemoteStatusTimedOutGitIsAnError(t *testing.T) {
 	var got *RemoteFacts
 	var err error

@@ -1248,7 +1248,11 @@ type FetchResult struct {
 func Fetch(ctx context.Context, cwd, remote string) (*FetchResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
+	insideArgs := []string{"rev-parse", "--is-inside-work-tree"}
+	inside, err := run(ctx, cwd, insideArgs...)
+	if err != nil && gitFault(ctx, err) {
+		return nil, describeGitError(insideArgs, err)
+	}
 	if err != nil || strings.TrimSpace(inside) != "true" {
 		return &FetchResult{IsRepo: false}, nil
 	}
