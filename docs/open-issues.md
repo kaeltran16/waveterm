@@ -39,6 +39,8 @@ Each names its revive condition in `docs/deferred.md` unless a source is given.
 
 Cockpit and surfaces:
 
+- **UX scan 12-15: medium and low findings left** (2026-12-16) — about 50 findings not fixed: not seen again,
+  features a finding asked for, design calls and low ones; each carries its own revive condition.
 - **Hub's seven-day live rule reaches counts, not lists** (2026-12-16) — the initiative overview's chunk lines, the
   workspace overview, the conductor tile's pause line and Hub's feed still draw a week-quiet unfinished run; revive
   when that line is reported as noise.

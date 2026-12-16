@@ -14,6 +14,54 @@ where it would plug in, and how to pick it back up. Append new entries at the to
 > with no trigger moved to "Declined 2026-10-16" below, and history paragraphs were cut to their recovery
 > lines. The full pre-prune text of every entry: `git show db067efe:docs/deferred.md`.
 
+## UX scan 12-15: medium and low findings left (deferred 2026-12-16)
+
+From `effort:1e342cdc-1aa2-4bf7-a6c7-58e05b4e82ac`, chunk 36 (the triage). Each was found on 59b0bdd93 and read on
+5c1aafb39; the code named is at `git show 5c1aafb39:<path>`. The scan's own reports (`.superpowers/ux-scan/w1..w4/report.md`)
+are outside git; the trail is `wsh effort show 1e342cdc-1aa2-4bf7-a6c7-58e05b4e82ac`.
+
+- **Not seen again, cause not traced.** W1-23: one running task showed 31 s in the run tab and 12 s in the DAG view.
+  W1-26: just after a land, Hub listed the run twice for seconds. W1-45: Start run with a plan file held "Starting..."
+  4 s, then jumped to Hub over a click. W1-55: a tree row stuck at its entrance's first frame (`opacity: 0`) after its
+  lead died off-screen. W2-28: an agent that changed nothing showed another agent's "2 files +14 -1" for a moment.
+  W2-48: a landed quick run's row read the project's name after a reload. W3-49: a drawn box clipped both ends of its
+  text (font timing guessed). W1-29: Hub listed a lead-free run's workers as runs of their own ("2 live" for one run);
+  rows read off the run since 1776f0993. W2-10: with its conductor closed a live quick run read "agent", "quick 0".
+  **Revive when** one is seen again: trace it then.
+- **Features a finding asked for.** W1-2: no `--model` in New agent's flags. W1-9: no Haiku in the model lists
+  (custom id works). W1-53: a reload drops surface, project filter, pane tabs and folds. W1-61: no way back to the
+  first model after an escalation. W2-49: a landed quick run's pane says "Not a git repository" for its removed tree;
+  the landed commit's diff would need a new pane state. W2-57: a worker's header has no link to its conductor. W3-55:
+  boards cannot be renamed or deleted. W3-56: nothing in the Mockups list picks a direction. W3-58: Code's compare has
+  no take or keep per change. W3-61: a note changed elsewhere cannot be read before overwriting.
+  **Revive when** the owner asks for one.
+- **Design calls.** W1-37: a quick run is an unmarked agent row in the tree. W1-38: a "Land:" agent's question stays
+  "your turn" after the land went through. W2-15 with W2-50: closing a conductor leaves its finished quick runs loose at
+  the tree's top, and what finished work leaves in the tree depends on its kind. W2-54: Hub's initiative rows re-sort
+  under the pointer. W3-42: the avatar covers the brainstorm pane's buttons until the pointer nears. W3-48: pane,
+  tree and transcript say three things after "Check with a builder". W3-60: line comments work two ways in Diff and
+  Code. **Revive when** the owner takes the call.
+- **Low, nothing lost.** W2-21: Hub's index row lags its open tab until the next poll. W3-17: a long path link breaks
+  its sentence. W3-27: a resumed session shows no mode chip until a hook reports one. W3-40: the canvas window says
+  nothing after a mark is sent. W3-50: a board's agent chip reads "claude · <project>" for every Claude.
+  W2-29: the Cockpit tile's ask card cannot be clicked open (`cockpitsurface.tsx`).
+- **Left by the fix runs.** A down lead's run not marked blocked folds into Hub's "older than 7 days" (the tray still
+  lists it; see "Live means Hub's rule" above). A wake typed but not read when its lead exits is not passed on. A
+  relaunched lead's command may outlive a cancel (inferred, not confirmed). Feedback typed while rejecting a tool call,
+  and slash commands, are not quoted to a conductor (no hook carries them). An initiative tree that cannot be removed at
+  its merge is left for Storage, by design. The final stage's 30 minutes can get tight (runs took 6-9). A prompt
+  answered in the terminal with another key reads asking until Claude reports. Hub's first visit marks History from the
+  query's start (`ackBriefingVisit`; errs toward repeating). "planning" shows for a bounded goal with no plan. Hub adds
+  an owner to any run word; the tree only for blocked, final failed and land held. `blockedOf` and `blockedSince`
+  parse one note twice. A done chunk whose only work was a closed worker shows no worker tag in What landed.
+  Phone-page and popup items (old sample wording in `cmd/remotepreview/main.go`, brainstorm waits on the phone) are
+  out of the initiative's scope. Recovery: `wsh runs show` e75087d7, 776907b6, f95dff9b, 3c1425e8.
+- **Pin in Sessions after a cold start** (chunk 40): read in code as waiting for the session index; `PinnedSessions`
+  (`pkg/agentsessions/index.go`) locates pins directly. **Revive when** a pin is seen slow.
+- **An isolated test app's page stays blank at startup** (chunk 41): "the page did not boot within 120s" before any
+  step, under load, with a cold dependency cache (runs 6bf15604, e75087d7). Cause unknown; Vite's first dependency
+  optimisation is the lead. **Revive when** it fails a Final: log the page's console and Vite's output on the timeout.
+
 ## Needs-you list and status words: what the run left (2026-12-16)
 
 From `docs/superpowers/specs/2026-12-16-needs-you-list-and-status-words-design.md`:
