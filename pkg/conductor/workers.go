@@ -45,11 +45,7 @@ func initiativeNotice(ctx context.Context, worker *waveobj.Tab, notice string) b
 		}
 		return false
 	}
-	// a parent still in the store is closing now, and creating a tab writes back the workspace's tab list it read before: a
-	// conductor opened meanwhile could put the closed tab back into it. The next tick opens it.
-	if parent, err := wstore.DBGet[*waveobj.Tab](ctx, agentworker.ParentOf(worker)); err == nil && parent == nil {
-		deliverApart(oid)
-	}
+	deliverApart(oid)
 	return true
 }
 

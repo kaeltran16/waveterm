@@ -240,19 +240,28 @@ func CreateTab(ctx context.Context, workspaceId string, tabName string, activate
 }
 
 func createTabObj(ctx context.Context, workspaceId string, name string, meta waveobj.MetaMapType) (*waveobj.Tab, error) {
-	ws, err := GetWorkspace(ctx, workspaceId)
-	if err != nil {
-		return nil, fmt.Errorf("workspace %s not found: %w", workspaceId, err)
-	}
 	tab := &waveobj.Tab{
 		OID:      uuid.NewString(),
 		Name:     name,
 		BlockIds: []string{},
 		Meta:     meta,
 	}
-	ws.TabIds = append(ws.TabIds, tab.OID)
-	wstore.DBInsert(ctx, tab)
-	wstore.DBUpdate(ctx, ws)
+	err := wstore.WithTx(ctx, func(tx *wstore.TxWrap) error {
+		if err := wstore.DBInsert(tx.Context(), tab); err != nil {
+			return fmt.Errorf("error inserting tab: %w", err)
+		}
+		// read in the transaction that writes it: a copy read before would put back a tab closed meanwhile
+		err := wstore.DBUpdateFn(tx.Context(), workspaceId, func(ws *waveobj.Workspace) {
+			ws.TabIds = append(ws.TabIds, tab.OID)
+		})
+		if err != nil {
+			return fmt.Errorf("error adding tab to workspace %s: %w", workspaceId, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return tab, nil
 }
 
@@ -352,19 +361,23 @@ func removeTab(ws *waveobj.Workspace, tabId string) {
 }
 
 func SetActiveTab(ctx context.Context, workspaceId string, tabId string) error {
-	if tabId != "" && workspaceId != "" {
-		workspace, err := GetWorkspace(ctx, workspaceId)
+	if tabId == "" || workspaceId == "" {
+		return nil
+	}
+	return wstore.WithTx(ctx, func(tx *wstore.TxWrap) error {
+		tab, err := wstore.DBGet[*waveobj.Tab](tx.Context(), tabId)
 		if err != nil {
-			return fmt.Errorf("workspace %s not found: %w", workspaceId, err)
+			return fmt.Errorf("error loading tab %s: %w", tabId, err)
 		}
-		tab, _ := wstore.DBGet[*waveobj.Tab](ctx, tabId)
 		if tab == nil {
 			return fmt.Errorf("tab not found: %q", tabId)
 		}
-		workspace.ActiveTabId = tabId
-		wstore.DBUpdate(ctx, workspace)
-	}
-	return nil
+		err = wstore.DBUpdateFn(tx.Context(), workspaceId, func(ws *waveobj.Workspace) { ws.ActiveTabId = tabId })
+		if err != nil {
+			return fmt.Errorf("error activating tab %s in workspace %s: %w", tabId, workspaceId, err)
+		}
+		return nil
+	})
 }
 
 func UpdateWorkspaceTabIds(ctx context.Context, workspaceId string, tabIds []string) error {

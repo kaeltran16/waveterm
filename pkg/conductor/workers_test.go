@@ -158,7 +158,7 @@ func TestWorkerAnswersAfterItsConductorsClose(t *testing.T) {
 		{name: "in auto", state: waveobj.EffortAuto_Auto, want: "done"},
 		{name: "in auto, its process exiting", state: waveobj.EffortAuto_Auto, exits: true, want: "exited"},
 		{name: "after a stop", state: waveobj.EffortAuto_Stopped, want: "done"},
-		{name: "its notice owed at the close", state: waveobj.EffortAuto_Auto, early: true, back: func(*testing.T, seeded) { tick(ctx) }, want: "done"},
+		{name: "its notice owed at the close", state: waveobj.EffortAuto_Auto, early: true, want: "done"},
 		{name: "paused", state: waveobj.EffortAuto_Paused, back: back, want: "done"},
 		{name: "at the usage limit", state: waveobj.EffortAuto_Usage, back: func(*testing.T, seeded) { tick(ctx) }, want: "done"},
 		{name: "at the check-in", state: waveobj.EffortAuto_CheckIn, back: back, want: "done"},
@@ -215,6 +215,9 @@ func TestWorkerAnswersAfterItsConductorsClose(t *testing.T) {
 			}
 			if got := f.typedLines(); len(got) != 0 {
 				t.Errorf("typed %q into the closing session", got)
+			}
+			if wsId, err := wstore.DBFindWorkspaceForTabId(ctx, s.tabId); err != nil || wsId != "" {
+				t.Errorf("the closed tab is in workspace %q (%v), want it in none", wsId, err)
 			}
 			if got := h.tab(t).Meta.HasKey(jarvis.MetaWorkerOrphaned); got != (c.want == orphaned) {
 				t.Errorf("marked orphaned = %v, want %v", got, c.want == orphaned)

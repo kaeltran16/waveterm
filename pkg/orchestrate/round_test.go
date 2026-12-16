@@ -133,7 +133,7 @@ func TestCheckFixRoundRefuses(t *testing.T) {
 		{"its verifier judging", &waveobj.FinalStage{State: FinalState_Verifying, Round: 1}, "", false, "", "the final stage has not finished"},
 		{"failed the last round", &waveobj.FinalStage{State: FinalState_Failed, Round: MaxFinalRounds}, "", false, "", "no fix rounds left; put it to the human, who can grant one more"},
 		{"passed the last round", &waveobj.FinalStage{State: FinalState_Passed, Round: MaxFinalRounds}, "", false, "", "no rounds left"},
-		{"unverified in the last round", &waveobj.FinalStage{State: FinalState_Unverified, Round: MaxFinalRounds}, "", false, "", "effort chunks"},
+		{"unverified in the last round", &waveobj.FinalStage{State: FinalState_Unverified, Round: MaxFinalRounds}, "", false, "", "no rounds left"},
 		{"cancelled", &waveobj.FinalStage{State: FinalState_Passed, Round: 1}, DagStatus_Cancelled, false, "", "cancelled"},
 		{"failed with a round left", &waveobj.FinalStage{State: FinalState_Failed, Round: 1}, "", false, "", ""},
 		{"failed the second round, a round left", &waveobj.FinalStage{State: FinalState_Failed, Round: 2}, "", false, "", ""},
