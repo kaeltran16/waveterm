@@ -51,9 +51,14 @@ const RESOURCE_NAMES: Record<string, string> = { cpu: "CPU" };
 
 // what an auto initiative waits for at the CPU and memory gate, null when nothing it asked to start was refused; a
 // record outside auto keeps its wait, which shows once it is back
-export function gateWaitText(a: EffortAutonomy | undefined): string | null {
+export function gateResource(a: EffortAutonomy | undefined): string | null {
     const resource = a?.state === "auto" ? a.gatewait?.resource : undefined;
-    return resource ? `waiting for ${RESOURCE_NAMES[resource] ?? resource}` : null;
+    return resource ? (RESOURCE_NAMES[resource] ?? resource) : null;
+}
+
+export function gateWaitText(a: EffortAutonomy | undefined): string | null {
+    const resource = gateResource(a);
+    return resource != null ? `waiting for ${resource}` : null;
 }
 
 // a filed clause whose reading starts so is not met (mirrors readingNotMet, pkg/jarvis attentioninitiative.go)
