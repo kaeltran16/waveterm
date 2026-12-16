@@ -1,8 +1,8 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Run tab's Tasks view: the run's own agent when it stopped, with its way back, and the run's wait: whose it is and
-// why, with Answer for an ask and the avatar's acts for a held land; a finished run's report or evidence
+// The Run tab's Tasks view: the run's own agent when it stopped (workspacerunstopped.tsx), and the run's wait: whose it
+// is and why, with Answer for an ask and the avatar's acts for a held land; a finished run's report or evidence
 // (workspacerundone.tsx); then one box of step rows, Plan review, a row per task in plan order, Final verification. A
 // task's row opens to its body: what it came to, its open question, its files and answered questions, a running
 // worker's latest steps, and Open agent / Open changes.
@@ -11,16 +11,8 @@
 import { askAgent } from "@/app/cockpit/palette-needs";
 import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useLastShown } from "@/app/element/motionhooks";
-import {
-    changeFlashClass,
-    composerReveal,
-    easeFluidCss,
-    errorNudge,
-    microFade,
-    MOTION,
-} from "@/app/element/motiontokens";
+import { composerReveal, errorNudge, microFade } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
-import { TickNumber } from "@/app/element/ticknumber";
 import { globalStore } from "@/app/store/jotaiStore";
 import * as WOS from "@/app/store/wos";
 import { runAct } from "@/app/view/jarvis/petactrun";
@@ -33,14 +25,13 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { openAgentDiff, openRunDiff } from "./agentdiffnav";
 import type { AgentsViewModel } from "./agents";
-import { formatAgo, type AgentVM } from "./agentsviewmodel";
+import type { AgentVM } from "./agentsviewmodel";
 import { runAtom } from "./channelsstore";
 import { ChildAskEntry } from "./childaskcard";
 import { ASK_OWNER_USER, childAskKey } from "./childaskmodel";
 import { childAskErrorAtom, takeOverChildAsk } from "./childaskstore";
-import { stoppedTitle, type RunWait } from "./cockpitsessionmodel";
-import { runWaitAtom } from "./cockpitsessionstore";
-import { noteParts, waitAnchor } from "./cockpitzoommodel";
+import type { RunWait } from "./cockpitsessionmodel";
+import { waitAnchor } from "./cockpitzoommodel";
 import { parseDocReview } from "./docreview";
 import { startTranscriptStream, stopTranscriptStream } from "./livetranscript";
 import { entriesAtomFor } from "./livetranscriptatoms";
@@ -48,12 +39,11 @@ import { openAsk } from "./openask";
 import { moveKeyboard } from "./panehost";
 import { runFinished, type RunInfo } from "./runlineage";
 import { loadRunTranscriptPath, runTranscriptPathsAtom } from "./runlineagestore";
-import { runLiveWorkers } from "./runmodel";
-import { RunWayBack } from "./runwayback";
 import { ownedWord, type WaitOwner } from "./statuswords";
 import { AddsDels, StepBox } from "./steprows";
 import { TurnChevron } from "./tooldetailbody";
 import { RunDoneBody } from "./workspacerundone";
+import { ASK_HEAD, CARD_TEXT, DOT_MORPH, RunCard, RunStopped, useRunWaits, WaitNote } from "./workspacerunstopped";
 import type { RunViewProps } from "./workspaceruntab";
 import {
     finalRow,
@@ -73,9 +63,6 @@ import {
     type TaskRowView,
 } from "./workspaceruntabmodel";
 import { openBeside } from "./workspacestore";
-
-// a dot changing state morphs its colour (moment 17)
-export const DOT_MORPH = { transitionDuration: `${MOTION.durMacro}s`, transitionTimingFunction: easeFluidCss };
 
 export const STATE_TEXT: Record<RowDot, string> = {
     merged: "text-muted",
@@ -149,14 +136,9 @@ function answerAsk(model: AgentsViewModel, asker: AgentVM): void {
 
 export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     const now = useAtomValue(model.nowAtom);
-    const runWait = useAtomValue(runWaitAtom(run.runId));
-    const waitItem = runWait?.item;
-    // a stopped agent has a card of its own, which the run draws before the list names it; while Arc restarts a lead
-    // nothing here waits on you
-    const stopWaits = waitItem?.kind === "run-stopped";
-    const wait = stopWaits || run.stopped?.returning ? null : runWait;
+    const { wait } = useRunWaits(run);
     const agents = useAtomValue(model.agentsAtom);
-    const asker = waitItem != null ? askAgent(waitItem, agents) : undefined;
+    const asker = wait != null ? askAgent(wait.item, agents) : undefined;
     const children = useChildRuns(run.dag);
     const evidence: TaskEvidence = Object.fromEntries(Object.entries(children).map(([id, r]) => [id, r?.evidence]));
     // an open question opens its row once, on arrival; closing it after is the user's call
@@ -186,19 +168,7 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     );
     const topCards = (
         <>
-            <PaneReveal open={run.stopped != null}>
-                {run.stopped != null ? (
-                    <div className="pb-[10px]">
-                        <StoppedCard
-                            model={model}
-                            run={run}
-                            wait={stopWaits ? runWait : null}
-                            why={stopWaits ? waitItem.why : undefined}
-                            now={now}
-                        />
-                    </div>
-                ) : null}
-            </PaneReveal>
+            <RunStopped model={model} run={run} />
             {waitAt("top")}
         </>
     );
@@ -481,72 +451,6 @@ function WaitSlot({
     );
 }
 
-// A card of the run's own over its rows: amber while it is yours to act on
-function RunCard({
-    mine,
-    head,
-    since,
-    now,
-    flash,
-    children,
-    ...data
-}: {
-    mine: boolean;
-    head: string;
-    since: number | undefined;
-    now: number;
-    flash?: boolean;
-    children: ReactNode;
-    [data: `data-${string}`]: string | undefined;
-}) {
-    return (
-        <div
-            {...data}
-            style={DOT_MORPH}
-            className={cn(
-                "flex flex-col gap-[8px] rounded-[10px] border px-[14px] py-[12px] transition-colors motion-reduce:transition-none",
-                mine ? "border-warning/45 bg-warning/[0.08]" : "border-edge-mid bg-surface-raised",
-                flash && changeFlashClass
-            )}
-        >
-            <div className={ASK_HEAD}>
-                <span
-                    style={DOT_MORPH}
-                    className={cn(
-                        "h-[6px] w-[6px] flex-none rounded-full transition-colors motion-reduce:transition-none",
-                        mine ? "bg-asking" : "bg-ink-faint"
-                    )}
-                />
-                <span data-card-head className="text-secondary">
-                    {head}
-                </span>
-                {since ? <span>· {formatAgo(now - since)}</span> : null}
-            </div>
-            {children}
-        </div>
-    );
-}
-
-const CARD_TEXT = "text-[13.5px] leading-[1.45] text-primary";
-
-function WaitNote({ wait, mine }: { wait: RunWait; mine: boolean }) {
-    const note = noteParts(wait);
-    return (
-        <span
-            data-wait-note
-            style={DOT_MORPH}
-            className={cn(
-                "text-[12px] leading-[1.45] transition-colors motion-reduce:transition-none",
-                mine ? "text-warning" : "text-muted"
-            )}
-        >
-            {note.before}
-            {note.minutes != null ? <TickNumber value={note.minutes} /> : null}
-            {note.after}
-        </span>
-    );
-}
-
 const ACT_PRIMARY =
     "border-accent/50 bg-accent/12 font-semibold text-accent-soft hover:border-accent/50 enabled:hover:bg-accent/20";
 
@@ -660,64 +564,6 @@ function WaitCard({
     );
 }
 
-// The run's own agent stopped: who, what it leaves standing and the way back, whoever has the wait. wait and why are
-// the attention list's, which can name it a poll after the run does. While Arc restarts a lead it asks nothing
-function StoppedCard({
-    model,
-    run,
-    wait,
-    why,
-    now,
-}: {
-    model: AgentsViewModel;
-    run: RunInfo;
-    wait: RunWait | null;
-    why: string | undefined;
-    now: number;
-}) {
-    const { stopped } = run;
-    const agents = useAtomValue(model.agentsAtom);
-    const lineage = useAtomValue(model.lineageAtom);
-    const runObj = useAtomValue(runAtom(run.runId));
-    const mine = wait?.owner === "you" && !stopped.returning;
-    const flash = useChangeFlash(mine);
-    return (
-        <RunCard
-            data-workspace-run-stopped={stopped.returning ? "restarting" : stopped.who}
-            mine={mine}
-            head={stoppedTitle(stopped)}
-            since={stopped.since}
-            now={now}
-            flash={flash}
-        >
-            {stopped.returning ? (
-                <span className="text-[12px] leading-[1.45] text-muted">
-                    Arc is starting a new lead, which takes over the run where it stands.
-                </span>
-            ) : (
-                <>
-                    {why ? (
-                        <span data-stopped-why className={CARD_TEXT}>
-                            {why}
-                        </span>
-                    ) : null}
-                    {wait != null ? <WaitNote wait={wait} mine={mine} /> : null}
-                </>
-            )}
-            {/* it stays mounted with nothing drawn while Arc restarts the lead, so it gives back the card's gap */}
-            <div className="-mt-[8px] flex has-[button]:mt-0">
-                <RunWayBack
-                    channelId={run.channelId}
-                    runId={run.runId}
-                    stopped={stopped}
-                    liveCount={runObj != null ? runLiveWorkers(runObj, agents, lineage).length : 0}
-                    cancel
-                />
-            </div>
-        </RunCard>
-    );
-}
-
 function TaskBody({
     body,
     ask,
@@ -792,7 +638,6 @@ function TaskBody({
     );
 }
 
-const ASK_HEAD = "flex items-center gap-[7px] font-mono text-[11px] text-muted";
 const ASK_DOT = "h-[7px] w-[7px] flex-none rounded-full bg-warning";
 
 // an open question in its task's row: the lead's, read-only with Take over, or yours, answerable inline

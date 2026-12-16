@@ -12,12 +12,15 @@
 // verifier is held by the CPU gate. Teardown drops the answer and the digests it gave.
 //
 // Steps: timeline (board HubPane), chunk-done (each chunk-done event's line counts the chunks done), held-stage, ask-and-why, nothing-fresh, paused (board HubPaused), unblock-answer (the
-// parked card's field, its writes answered in the page), paused-yesterday (the band and the entry name the day), alone-600 (board InitTimeline), open-run, chunk-link.
+// parked card's field, its writes answered in the page), paused-yesterday (the band and the entry name the day), alone-600 (board InitTimeline), open-run, chunk-link,
+// open-ended-worker and worker-finished (Open agent on the old worker, whose tab is gone, from its timeline entry and from
+// the "Worker finished" card in the conductor's transcript: the archive is answered in the page with its session alone).
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { leaveHub, openHub } from "./scenarios-hub-shared.mjs";
 import { dayTime, failRpc, recordMutates, releaseRpc, REPLY_LIB, takeMutates, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
+import { clearTranscript, ROOT, showTranscript, user } from "./transcript-fixture.mjs";
 
 const NAME = "hub-timeline";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -46,6 +49,14 @@ const REFUSED = "the store is busy";
 const HELD_OID = "c0d0b001-1a2b-4c3d-8e4f-5a6b7c8d9e00";
 const BRANCH = "arc/conductor-mode";
 const OLD_WORKER = "c0d0b002-old-worker";
+// the old worker's Claude session, which its worker-started event recorded
+const OLD_SESSION = "c0d0b007-old-worker-session";
+const OLD_SESSION_KEY = `claude:${OLD_SESSION}`;
+const OLD_WORKER_NAME = "Reproduce the lane merge flake";
+const FLAKE_FOUND = "The flake is a lock race in the lane merge.";
+// agentmsg.go's line to the conductor when its worker finishes a turn
+const WORKER_NOTICE = `[Message from agent "${OLD_WORKER_NAME}" (tab ${OLD_WORKER}), your worker from wsh agents start. Not typed by the user.] It finished the turn you gave it; read its answer with wsh agents read ${OLD_WORKER}`;
+const TRANSCRIPT_PX = 736;
 // the old worker asked at its turn end and the conductor answered it; the worker's call carries a why
 const ASKED = "Take the lane lock in the merge, or retry it?";
 const ANSWERED = "Take the lane lock: a retry hides the race.";
@@ -154,10 +165,10 @@ function working(f, now) {
     ];
     const events = [
         ...f.landed.map((r, i) => ({ ts: r.completedts, kind: "chunk-done", label: LANDED_TITLES[i] })),
-        { ts: now - 100 * MIN, kind: "worker-started", label: "Lane merge flake", text: `${OLD_WORKER} Reproduce the lane merge flake` },
+        { ts: now - 100 * MIN, kind: "worker-started", label: "Lane merge flake", text: `${OLD_WORKER} ${OLD_WORKER_NAME}`, session: OLD_SESSION },
         { ts: now - 90 * MIN, kind: "worker-ended", label: "Lane merge flake", text: `${OLD_WORKER} done · ${ASKED}` },
         { ts: now - 88 * MIN, kind: "worker-answered", label: "Lane merge flake", text: `${OLD_WORKER} ${ANSWERED}` },
-        { ts: now - 80 * MIN, kind: "worker-ended", label: "Lane merge flake", text: `${OLD_WORKER} done · The flake is a lock race in the lane merge.` },
+        { ts: now - 80 * MIN, kind: "worker-ended", label: "Lane merge flake", text: `${OLD_WORKER} done · ${FLAKE_FOUND}` },
         { ts: now - 8 * MIN, kind: "worker-started", label: WORKER_CHUNK, text: `${WORKER} ${WORKER_CHUNK}` },
     ];
     return effortOf(f.work, now, { chunks, events, autonomy: { state: "auto", baseline: 7 } });
@@ -298,6 +309,57 @@ const READ = `(() => {
         })),
     };
 })()`;
+
+// the old worker's session as the archive lists it once the worker ended
+const oldSession = (f, now) => ({
+    id: OLD_SESSION,
+    runtime: "claude",
+    projectpath: "C:/arc-verify-hub-timeline",
+    projectname: "waveterm",
+    branch: BRANCH,
+    task: OLD_WORKER_NAME,
+    model: "claude-opus-4-1",
+    tokenstotal: 0,
+    lastactivets: now - 80 * MIN,
+    resumecommand: "",
+    transcriptpath: "",
+    status: "done",
+    startedts: now - 100 * MIN,
+    durationms: 20 * MIN,
+    events: [],
+    conductoreffort: oidOf(f.work),
+    conductorworker: true,
+});
+
+// Sessions' archive answered in the page with the old worker's session alone, and emptied so the open loads it; Hub
+// shown and Sessions selecting nothing. Teardown puts the archive, the selection and the answer back.
+const serveArchive = (h, session) =>
+    agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const S = await mod("app/view/agents/sessionsarchivestore.ts");
+        const model = agentsModel();
+        if (!("__hubTimelineSessionsPrev" in window)) window.__hubTimelineSessionsPrev = {
+            archive: globalStore.get(S.sessionsArchiveAtom),
+            sel: globalStore.get(model.sessionsSelAtom),
+            member: globalStore.get(model.sessionsMemberAtom),
+        };
+        RpcApi.GetSessionsActivityCommand = () => Promise.resolve({ sessions: [${JSON.stringify(session)}] });
+        globalStore.set(S.sessionsArchiveAtom, null);
+        globalStore.set(model.sessionsSelAtom, "all");
+        globalStore.set(model.surfaceAtom, "jarvis");
+        return true;`
+    );
+
+// whether the open landed on Sessions with the old worker's session drawn in its detail
+const landedOnSession = (h) =>
+    agentPage(
+        h,
+        `const model = agentsModel();
+        const drawn = () => document.querySelector(${JSON.stringify(`[data-session-key="${OLD_SESSION_KEY}"]`)}) != null;
+        const ok = await until(() => globalStore.get(model.surfaceAtom) === "sessions" && drawn(), ${WAIT_MS});
+        return { ok, surface: globalStore.get(model.surfaceAtom), sel: globalStore.get(model.sessionsSelAtom), drawn: drawn() };`
+    );
 
 const read = (h) => h.ev(READ);
 const waitRead = (h, test) => agentPage(h, `return until(() => { const o = ${READ}; return o != null && (${test})(o); }, ${WAIT_MS});`);
@@ -621,6 +683,50 @@ export const HUB_TIMELINE_SCENARIOS = [
                 const ok = clicked != null && changed && t.tab?.view === "plan" && t.tab.open === Number(clicked);
                 return [ok, { clicked, changed, tab: t.tab }];
             });
+
+            await step(`${NAME}: open-ended-worker`, async () => {
+                // the old worker's tab is gone: its entry's Open agent lands on Sessions at the session its
+                // worker-started event recorded, loading the archive first
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.updateWorkspaceTab(${JSON.stringify(HUB_PANE)}, ${JSON.stringify(`initiative:${workId}`)}, { view: "timeline" });
+                    return true;`
+                );
+                const drew = await waitRead(h, `(o) => o.oid === ${JSON.stringify(workId)} && o.view === "timeline"`);
+                await serveArchive(h, oldSession(f, ctx.now));
+                const clicked = await agentPage(
+                    h,
+                    `const card = [...document.querySelectorAll("[data-hub-initiative-view] [data-hub-timeline-entry=worker]")]
+                        .find((c) => flat(c).includes(${JSON.stringify(FLAKE_FOUND)}));
+                    const open = card?.querySelector("[data-hub-timeline-open=agent]");
+                    open?.click();
+                    return open != null;`
+                );
+                const landed = await landedOnSession(h);
+                await h.shot(SHOT(7, "open-ended-worker"));
+                return [drew && clicked && landed.ok && landed.sel === OLD_SESSION_KEY, { drew, clicked, ...landed }];
+            });
+
+            await step(`${NAME}: worker-finished`, async () => {
+                // the same from the "Worker finished" card in the conductor's transcript, which knows the initiative
+                // through the conductor's binding
+                await serveArchive(h, oldSession(f, ctx.now));
+                await showTranscript(h, {
+                    entries: [user(WORKER_NOTICE, ctx.now - 80 * MIN)],
+                    width: TRANSCRIPT_PX,
+                    ctx: { conductorOf: { effortId: workId, title: f.work.title } },
+                });
+                const clicked = await h.ev(`(() => {
+                    const open = document.querySelector(${JSON.stringify(`${ROOT} [data-arc-message="worker"] button`)});
+                    open?.click();
+                    return open != null;
+                })()`);
+                const landed = await landedOnSession(h);
+                await h.shot(SHOT(8, "worker-finished"));
+                await clearTranscript(h);
+                return [clicked && landed.ok && landed.sel === OLD_SESSION_KEY, { clicked, ...landed }];
+            });
             return steps;
         },
         async teardown(h, ctx) {
@@ -674,6 +780,25 @@ export const HUB_TIMELINE_SCENARIOS = [
                     return true;`
                 )
             );
+            await step("put Sessions back", () =>
+                agentPage(
+                    h,
+                    `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                    const S = await mod("app/view/agents/sessionsarchivestore.ts");
+                    delete RpcApi.GetSessionsActivityCommand;
+                    if ("__hubTimelineSessionsPrev" in window) {
+                        const p = window.__hubTimelineSessionsPrev;
+                        const model = agentsModel();
+                        globalStore.set(S.sessionsArchiveAtom, p.archive);
+                        globalStore.set(model.sessionsSelAtom, p.sel);
+                        globalStore.set(model.sessionsMemberAtom, p.member);
+                        globalStore.set(model.surfaceAtom, "jarvis");
+                        delete window.__hubTimelineSessionsPrev;
+                    }
+                    return true;`
+                )
+            );
+            await step("close the transcript", () => clearTranscript(h));
             await step("release the effort writes", () => releaseRpc(h, "EffortMutateCommand"));
             await step("restore the roster", () => restoreRoster(h));
             await step("clear start errors", () => clearStartErrors(h, f));

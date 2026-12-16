@@ -29,25 +29,28 @@ export function wshDataAtom(key: string): PrimitiveAtom<WshDataState<unknown>> {
     return a;
 }
 
-// requestWshData starts a fetch for key unless one is in flight, the key is seeded, or its last result is fresh.
-// A refetch keeps the old data on screen until it lands.
-export function requestWshData<T>(key: string, fetch: () => Promise<T>, now = Date.now()): void {
+// requestWshData starts a fetch for key unless one is in flight, the key is seeded, or its last result is fresh: within
+// the TTL and fetched no earlier than notBefore. A refetch keeps the old data on screen until it lands.
+export function requestWshData<T>(key: string, fetch: () => Promise<T>, now = Date.now(), notBefore = 0): void {
     if (seeded.has(key) || inFlight.has(key)) {
         return;
     }
     const a = wshDataAtom(key);
     const prev = globalStore.get(a);
     const last = fetchedAt.get(key);
-    if (prev.status !== "idle" && last != null && now - last < WSH_DATA_TTL_MS) {
+    // a notBefore still ahead of now cannot be met yet, so it waits rather than refetching every render
+    const recent = last != null && (last >= notBefore || notBefore > now);
+    if (prev.status !== "idle" && recent && now - last < WSH_DATA_TTL_MS) {
         return;
     }
     inFlight.add(key);
     if (prev.data === undefined) {
         globalStore.set(a, { status: "loading" });
     }
+    // stamped with the fetch's start: the data is at least as new as that
     const settle = (next: WshDataState<unknown>) => {
         inFlight.delete(key);
-        fetchedAt.set(key, Date.now());
+        fetchedAt.set(key, now);
         globalStore.set(a, next);
     };
     let pending: Promise<T>;
@@ -66,12 +69,13 @@ export function requestWshData<T>(key: string, fetch: () => Promise<T>, now = Da
     );
 }
 
-// null key = disabled. Every render past the TTL refetches, showing the old data meanwhile.
-export function useWshData<T>(key: string | null, fetch: () => Promise<T>): WshDataState<T> {
+// null key = disabled. Every render past the TTL, or holding a copy fetched before notBefore, refetches, showing the
+// old data meanwhile.
+export function useWshData<T>(key: string | null, fetch: () => Promise<T>, notBefore?: number): WshDataState<T> {
     const state = useAtomValue(key ? wshDataAtom(key) : idleAtom);
     useEffect(() => {
         if (key) {
-            requestWshData(key, fetch);
+            requestWshData(key, fetch, Date.now(), notBefore);
         }
     });
     return state as WshDataState<T>;

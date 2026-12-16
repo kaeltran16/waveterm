@@ -1,11 +1,13 @@
 // Code surface review fixes: code-changed. F21: the Changed pane's rows are focusable buttons, ArrowUp/Down walk
-// them and Enter opens the focused one in the editor.
-import { writeFileSync } from "node:fs";
+// them and Enter opens the focused one in the editor. W3-58: the stale bar's Keep mine and save over an agent's write.
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { lookEval, lookKey, lookShot } from "./scenarios-shared.mjs";
-import { makeCodeRepo, openFolderInCode, removeCodeRepo } from "./scenarios-code-kit.mjs";
+import { makeCodeRepo, openFileInCode, openFolderInCode, removeCodeRepo } from "./scenarios-code-kit.mjs";
 
 const FILES = ["a.txt", "b.txt", "c.txt"];
+const MINE = "mine\n";
+const THEIRS = "an agent's\nlonger write\n";
 const ROWS = `[...document.querySelectorAll("[data-code-changed-row]")]`;
 const focusedRow = (h) =>
     h.ev(`document.activeElement?.closest?.("[data-code-changed-row]")?.getAttribute("data-code-changed-row") ?? null`);
@@ -110,9 +112,40 @@ export const codeChanged = {
             ok: fromTree.treeHeld === true && fromTree.treeFlag === false && afterTree === FILES[1],
             detail: JSON.stringify({ ...fromTree, focused: afterTree }),
         });
+
+        // a draft, then an agent's write under it: the re-stat a window focus runs raises the stale bar
+        const keepOpened = await openFileInCode(h, FILES[0]);
+        await lookEval(h, `
+            const { editDraft } = await mod("app/view/code/codestore.ts");
+            editDraft(${JSON.stringify(MINE)});
+        `);
+        writeFileSync(join(ctx.dir, FILES[0]), THEIRS);
+        const barUp = await lookEval(h, `
+            const { checkStale } = await mod("app/view/code/codestore.ts");
+            await checkStale();
+            return until(() => document.querySelector("[data-code-keep-mine]") != null, 4000);
+        `);
+        await h.shot(lookShot("code-changed-keep-mine"));
+        const barGone = await lookEval(h, `
+            document.querySelector("[data-code-keep-mine]")?.click();
+            return until(() => document.querySelector("[data-code-stale]") == null, 4000);
+        `);
+        const disk = readFileSync(join(ctx.dir, FILES[0]), "utf8");
+        steps.push({
+            step: "code-changed: with a draft in a file an agent changed, Keep mine and save writes the draft and the bar goes away",
+            ok: keepOpened === true && barUp === true && barGone === true && disk === MINE,
+            detail: JSON.stringify({ keepOpened, barUp, barGone, disk }),
+        });
         return steps;
     },
     async teardown(h, ctx) {
+        // drafts persist: a temp checkout's must not outlive it
+        await lookEval(h, `
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { codeDraftsAtom } = await mod("app/view/code/codestore.ts");
+            const dir = ${JSON.stringify(ctx?.dir ?? "")}.replace(/\\\\/g, "/").toLowerCase();
+            globalStore.set(codeDraftsAtom, (d) => new Map([...d].filter(([k]) => dir === "" || !k.replace(/\\\\/g, "/").toLowerCase().startsWith(dir))));
+        `).catch(() => {});
         await h.goto("cockpit");
         if (ctx?.dir) removeCodeRepo(ctx.dir);
     },

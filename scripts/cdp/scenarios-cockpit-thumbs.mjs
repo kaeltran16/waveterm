@@ -13,8 +13,9 @@
 // reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), alt-keys
 // (Alt+arrows resize the selected tile, and shake it when it cannot), keys (the board keys), hub-link (the header's
 // link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed tile's body), zoom-keys (the zoom's morph
-// from the tile and back, and the zoom keys), permission (an agent at a permission prompt) and lead-has (the failed
-// Final once its lead has it, on the lead's own tile). The
+// from the tile and back, and the zoom keys), permission (an agent at a permission prompt), lead-has (the failed
+// Final once its lead has it, on the lead's own tile) and brief-and-kickoff (the lead's tile folds its brief, and ws,
+// made an initiative's conductor through devmock's devMockEffortsAtom, folds its kickoff and is named as a conductor). The
 // runs with no conductor (kf, mh, bfx, old) have no tile: they count in the Hub link only.
 // Keys are dispatched as keydown events on the surface from page JS: CDP Input.dispatchKeyEvent often never reaches
 // the WebView. Each session has a block id no server knows, so its Rendered view mounts in the zoom.
@@ -38,6 +39,10 @@ const OLD_RUN_MS = 8 * 24 * 60 * MIN;
 // the lead of ft's run, which joins for the last steps, and what nas is asked there
 const LEAD = { id: "cthumbs-lead", name: "Build the feature tables" };
 const PERMISSION_TEXT = "Allow this command? python gen_parser.py --dataset nas-31";
+// the initiative ws conducts in the last step, and the prompts Arc typed first into the lead and the conductor
+const INITIATIVE = { id: "e7c1a2b3-4d5e-4f60-8a71-92b3c4d5e6f7", title: "Detector rollout" };
+const LEAD_BRIEF = "# Lead this run\n\nFeature tables in ClickHouse\n\nWrite the plan, then submit it.";
+const KICKOFF = "You conduct the initiative Detector rollout. Read its kickoff file, then start its first chunk.";
 const DAG_FT = "d4f2c19e-1a2b-4c3d-8e4f-5a6b7c8d9e10";
 const FT_TASKS = 5;
 // earlier turns of the conductor zoomed first, so the zoom is timed with a transcript of some length mounting
@@ -1246,6 +1251,58 @@ export const cockpitThumbs = {
                 ftOwner === "lead",
             JSON.stringify({ reached, ftOwner, leadTile, detLine, hub: p.hub })
         );
+
+        // brief-and-kickoff: the lead's first prompt is Arc's brief, and ws, made the initiative's conductor, gets Arc's
+        // kickoff as its first prompt
+        const tileArc = await agentPage(
+            h,
+            `const L = await mod("app/view/agents/livetranscriptatoms.ts");
+            const D = await mod("app/view/agents/devmock.ts");
+            const W = await mod("app/view/agents/wshdata.ts");
+            W.seedWshData({ ${JSON.stringify(`arc-run:${R.ft.id}`)}: { goal: ${JSON.stringify(R.ft.title)}, tasks: [] } });
+            if (!("__cthumbsEffortsPrev" in window)) window.__cthumbsEffortsPrev = globalStore.get(D.devMockEffortsAtom);
+            globalStore.set(D.devMockEffortsAtom, [{ oref: ${JSON.stringify(`effort:${INITIATIVE.id}`)}, title: ${JSON.stringify(INITIATIVE.title)},
+                project: ${JSON.stringify(S.ws.project)}, status: "active", done: 1, total: 4, updatedts: Date.now(),
+                autonomy: { state: "auto", conductor: ${JSON.stringify(`tab:${S.ws.id}`)} } }]);
+            const user = (text) => ({ kind: "user", text });
+            const say = (text) => ({ kind: "message", text });
+            globalStore.set(L.liveEntriesByIdAtom, (prev) => ({ ...prev,
+                ${JSON.stringify(LEAD.id)}: [user(${JSON.stringify(LEAD_BRIEF)}), say("Writing the plan for the five tables.")],
+                ${JSON.stringify(S.ws.id)}: [user(${JSON.stringify(KICKOFF)}), say("Read the kickoff; starting the first chunk.")] }));
+            const look = (id) => {
+                const t = document.querySelector('[data-cockpit-thumb="' + id + '"]');
+                const transcript = t?.querySelector("[data-thumb-transcript]");
+                return {
+                    name: flat(t?.querySelector("[data-thumb-name]")),
+                    arc: [...(transcript?.querySelectorAll("[data-arc-message]") ?? [])].map((el) => ({
+                        kind: el.dataset.arcMessage,
+                        head: flat(el.querySelector("button")),
+                        expanded: el.querySelector("[aria-expanded]")?.getAttribute("aria-expanded") ?? null,
+                    })),
+                    bubbles: [...(transcript?.querySelectorAll("[data-user-bubble]") ?? [])].map((el) => flat(el)),
+                };
+            };
+            const ids = [${JSON.stringify(LEAD.id)}, ${JSON.stringify(S.ws.id)}];
+            // a replaced prompt's bubble leaves on its exit animation, so the wait holds until it has gone
+            const reached = await until(() => ids.every((id) => look(id).arc.length > 0 && look(id).bubbles.length === 0) &&
+                look(ids[1]).name.startsWith("Conductor"), ${WAIT_MS});
+            return { reached, lead: look(ids[0]), conductor: look(ids[1]) };`
+        );
+        await h.shot(SHOT(14, "brief-and-kickoff"));
+        const { lead: leadArc, conductor: condArc } = tileArc ?? {};
+        rec(
+            "brief-and-kickoff: the lead's tile folds Arc's brief to its run's goal and the conductor's tile folds Arc's kickoff, neither a user bubble; the conductor's tile reads 'Conductor: <initiative>' as its tree row does",
+            tileArc?.reached === true &&
+                same(leadArc.arc.map((m) => [m.kind, m.expanded]), [["brief", "false"]]) &&
+                leadArc.arc[0].head.includes("Run brief from Arc") &&
+                leadArc.arc[0].head.includes(R.ft.title) &&
+                leadArc.bubbles.length === 0 &&
+                same(condArc.arc.map((m) => [m.kind, m.expanded]), [["conductor", "false"]]) &&
+                condArc.arc[0].head === `Arc · kickoff for ${INITIATIVE.title}` &&
+                condArc.bubbles.length === 0 &&
+                condArc.name === `Conductor: ${INITIATIVE.title}`,
+            JSON.stringify(tileArc)
+        );
         return steps;
     },
     async teardown(h, ctx) {
@@ -1257,6 +1314,11 @@ export const cockpitThumbs = {
                 const T = await mod("app/view/agents/shelltasksstore.ts");
                 const L = await mod("app/view/agents/cockpitlayoutstore.ts");
                 const K = await mod("app/view/agents/agentcontrollerstore.ts");
+                const D = await mod("app/view/agents/devmock.ts");
+                if ("__cthumbsEffortsPrev" in window) {
+                    globalStore.set(D.devMockEffortsAtom, window.__cthumbsEffortsPrev);
+                    delete window.__cthumbsEffortsPrev;
+                }
                 L.resetLayout(6, false);
                 // Enter onto the Agent surface mounts a terminal whose controller start wavesrv refuses for a fixture
                 // block; the refusal outlives the roster and reads the session idle (withStartError), so the next

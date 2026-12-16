@@ -15,6 +15,7 @@ import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import { projectListAtom } from "@/app/view/agents/projectsstore";
 import { formatChordString } from "@/util/keysym";
 import { cn, fireAndForget } from "@/util/util";
@@ -231,7 +232,7 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
             briefUndo.notify(
                 autonomous
                     ? `Started the kickoff for “${title.trim()}”`
-                    : `Created “${title.trim()}” · ${lines.length} chunks`
+                    : `Created “${title.trim()}” · ${plural(lines.length, "chunk")}`
             );
             onClose();
             // a kickoff is a talk with the user, so it goes where that talk is
@@ -566,7 +567,7 @@ function ChunkList({
                         <span className={cn("font-mono text-[10.5px]", dupes ? "text-error" : "text-ink-mid")}>
                             {dupes
                                 ? "duplicate chunk labels"
-                                : `${lines.length} chunks · ${stages} stage${stages === 1 ? "" : "s"} · ${ticked} done`}
+                                : `${plural(lines.length, "chunk")} · ${plural(stages, "stage")} · ${ticked} done`}
                         </span>
                         <span className="flex-1" />
                         <span className="font-mono text-[10.5px] text-muted">tick what's already done</span>

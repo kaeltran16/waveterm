@@ -36,6 +36,9 @@ const LONG = "for i in $(seq 1 900); do echo tick $i; sleep 1; done";
 const COUNTED = `for i in $(seq 1 ${COUNTED_TOTAL}); do echo "step $i of ${COUNTED_TOTAL}"; sleep 1; done`;
 const EXIT_CODE = 3;
 const EXITS = `echo checking the fixture; sleep 1; echo fixture failure; exit ${EXIT_CODE}`;
+// its output differs from its command, so a peek that shows the output has read the file
+const SUCCEEDS = "echo checked $((6 * 7)); sleep 1";
+const SUCCEEDS_OUTPUT = "checked 42";
 
 // P is a top-level agent with two workers, W (running) and S (stopped between turns), and T a second top-level agent
 const AGENTS = {
@@ -165,6 +168,23 @@ function writeJobTranscript(ctx, oid, outputPath) {
         toolResult("toolu_jobs_start", `job ${oid} started\noutput: ${outputPath}\n`, { ts: iso(t + 5_000) }),
     ]);
 }
+
+// which status colour the row's end line is drawn in, as the theme computes it
+const readTone = (h, oid) =>
+    h.ev(`(() => {
+        ${LIB}
+        const ink = (token) => {
+            const probe = document.createElement("div");
+            probe.style.color = "var(" + token + ")";
+            document.body.appendChild(probe);
+            const color = getComputedStyle(probe).color;
+            probe.remove();
+            return color;
+        };
+        const line = row(${JSON.stringify(oid)})?.querySelector("[data-job-line]");
+        const color = line ? getComputedStyle(line).color : null;
+        return { color, success: color === ink("--color-success"), warning: color === ink("--color-warning") };
+    })()`);
 
 const readJob = (h, oid) => h.ev(`(() => { ${LIB} return read(${JSON.stringify(oid)}); })()`);
 const waitJob = (h, oid, cond, ms = WAIT_MS) =>
@@ -343,6 +363,38 @@ export const jobsScenario = {
             await h.shot(SHOT(7, "dismissed"));
             const ok = held && j.line.startsWith(`job ${id} exited ${EXIT_CODE} after`) && j.dismiss && gone;
             return [ok, { held, j, gone }];
+        });
+
+        await step("jobs: an ended job's peek does not say its output is live", async () => {
+            ctx.okJob = await startJob(h, ctx, "p", SUCCEEDS);
+            const held = await waitJob(h, ctx.okJob, `j != null && j.state === "held" && j.unread`);
+            await clickIn(h, ctx.okJob);
+            const sel = `document.querySelector('[data-shell-task-peek="${ctx.okJob}"]')`;
+            const read = await polishWaitFor(h, `(${sel}?.textContent ?? "").includes(${JSON.stringify(SUCCEEDS_OUTPUT)})`, WAIT_MS);
+            const text = await h.ev(`(${sel}?.textContent ?? null)`);
+            await h.shot(SHOT(12, "succeeded-peek"));
+            await clickIn(h, ctx.okJob);
+            const closed = await polishWaitFor(h, `${sel} == null`, WAIT_MS);
+            return [held && read && text != null && !text.includes("live") && closed, { held, read, text, closed }];
+        });
+
+        await step("jobs: the unread end line of a job that exited 0 reads in the success tone, and a cut-off job's stays warning", async () => {
+            const exited = await readTone(h, ctx.okJob);
+            await h.shot(SHOT(13, "succeeded-row"));
+            // a scenario cannot restart wavesrv, so the row is sent the record a restart's cutoff would have written
+            // (pkg/jobs/boot.go), which leaves the exit code at 0 as this job's is
+            const job = await waveService(h, "object", "GetObject", [`job:${ctx.okJob}`]);
+            const line = `job ${ctx.okJob.slice(0, 8)} cut off by an Arc restart after 1s: ${SUCCEEDS}`;
+            await h.rpc("eventpublish", {
+                event: "job:update",
+                data: { ...job, otype: "job", version: job.version + 1, end: "cutoff", line },
+            });
+            const redrawn = await waitJob(h, ctx.okJob, `j != null && j.line.includes("cut off by an Arc restart")`);
+            const cutoff = await readTone(h, ctx.okJob);
+            await h.shot(SHOT(13, "cutoff-row"));
+            await clickIn(h, ctx.okJob, "[data-job-dismiss]");
+            const gone = await waitJob(h, ctx.okJob, `j == null`);
+            return [exited.success && redrawn && cutoff.warning && gone, { exited, redrawn, cutoff, gone }];
         });
 
         await step("jobs: an agent's `wsh job start` reads as its job's row in its transcript, after a failed start drawn as its plain step", async () => {

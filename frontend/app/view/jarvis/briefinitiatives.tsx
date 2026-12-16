@@ -457,7 +457,8 @@ export function InitiativeRow({
                     <ProgressBar
                         pct={p.pct}
                         tone={line.stateTone === "asking" ? "asking" : settledTone}
-                        className="h-1 min-w-0 flex-1 rounded-[2px]"
+                        // the default track is all but the selected row's fill, so an empty bar would vanish
+                        className={cn("h-1 min-w-0 flex-1 rounded-[2px]", selected && "bg-edge-strong")}
                     />
                     <span className="flex-none font-mono text-[10.5px] text-ink-mid">
                         {p.done}/{p.total}

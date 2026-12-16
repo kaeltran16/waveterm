@@ -423,6 +423,43 @@ export default function (_kit) {
                     return [to === "agent surface" && sent.length === 0, { to, sent }];
                 });
 
+                await step("a draft without the keyboard draws a quieter border than the focused box", async () => {
+                    const border = () => h.ev(`getComputedStyle(${BOX}.closest("[data-composer-box]")).borderTopColor`);
+                    await h.ev(`${SURF}?.focus()`);
+                    const empty = await border();
+                    await typeBox(h, STEER);
+                    const typed = await waitBox(STEER);
+                    const focused = await border();
+                    await h.ev(`${SURF}?.focus()`);
+                    const from = await focus();
+                    const draft = await border();
+                    await h.shot(SHOT(15, "draft-border"));
+                    await typeBox(h, "");
+                    const emptied = await waitBox("");
+                    const ok = typed && from === "agent surface" && draft !== focused && draft !== empty && emptied;
+                    return [ok, { typed, from, empty, focused, draft, emptied }];
+                });
+
+                await step("a long agent name keeps the box's placeholder on one line", async () => {
+                    const { name } = ctx.roster[0];
+                    // a resumed session is named by its whole first prompt; twice over outruns the widest box
+                    const long = `${PROMPT} ${PROMPT}`;
+                    ctx.roster = ctx.roster.map((r) => ({ ...r, name: long }));
+                    const idle = await setQ("idle", BOX);
+                    const named = await polishWaitFor(h, `(${BOX}?.placeholder ?? "").startsWith(${JSON.stringify(`Reply to ${PROMPT.slice(0, 20)}`)})`, WAIT_MS);
+                    const seen = await h.ev(`(() => {
+                        const ta = ${BOX};
+                        const cs = getComputedStyle(ta);
+                        const oneLine = parseFloat(cs.lineHeight) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+                        return { placeholder: ta.placeholder, scrollHeight: ta.scrollHeight, oneLine };
+                    })()`);
+                    await h.shot(SHOT(16, "long-name"));
+                    ctx.roster = ctx.roster.map((r) => ({ ...r, name }));
+                    const restored = await setQ("working", BOX);
+                    const ok = idle && named && Math.abs(seen.scrollHeight - seen.oneLine) < 1 && restored;
+                    return [ok, { idle, named, restored, ...seen }];
+                });
+
                 await step("Cockpit zoom: i enters the zoom's box, Esc idle returns to the Cockpit container, Shift+Esc leaves while working without interrupting", async () => {
                     await h.goto("cockpit");
                     await agentPage(h, `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, ${JSON.stringify(ctx.qId)}); return true;`);

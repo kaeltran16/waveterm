@@ -278,6 +278,49 @@ export default (kit) => {
             ];
         });
 
+        await step("on the Mockups list the footer offers ⏎ open, and Enter on a selected row opens the window on that board, not marking", async () => {
+            const key = (k, code) =>
+                `document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", code: "${code}", bubbles: true, cancelable: true }));`;
+            const listed = await store(
+                h,
+                ctx,
+                `const W = await mod("app/view/agents/workspacestore.ts");
+                W.openWorkspaceTab(id, { kind: "canvas" });
+                W.setKeyboardSide(id);
+                document.activeElement?.blur?.();
+                return await until(() => C.getCanvas(id)?.board === ${JSON.stringify(BOARDS[0])} && document.querySelector("[data-canvas-tab-scroll] button") != null, ${WAIT_MS});`
+            );
+            await h.ev(key("j", "KeyJ"));
+            const selected = await store(
+                h,
+                ctx,
+                `return await until(() => C.getCanvas(id)?.board === ${JSON.stringify(BOARDS[1])}, ${WAIT_MS});`
+            );
+            // a chip wrapped past the footer's one row is clipped, so only the first row counts
+            const chip = await polishWaitFor(
+                h,
+                `(() => {
+                    const row = document.querySelector("[data-footer-chips]");
+                    const top = row?.firstElementChild?.offsetTop;
+                    return [...(row?.children ?? [])].some(
+                        (c) => c.offsetTop === top && c.firstElementChild?.textContent + " " + c.lastChild?.textContent === "⏎ open"
+                    );
+                })()`,
+                WAIT_MS
+            );
+            await h.shot(SHOT(5, "list-enter-chip"));
+            await h.ev(key("Enter", "Enter"));
+            const opened = await polishWaitFor(h, `document.querySelector("[data-canvas-window]") != null`, WAIT_MS);
+            const at = await store(h, ctx, READ_OPEN);
+            await h.shot(SHOT(5, "list-enter-window"));
+            await store(h, ctx, `C.closeCanvasWindow(); return true;`);
+            const back = await kit.closePaneTabs(h, ctx);
+            return [
+                listed && selected && chip && opened && at.window === ctx.agentId && at.board === BOARDS[1] && !at.all && !at.marking && back,
+                { listed, selected, chip, opened, ...at, back },
+            ];
+        });
+
         await step("the narrow column keeps the status beside the topic and wraps Open canvas and Mark to a second line", async () => {
             const narrowed = await kit.narrow(h);
             const s = await h.ev(`(() => {

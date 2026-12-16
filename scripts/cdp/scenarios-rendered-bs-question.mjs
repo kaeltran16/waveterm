@@ -131,6 +131,27 @@ const UNCHANGED_TYPED = "Every run, workers too";
 const NOTE_TYPED = "A Final takes 9 minutes, 20 when three overlap.";
 const NOTED = { ...JUDGE_PICK, parts: [...JUDGE_PICK.parts, NOTE] };
 const NOTED_IN_REVIEW = { ...IN_REVIEW, parts: [...IN_REVIEW.parts, NOTE] };
+// a detail that is the thing being chosen: its lines and column spaces have to survive the drawing
+const COLUMNS = "rent     900.00\nfood      48.50\ntotal    948.50";
+const COLUMN_OPTIONS = [
+    { label: "Aligned columns", detail: COLUMNS },
+    { label: "One line", detail: "rent, food and the sum" },
+];
+const MULTILINE = file({
+    question: { n: 2, part: "who", text: "Which layout should the summary print?", options: COLUMN_OPTIONS },
+    parts: parts(["yours", "asked", "open", "open", "open"]),
+    history: [
+        {
+            kind: "question",
+            n: 1,
+            q: "How should the summary read?",
+            a: "Aligned columns",
+            options: COLUMN_OPTIONS,
+            picked: 0,
+            into: ["what"],
+        },
+    ],
+});
 
 export default (kit) => {
     const {
@@ -815,6 +836,48 @@ export default (kit) => {
                     last?.question === 3 &&
                     last?.line === "Memory gate";
                 return [ok, { clicked, line, last }];
+            });
+
+            await step("a detail of several lines keeps its line breaks and column spaces: on the Rendered card, on the pane's option and under its decided question", async () => {
+                const drawnDetail = async (at) => {
+                    const span = `[...(${at}?.querySelectorAll("span") ?? [])].find((s) => s.children.length === 0 && s.textContent.includes("948.50"))`;
+                    await polishWaitFor(h, `${span} != null`, kit.BS_POLL_WAIT_MS);
+                    return h.ev(`(() => {
+                        const el = ${span};
+                        if (!el) return null;
+                        const style = getComputedStyle(el);
+                        const line = parseFloat(style.lineHeight) || 1.2 * parseFloat(style.fontSize);
+                        return { text: el.innerText, lines: el.offsetHeight / line };
+                    })()`);
+                };
+                writeFile(ctx, MULTILINE);
+                await drawn(h, `(card?.innerText ?? "").includes(${JSON.stringify(MULTILINE.question.text)})`);
+                const card = await drawnDetail(CARD);
+                await h.shot(SHOT(16, "multiline-card"));
+
+                await agentPage(
+                    h,
+                    `const S = await mod("app/view/agents/brainstormstore.ts");
+                    S.openBrainstormAt(${JSON.stringify(ctx.agentId)}, {});
+                    S.openBrainstormDesign(${JSON.stringify(ctx.agentId)}, false);
+                    return true;`
+                );
+                const option = await drawnDetail(`${PANE}?.querySelector('[data-brainstorm-option="0"]')`);
+                await h.shot(SHOT(17, "multiline-option"));
+                // a narrow pane keeps the history behind its toggle
+                await h.ev(`(() => {
+                    if (${PANE}?.querySelector("[data-brainstorm-rail-entry]") == null) {
+                        ${PANE}?.querySelector("[data-brainstorm-decided]")?.click();
+                    }
+                    return true;
+                })()`);
+                const decided = await drawnDetail(`${PANE}?.querySelector("[data-brainstorm-rail-entry] li[data-picked]")`);
+                await h.shot(SHOT(18, "multiline-decided"));
+                const back = await closePaneTabs(h, ctx);
+
+                const kept = (d) => d != null && d.text === COLUMNS && d.lines > 1.5;
+                const ok = kept(card) && kept(option) && kept(decided) && back;
+                return [ok, { card, option, decided, back }];
             });
         }),
     ];

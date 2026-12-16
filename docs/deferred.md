@@ -14,6 +14,16 @@ where it would plug in, and how to pick it back up. Append new entries at the to
 > with no trigger moved to "Declined 2026-10-16" below, and history paragraphs were cut to their recovery
 > lines. The full pre-prune text of every entry: `git show db067efe:docs/deferred.md`.
 
+## A fresh Claude at its empty prompt reads "working" (deferred 2026-12-16)
+
+UX scan W3-14. A newly launched Claude waiting at its prompt shows "Starting Claude" and a Stop button until the first
+prompt. The fix assumed the session's start reports in, and it does not: a startup `SessionStart` reports no status.
+`planEmission` (`cmd/wsh/cmd/wshcmd-agenthook.go`) returns an empty emission for it and the hook skips the report, so
+nothing tells the cockpit the prompt is up. Making it report is a lifecycle change (`pkg/agentworker/lifecycle.go` and
+`orphan.go` read a SessionStart idle as "before the first turn"), beyond a triage fix.
+
+**Revive when** a startup `SessionStart` reports a status, or that lifecycle change is taken on in its own right.
+
 ## UX scan 12-15: medium and low findings left (deferred 2026-12-16)
 
 From `effort:1e342cdc-1aa2-4bf7-a6c7-58e05b4e82ac`, chunk 36 (the triage). Each was found on 59b0bdd93 and read on

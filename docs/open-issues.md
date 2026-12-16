@@ -39,6 +39,8 @@ Each names its revive condition in `docs/deferred.md` unless a source is given.
 
 Cockpit and surfaces:
 
+- **A fresh Claude at its empty prompt reads "working"** (2026-12-16) — a startup `SessionStart` reports no status;
+  revive when it does.
 - **UX scan 12-15: medium and low findings left** (2026-12-16) — about 50 findings not fixed: not seen again,
   features a finding asked for, design calls and low ones; each carries its own revive condition.
 - **Hub's seven-day live rule reaches counts, not lists** (2026-12-16) — the initiative overview's chunk lines, the

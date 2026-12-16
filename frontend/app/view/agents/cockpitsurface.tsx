@@ -305,6 +305,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                         ) : null}
                         <div className="flex min-h-0 flex-1 px-[22px]">
                             <CockpitBoard
+                                model={model}
                                 sessions={sessions}
                                 narrow={narrow}
                                 now={now}

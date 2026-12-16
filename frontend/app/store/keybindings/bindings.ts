@@ -2382,6 +2382,22 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 openCanvasWindow(at.agentId, { board: shownBoard(at.s).name, mark: true });
             },
         },
+        {
+            // the row's own open, as a click does
+            id: "agent:canvas-list-open",
+            layer: "pane",
+            keys: "Enter",
+            group: "Agent",
+            label: "Open the selected board in the canvas window",
+            when: listReady,
+            run: (ctx) => {
+                const at = listAt(ctx);
+                if (at == null) {
+                    return false;
+                }
+                openCanvasWindow(at.agentId, { board: shownBoard(at.s).name });
+            },
+        },
     ];
 }
 

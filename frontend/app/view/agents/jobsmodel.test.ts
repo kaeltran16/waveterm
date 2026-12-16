@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
-import { jobEtaMs, jobPlacement, jobShows, mergeJob, parkedOn, transcriptJob } from "./jobsmodel";
+import { jobEtaMs, jobPlacement, jobShows, jobSucceeded, mergeJob, parkedOn, transcriptJob } from "./jobsmodel";
 import { parseWshCalls } from "./wshcall";
 
 function job(over: Partial<Job> = {}): Job {
@@ -70,6 +70,20 @@ describe("jobShows", () => {
         ["ended with its line still owed", job({ end: "exited", linestate: "owed" }), false],
     ] as const)("%s", (_name, j, want) => {
         expect(jobShows(j)).toBe(want);
+    });
+});
+
+describe("jobSucceeded", () => {
+    // the backend omits an exit code of 0, and a kill or a restart's cutoff leaves it unset too
+    it.each([
+        ["exited with no code recorded", job({ end: "exited" }), true],
+        ["exited with code 0", job({ end: "exited", exitcode: 0 }), true],
+        ["exited with a non-zero code", job({ end: "exited", exitcode: 3 }), false],
+        ["killed from its row", job({ end: "killed" }), false],
+        ["cut off by an Arc restart", job({ end: "cutoff" }), false],
+        ["running", job(), false],
+    ] as const)("%s", (_name, j, want) => {
+        expect(jobSucceeded(j)).toBe(want);
     });
 });
 

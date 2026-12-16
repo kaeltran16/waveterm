@@ -1214,8 +1214,8 @@ function RailQuestion({
                                 <span
                                     className={
                                         o.picked
-                                            ? "text-[12.5px] leading-[1.5] text-ink-mid"
-                                            : "text-[12px] leading-[1.5] text-muted"
+                                            ? "whitespace-pre-wrap text-[12.5px] leading-[1.5] text-ink-mid"
+                                            : "whitespace-pre-wrap text-[12px] leading-[1.5] text-muted"
                                     }
                                 >
                                     {o.detail}

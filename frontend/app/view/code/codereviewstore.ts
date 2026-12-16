@@ -50,6 +50,11 @@ globalStore.sub(codeProjectAtom, () => globalStore.set(codeCommentDraftAtom, nul
 export const codeReviewOpenListAtom = atom<"comments" | "send" | "agent" | null>(null) as PrimitiveAtom<
     "comments" | "send" | "agent" | null
 >;
+// What the last send handed to an agent, per project path, until the next comment there. Not persisted: it
+// says what just happened, as Diff's sent note does.
+export const codeSentNoteAtom = atom<Record<string, { count: number; to: string; at: number }>>({}) as PrimitiveAtom<
+    Record<string, { count: number; to: string; at: number }>
+>;
 // A comment asked for outside the source editor: the view switches to Source, and the viewer starts the
 // comment once the editor has mounted and its caret can be read (consumePendingComment).
 export const codeCommentPendingAtom = atom<boolean>(false) as PrimitiveAtom<boolean>;
@@ -121,6 +126,12 @@ export function saveComment(note: string): void {
         return;
     }
     globalStore.set(codeReviewsAtom, (r) => addComment(r, key, { id: crypto.randomUUID(), ...draft, note: trimmed }));
+    const notes = globalStore.get(codeSentNoteAtom);
+    if (notes[key] != null) {
+        const next = { ...notes };
+        delete next[key];
+        globalStore.set(codeSentNoteAtom, next);
+    }
 }
 
 // an agent may have shifted the open file since the comments were made; other files are sent as stored
@@ -157,6 +168,10 @@ export async function sendReview(
     if (target != null) {
         // only what was sent: a comment added while the send was in flight stays
         globalStore.set(codeReviewsAtom, (r) => comments.reduce((acc, c) => removeComment(acc, key, c.id), r));
+        globalStore.set(codeSentNoteAtom, (n) => ({
+            ...n,
+            [key]: { count: comments.length, to: target.name, at: Date.now() },
+        }));
     }
     return { ok: true };
 }

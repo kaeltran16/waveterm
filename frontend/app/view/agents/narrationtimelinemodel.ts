@@ -23,6 +23,7 @@ export function layoutInputs(
         role: ctx?.role,
         conductorOf: ctx?.conductorOf,
         startMissing: ctx?.startMissing,
+        quickRunId: ctx?.quickRunId,
     };
     const running = (subagents ?? []).filter((s) => s.state === "working" && s.toolUseId).map((s) => s.toolUseId!);
     return {

@@ -38,6 +38,7 @@ describe("layoutInputs", () => {
             [{ ...lead, conductorOf: { effortId: "e", title: "T" } }, [mark(3)], [sub("t1", "working")]],
         ],
         ["the start going missing", [{ ...lead, startMissing: true }, [mark(3)], [sub("t1", "working")]]],
+        ["a quick run", [{ ...lead, quickRunId: "q1" }, [mark(3)], [sub("t1", "working")]]],
         ["a mark moving", [lead, [mark(4)], [sub("t1", "working")]]],
         ["a subagent finishing", [lead, [mark(3)], [sub("t1", "done")]]],
     ])("changes its key on %s", (_, args) => {
@@ -49,7 +50,12 @@ describe("layoutInputs", () => {
             sub("t1", "working"),
             sub("t2", "done"),
         ]);
-        expect(opts.ctx).toEqual({ role: lead.role, conductorOf: undefined, startMissing: true });
+        expect(opts.ctx).toEqual({
+            role: lead.role,
+            conductorOf: undefined,
+            startMissing: true,
+            quickRunId: undefined,
+        });
         expect([...opts.runningSubagents!]).toEqual(["t1"]);
     });
 });

@@ -17,7 +17,7 @@ import { Check, Copy, Timer, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import { Guides, levelPad, Slot } from "./agenttree";
-import { jobElapsedMs, jobEtaMs, jobLineHead, jobUnread, transcriptJob } from "./jobsmodel";
+import { jobElapsedMs, jobEtaMs, jobLineHead, jobSucceeded, jobUnread, transcriptJob } from "./jobsmodel";
 import { dismissJob, jobsAtom, killJob } from "./jobsstore";
 import { fmtDuration } from "./runcompletion";
 import { ShellTaskPeek } from "./shelltaskpeek";
@@ -165,7 +165,10 @@ export function JobRow({
                         <div
                             data-job-line
                             title={job.line}
-                            className="mt-[3px] truncate font-mono text-[10.5px] text-warning"
+                            className={cn(
+                                "mt-[3px] truncate font-mono text-[10.5px]",
+                                jobSucceeded(job) ? "text-success" : "text-warning"
+                            )}
                         >
                             {jobLineHead(job)}
                         </div>
@@ -219,6 +222,7 @@ export function JobRow({
                     task={peekTask(job)}
                     anchor={anchor}
                     state={running ? "running" : left ? ENDED : job.end}
+                    ended={!running}
                     onAgentSurface={onAgentSurface}
                 />
             ) : null}

@@ -1155,7 +1155,18 @@ export async function saveCurrent(): Promise<void> {
     await saveFile(project, file.path);
 }
 
-async function saveFile(project: CodeProject, rel: string): Promise<void> {
+// The stale bar's Keep mine and save: the draft written over whatever moved on disk, as a note's second
+// Ctrl+Enter overwrites. Only ever a click, since it throws the other writer's change away.
+export async function keepMineAndSave(): Promise<void> {
+    const project = globalStore.get(codeProjectAtom);
+    const file = globalStore.get(codeFileAtom);
+    if (project == null || file.kind !== "text") {
+        return;
+    }
+    await saveFile(project, file.path, true);
+}
+
+async function saveFile(project: CodeProject, rel: string, overwrite = false): Promise<void> {
     const abs = draftKey(project, rel);
     if (savesOut.has(abs)) {
         savesOut.set(abs, true);
@@ -1163,7 +1174,7 @@ async function saveFile(project: CodeProject, rel: string): Promise<void> {
     }
     savesOut.set(abs, false);
     try {
-        await writeDraft(project, rel);
+        await writeDraft(project, rel, overwrite);
     } finally {
         const again = savesOut.get(abs);
         savesOut.delete(abs);
@@ -1179,7 +1190,7 @@ async function saveFile(project: CodeProject, rel: string): Promise<void> {
     }
 }
 
-async function writeDraft(project: CodeProject, rel: string): Promise<void> {
+async function writeDraft(project: CodeProject, rel: string, overwrite: boolean): Promise<void> {
     const abs = draftKey(project, rel);
     const draft = globalStore.get(codeDraftsAtom).get(abs);
     if (draft == null) {
@@ -1195,16 +1206,18 @@ async function writeDraft(project: CodeProject, rel: string): Promise<void> {
         globalStore.set(codeSaveAtom, { kind: "saving", path: rel });
     }
     try {
-        const latest = await RpcApi.FileInfoCommand(TabRpcClient, { info: { path: abs } });
-        const conflict = conflictOf(draft.base, latest);
-        if (conflict !== "none" && !stillOpen()) {
-            return;
-        }
-        if (conflict !== "none") {
-            globalStore.set(codeSaveAtom, { kind: "conflict", path: rel, message: conflictMessage(conflict) });
-            // the stale bar is the one "the disk moved" banner; it reads the refusal off codeSaveAtom
-            globalStore.set(codeStaleAtom, { path: rel });
-            return;
+        if (!overwrite) {
+            const latest = await RpcApi.FileInfoCommand(TabRpcClient, { info: { path: abs } });
+            const conflict = conflictOf(draft.base, latest);
+            if (conflict !== "none" && !stillOpen()) {
+                return;
+            }
+            if (conflict !== "none") {
+                globalStore.set(codeSaveAtom, { kind: "conflict", path: rel, message: conflictMessage(conflict) });
+                // the stale bar is the one "the disk moved" banner; it reads the refusal off codeSaveAtom
+                globalStore.set(codeStaleAtom, { path: rel });
+                return;
+            }
         }
         await RpcApi.FileWriteCommand(TabRpcClient, { info: { path: abs }, data64: stringToBase64(draft.text) });
         // re-stat so a second save compares against what we just wrote rather than the pre-save state

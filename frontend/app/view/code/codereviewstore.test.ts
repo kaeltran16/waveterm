@@ -22,6 +22,7 @@ import {
     codeCommentDraftAtom,
     codeCommentPendingAtom,
     codeReviewsAtom,
+    codeSentNoteAtom,
     consumePendingComment,
     deleteComment,
     saveComment,
@@ -102,6 +103,24 @@ describe("sendReview to an agent", () => {
         await sendReview(agent, "alpha");
 
         expect(reviewWrite.mock.calls[0][1].markdown).toContain("### a.ts:L3");
+    });
+
+    it("leaves a sent note on the project until the next comment there", async () => {
+        seed([comment, { ...comment, id: "c2" }]);
+        reviewWrite.mockResolvedValue({ path: "/r.md" });
+        agentPrompt.mockResolvedValue(undefined);
+
+        await sendReview(agent, "alpha");
+        expect(globalStore.get(codeSentNoteAtom)[project.path]).toEqual({
+            count: 2,
+            to: "claude",
+            at: expect.any(Number),
+        });
+
+        setCommentSelectionReader(() => ({ startLine: 2, endLine: 2, endColumn: 1 }));
+        startComment();
+        saveComment("next");
+        expect(globalStore.get(codeSentNoteAtom)[project.path]).toBeUndefined();
     });
 });
 

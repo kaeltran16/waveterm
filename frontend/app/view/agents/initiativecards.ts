@@ -12,6 +12,8 @@ export const SHOW_CHUNKS_SHOWN = 5;
 export const LIST_ROWS_SHOWN = 7;
 // a call's chunk event is the record's event of its kind nearest the call, within this much
 const CHUNK_EVENT_MATCH_MS = 60_000;
+// the trail note advance leaves on the chunk it activates (pkg/jarvis/effortops.go advance)
+const ACTIVATED_NOTE = "activated";
 const EFFORT_PREFIX = "effort:";
 
 export const bareEffortId = (ref: string): string =>
@@ -67,6 +69,16 @@ function progressOf(effort: Effort): Progress {
     return { done: effort.chunks.filter((c) => c.status === "done").length, total: effort.chunks.length };
 }
 
+// the progress as of asOf: today's counts less what later events added, so an old card does not follow later advances
+function progressAsOf(effort: Effort, asOf: number | undefined): Progress {
+    const now = progressOf(effort);
+    if (asOf == null) {
+        return now;
+    }
+    const after = (kind: string) => chunkEvents(effort, kind).filter((e) => e.ts > asOf).length;
+    return { done: now.done - after("chunk-done"), total: now.total - after("chunk-added") };
+}
+
 // a chunk ref is a 1-based number or an exact label (wsh's chunkRef); the record fills in whichever argv lacks. A number
 // was the position when the call ran and moves shift it since, so its label is the one the call's event logged.
 function resolveChunk(ref: string | undefined, effort?: Effort, logged?: string): ChunkFacts {
@@ -87,7 +99,7 @@ function chunkEvents(effort: Effort | undefined, kind: string): EffortEvent[] {
 }
 
 // the event nearest the call's time, if within the match window
-function eventAt(events: EffortEvent[], ts: number | undefined): EffortEvent | undefined {
+function eventAt<T extends { ts: number }>(events: T[], ts: number | undefined): T | undefined {
     if (ts == null || events.length === 0) {
         return undefined;
     }
@@ -95,14 +107,34 @@ function eventAt(events: EffortEvent[], ts: number | undefined): EffortEvent | u
     return Math.abs(nearest.ts - ts) <= CHUNK_EVENT_MATCH_MS ? nearest : undefined;
 }
 
-// the chunk an advance marked done, from the record's chunk-done events: the one nearest the call's time, else the latest
-function advancedChunk(effort: Effort | undefined, ts: number | undefined): { chunk: ChunkFacts; text?: string } {
+// the chunk activation nearest the call's time, if within the match window: advance logs no event for one, only the
+// chunk's "activated" note
+function activationAt(effort: Effort | undefined, ts: number | undefined): { at: number; ts: number } | undefined {
+    const notes = (effort?.chunks ?? []).flatMap((c, at) =>
+        (c.notes ?? []).filter((n) => n.text === ACTIVATED_NOTE).map((n) => ({ at, ts: n.ts }))
+    );
+    return eventAt(notes, ts);
+}
+
+// what an advance did: the chunk it marked done, from the record's chunk-done event nearest the call's time, else the
+// latest; or the chunk it activated, when that chunk's "activated" note is nearer the call than any chunk-done. A done
+// advance stamps the next chunk's activation with its own ts, so a tie is done.
+type Advanced =
+    | { kind: "done"; chunk: ChunkFacts; text?: string; ts?: number }
+    | { kind: "activated"; chunk: ChunkFacts };
+
+function advancedChunk(effort: Effort | undefined, ts: number | undefined): Advanced {
     const done = chunkEvents(effort, "chunk-done");
-    if (done.length === 0) {
-        return { chunk: {} };
+    const doneEvent = eventAt(done, ts);
+    const activation = activationAt(effort, ts);
+    if (activation && (!doneEvent || Math.abs(activation.ts - ts!) < Math.abs(doneEvent.ts - ts!))) {
+        return { kind: "activated", chunk: { number: activation.at + 1, label: effort!.chunks[activation.at].label } };
     }
-    const pick = eventAt(done, ts) ?? done[done.length - 1];
-    return { chunk: resolveChunk(pick.label, effort), text: pick.text };
+    if (done.length === 0) {
+        return { kind: "done", chunk: {} };
+    }
+    const pick = doneEvent ?? done[done.length - 1];
+    return { kind: "done", chunk: resolveChunk(pick.label, effort), text: pick.text, ts: pick.ts };
 }
 
 function lastIndexOfLabel(effort: Effort | undefined, label: string): number {
@@ -140,7 +172,10 @@ export function buildInitiativeCard(key: string, call: WshCall, src: CardSource)
     switch (key) {
         case "effort-advance": {
             const advanced = advancedChunk(effort, src.ts);
-            return doneCard(base, advanced.chunk, note ?? advanced.text, effort);
+            if (advanced.kind === "activated") {
+                return { ...base, kind: "chunk-status", chunk: advanced.chunk, status: "active" };
+            }
+            return doneCard(base, advanced.chunk, note ?? advanced.text, effort, advanced.ts ?? src.ts);
         }
         case "chunk-add": {
             const label = call.args[1] ?? "";
@@ -165,7 +200,7 @@ export function buildInitiativeCard(key: string, call: WshCall, src: CardSource)
     const logged = eventAt(chunkEvents(effort, status === "done" ? "chunk-done" : "chunk-status"), src.ts);
     const chunk = resolveChunk(call.args[1], effort, logged?.label);
     if (status === "done") {
-        return doneCard(base, chunk, note, effort);
+        return doneCard(base, chunk, note, effort, logged?.ts ?? src.ts);
     }
     if (status === "blocked") {
         return { ...base, kind: "chunk-blocked", chunk, ...(note ? { needs: note } : {}) };
@@ -210,13 +245,20 @@ export function chunkRowText(card: ChunkRowCard): ChunkRowText {
     }
 }
 
-function doneCard(base: CardBase, chunk: ChunkFacts, note: string | undefined, effort?: Effort): InitiativeCard {
+// asOf is the call's own event, else the call's time: the progress counts no event after it
+function doneCard(
+    base: CardBase,
+    chunk: ChunkFacts,
+    note: string | undefined,
+    effort: Effort | undefined,
+    asOf: number | undefined
+): InitiativeCard {
     return {
         ...base,
         kind: "chunk-done",
         chunk,
         ...(note ? { note } : {}),
-        ...(effort ? { progress: progressOf(effort), title: effort.title } : {}),
+        ...(effort ? { progress: progressAsOf(effort, asOf), title: effort.title } : {}),
     };
 }
 

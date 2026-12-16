@@ -9,7 +9,9 @@
 export type OpenTarget =
     | { kind: "channel"; channelId: string; runId?: string }
     | { kind: "run"; runId: string }
-    | { kind: "agent"; tabId: string }
+    // effortId: built in code only. The initiative the agent worked for, whose worker-started event finds the session
+    // of a worker whose tab is gone
+    | { kind: "agent"; tabId: string; effortId?: string }
     | { kind: "record"; dossierId: string }
     // chunk: built in code only (a run row's chunk line, a parked chunk's waiting row); it lands on Plan, open there
     | { kind: "effort"; effortId: string; chunk?: string }

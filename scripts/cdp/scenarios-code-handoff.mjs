@@ -1,7 +1,8 @@
 // Code surface review fixes: code-handoff. The path bar's and the review bar's popovers (F3), Blame outside the
 // source editor (F8), the review list and Copy review keeping the review (F13), and the absolute path a
 // reference hands over (F24). The repo is opened by path, outside the registry, so no agent matches it and both
-// senders take their clipboard path, until the last steps give it two: both senders' agent list by key (W3-59).
+// senders take their clipboard path, until the last steps give it two: both senders' agent list by key (W3-59), and
+// the sent note a send to one leaves (W3-60).
 import { restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { codeEval, makeCodeRepo, openFileInCode, openFolderInCode, removeCodeRepo } from "./scenarios-code-kit.mjs";
 import { polishWaitFor } from "./scenarios-shared.mjs";
@@ -15,6 +16,7 @@ const REVIEW_SEND = `document.querySelector('[data-code-review-send]')`;
 const REVIEW_PICKER = `${REVIEW_SEND}?.parentElement?.querySelector('[data-code-agent-picker-empty]')`;
 const REVIEW_COUNT = `document.querySelector('[data-code-review-count]')`;
 const REVIEW_LIST = `document.querySelector('[data-code-review-list]')`;
+const SENT_NOTE = `document.querySelector('[data-comment-sent-note]')`;
 const BLAME_TOGGLE = `document.querySelector('[data-code-blame-toggle]')`;
 const ESCAPE = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))`;
 const ALT_SHIFT_M = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'M', code: 'KeyM', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))`;
@@ -592,6 +594,26 @@ export const codeHandoff = {
             JSON.stringify({ keySent, afterSend })
         );
 
+        const noted = (await polishWaitFor(h, `${SENT_NOTE}?.textContent?.includes("Sent 1 comment to second") === true`, 3000)) === true;
+        const noteText = await h.ev(`${SENT_NOTE}?.textContent ?? null`);
+        await h.shot("cdp-shots/code-handoff-sent-note.png");
+        // the next comment, through the save the inline input uses
+        await codeEval(
+            h,
+            `
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { codeCommentDraftAtom, saveComment } = await mod("app/view/code/codereviewstore.ts");
+            globalStore.set(codeCommentDraftAtom, { path: "${SOURCE}", startLine: 2, endLine: 2, anchor: "value_2 = 2" });
+            saveComment("next");
+        `
+        );
+        const noteGone = (await polishWaitFor(h, `${SENT_NOTE} == null`, 3000)) === true;
+        rec(
+            "after the send Code says Sent 1 comment to the agent, and the next comment takes it away",
+            noted && noteGone,
+            JSON.stringify({ noted, noteText, noteGone })
+        );
+
         await seedComments(h, comment);
         await polishWaitFor(h, `!!${REVIEW_SEND}`, 3000);
         await clickOn(h, REVIEW_SEND);
@@ -666,9 +688,10 @@ export const codeHandoff = {
             h,
             `
             const { globalStore } = await mod("app/store/jotaiStore.ts");
-            const { codeReviewsAtom } = await mod("app/view/code/codereviewstore.ts");
+            const { codeReviewsAtom, codeSentNoteAtom } = await mod("app/view/code/codereviewstore.ts");
             const tmp = ${JSON.stringify(ctx?.dir ?? "")}.replace(/\\\\/g, "/").toLowerCase();
             globalStore.set(codeReviewsAtom, (r) => new Map([...r].filter(([k]) => tmp === "" || k.replace(/\\\\/g, "/").toLowerCase() !== tmp)));
+            globalStore.set(codeSentNoteAtom, (n) => Object.fromEntries(Object.entries(n).filter(([k]) => tmp === "" || k.replace(/\\\\/g, "/").toLowerCase() !== tmp)));
         `
         ).catch(() => {});
         await h.goto("cockpit");

@@ -3,6 +3,7 @@
 
 import { switchSurface } from "@/app/view/jarvis/returnsurface";
 import { cn } from "@/util/util";
+import useResizeObserver from "@react-hook/resize-observer";
 import { useAtomValue } from "jotai";
 import {
     Bot,
@@ -16,7 +17,7 @@ import {
     SquareStack,
     Waypoints,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
 import { navBadgesAtomFor } from "./cockpitsessionstore";
 import { navRailCollapsed } from "./navrailwidth";
@@ -53,12 +54,20 @@ export function NavRail({ model }: { model: AgentsViewModel }) {
     // each badge sits on the surface that shows what it counts, and the two add up to the needs-you list
     const { cockpit, hub } = useAtomValue(navBadgesAtomFor(model));
     const badges: Partial<Record<SurfaceKey, number>> = { cockpit, jarvis: hub };
-    const [narrow, setNarrow] = useState(() => navRailCollapsed(window.innerWidth));
+    const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
     useEffect(() => {
-        const onResize = () => setNarrow(navRailCollapsed(window.innerWidth));
+        const onResize = () => setWindowWidth(window.innerWidth);
         window.addEventListener("resize", onResize);
         return () => window.removeEventListener("resize", onResize);
     }, []);
+    // the rail stretches to the space between the app bar and the hints footer, so its own height is the room it has
+    const [nav, setNav] = useState<HTMLElement | null>(null);
+    const [railHeight, setRailHeight] = useState(0);
+    useLayoutEffect(() => {
+        if (nav) setRailHeight(nav.offsetHeight);
+    }, [nav]);
+    useResizeObserver(nav, () => setRailHeight(nav?.offsetHeight ?? 0));
+    const narrow = navRailCollapsed(windowWidth, railHeight);
     const renderItem = (key: SurfaceKey, label: string, badge = 0) => {
         const isActive = active === key;
         return (
@@ -94,6 +103,7 @@ export function NavRail({ model }: { model: AgentsViewModel }) {
     };
     return (
         <nav
+            ref={setNav}
             className={cn(
                 "flex shrink-0 flex-col gap-[3px] border-r border-border bg-surface py-2.5",
                 narrow ? "w-[56px]" : "w-[78px]"

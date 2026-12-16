@@ -384,6 +384,22 @@ describe("layoutTranscript wsh calls", () => {
         expect(kinds(items)).toEqual(["user", kind]);
     });
 
+    const SUBMIT_CHAIN = "wsh jarvis dag submit --plan p.md; wsh jarvis dag status";
+    const LANDED = "dag 7f3e submitted (4 tasks, 2 lanes, longest chain 3, parallelism 2)\n";
+    const WAITED = "dag submit got no reply within 2m (timeout)";
+    it.each([
+        ["accepted", "card", "ok", LANDED],
+        ["refused", "steps", "fail", "Error: task 2: Files paths must be in backticks\ndag 7f3e: plan review failed\n"],
+        ["refused after a timeout", "steps", "fail", `Error: ${WAITED}, and the plan did not land\n`],
+        ["accepted after a timeout", "card", "ok", `${WAITED}, but the plan landed; do not resend\n${LANDED}`],
+    ])("draws a chained submit whose last part exited 0 and that was %s as a %s", (_name, kind, status, output) => {
+        const items = drawn(layoutTranscript([user("go"), bash(SUBMIT_CHAIN, { output })], { active: true }));
+        expect(kinds(items)).toEqual(["user", kind]);
+        const card = items[1] as Extract<LayoutItem, { kind: "card" }>;
+        const step = kind === "card" ? card.step : stepsItems(items)[0].steps[0];
+        expect(step.status).toBe(status);
+    });
+
     it("keeps a read-only call a step with its view key", () => {
         const items = layoutTranscript([bash("wsh effort show e1 --json")], { active: true });
         expect(stepsItems(items)[0].steps[0].wsh?.key).toBe("effort-show");
@@ -533,6 +549,24 @@ describe("layoutTranscript statuses and Arc messages", () => {
         expect(kinds(layoutTranscript(entries, { active: false }))[0]).toBe("user");
         const withRole = layoutTranscript(entries, { active: false, ctx: { role: { kind: "worker" } as any } });
         expect(withRole[0]).toMatchObject({ kind: "arc", message: { kind: "brief" } });
+    });
+
+    it("lays Arc's /compact out as Arc's message, starting a turn, and leaves the user's own a command", () => {
+        // orchestrate.HandoffCompact's instructions
+        const handoff =
+            "Keep: the interfaces and files each task relies on, why the plan is split as it is, and the human's answers to your own asks. Drop: tool output, plan drafts, code bodies.";
+        const entries: AgentEntry[] = [
+            user("go"),
+            read("a"),
+            prose("planned"),
+            { kind: "command", name: "/compact", args: handoff },
+            read("b"),
+            prose("compacted"),
+            { kind: "command", name: "/compact", args: "focus on x" },
+        ];
+        const items = layoutTranscript(entries, { active: false });
+        expect(kinds(items)).toEqual(["user", "turn", "message", "arc", "turn", "message", "command"]);
+        expect(items[3]).toMatchObject({ kind: "arc", index: 3, message: { kind: "compact", text: handoff } });
     });
 
     it("carries a command's output onto its item", () => {

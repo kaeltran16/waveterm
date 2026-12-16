@@ -150,6 +150,47 @@ describe("effort-advance cards", () => {
         expect(m).toMatchObject({ kind: "chunk-done", effortId: "e1", note: "wait fixed" });
         expect(m).toMatchObject({ chunk: {} });
     });
+
+    // advance logs no event for an activation, only the chunk's "activated" note; a done advance logs chunk-done and
+    // the next chunk's "activated" note at one ts
+    const activated = (ts: number) => ({ ts, text: "activated" });
+    const withNotes = (c: EffortChunk, ...ts: number[]): EffortChunk => ({ ...c, notes: ts.map(activated) });
+
+    it("an advance that only activated a chunk reads as that chunk's active row", () => {
+        const e = effort([chunk("A", "done"), withNotes(chunk("B", "active"), 49_100)], {
+            events: [{ ts: 20_000, kind: "chunk-done", label: "A" }],
+        });
+        const m = buildInitiativeCard("effort-advance", callOf("wsh effort advance e1"), { effort: e, ts: 49_000 });
+        expect(m).toMatchObject({ kind: "chunk-status", status: "active", chunk: { number: 2, label: "B" } });
+    });
+
+    it("a chunk-done and an activation at one ts read as Chunk done", () => {
+        const e = effort([chunk("A", "done"), withNotes(chunk("B", "active"), 49_100)], {
+            events: [{ ts: 49_100, kind: "chunk-done", label: "A" }],
+        });
+        expect(buildInitiativeCard("effort-advance", advance, { effort: e, ts: 49_000 })).toMatchObject({
+            kind: "chunk-done",
+            chunk: { number: 1, label: "A" },
+        });
+    });
+
+    it("a later advance (a chunk-done and a chunk-added after the call) leaves the old card's count", () => {
+        const e = effort(
+            [chunk("A", "done"), chunk("B", "done"), withNotes(chunk("C", "active"), 90_000), chunk("D")],
+            {
+                events: [
+                    { ts: 49_100, kind: "chunk-done", label: "A" },
+                    { ts: 80_000, kind: "chunk-added", label: "D" },
+                    { ts: 90_000, kind: "chunk-done", label: "B" },
+                ],
+            }
+        );
+        expect(buildInitiativeCard("effort-advance", advance, { effort: e, ts: 49_000 })).toMatchObject({
+            kind: "chunk-done",
+            chunk: { label: "A" },
+            progress: { done: 1, total: 3 },
+        });
+    });
 });
 
 describe("chunk-add and chunk-note cards", () => {

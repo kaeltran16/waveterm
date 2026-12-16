@@ -254,7 +254,7 @@ export function OptionRows({
                                     <span
                                         data-rendered-bs-option-detail
                                         className={cn(
-                                            "min-w-0 text-ink-mid",
+                                            "min-w-0 whitespace-pre-wrap text-ink-mid",
                                             compact ? "text-[12.5px] leading-[1.45]" : "text-[13.5px] leading-[1.5]"
                                         )}
                                     >

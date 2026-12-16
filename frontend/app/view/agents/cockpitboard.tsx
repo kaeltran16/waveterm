@@ -14,6 +14,7 @@ import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { AgentsViewModel } from "./agents";
 import { fitsGrid, gridOf, TILE_GAP_PX, type Box, type Cell, type Grid } from "./cockpitlayoutmodel";
 import { cockpitLayoutsAtom, currentLayout } from "./cockpitlayoutstore";
 import type { CockpitSession } from "./cockpitsessionmodel";
@@ -52,6 +53,7 @@ function useSettledZoom(zoomedId: string | null): string | null {
 }
 
 export function CockpitBoard({
+    model,
     sessions,
     narrow,
     now,
@@ -63,6 +65,7 @@ export function CockpitBoard({
     onUnzoom,
     onOpenTab,
 }: {
+    model: AgentsViewModel;
     // in the anchored order: a session's index is its slot
     sessions: CockpitSession[];
     narrow: boolean;
@@ -131,6 +134,7 @@ export function CockpitBoard({
                     return (
                         <CockpitThumbnail
                             key={s.agent.id}
+                            model={model}
                             session={s}
                             slot={slot}
                             rect={shown[slot]}

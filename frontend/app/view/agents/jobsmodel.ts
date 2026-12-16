@@ -15,6 +15,12 @@ export function jobUnread(job: Job): boolean {
     return !!job.end && UNREAD.has(job.linestate ?? "");
 }
 
+/** Pure: the job ran to its own end and exited 0, which the record omits; a kill and a restart's cutoff leave the code
+ *  unset too, so how it ended is read first. */
+export function jobSucceeded(job: Job): boolean {
+    return job.end === "exited" && !job.exitcode;
+}
+
 /** Pure: a job has a row while it runs, or while its line is unread (JobListCommand's rule). */
 export function jobShows(job: Job): boolean {
     return !job.end || jobUnread(job);

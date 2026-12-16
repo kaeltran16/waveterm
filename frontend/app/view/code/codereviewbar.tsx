@@ -4,6 +4,7 @@
 
 // The review's toolbar controls, shown only while the project has comments: how many (which opens the list),
 // Send review and Clear. A review spans the project like a PR spans files, so the count is the project's total.
+// After a send to an agent, Diff's sent note shows until the next comment, even with no comments left.
 
 import { COPY_HOLD_MS, type CopyState } from "@/app/element/copyfeedback";
 import { PopoverReveal } from "@/app/element/popoverreveal";
@@ -11,6 +12,7 @@ import { useEscapeClose } from "@/app/hook/useEscapeClose";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
+import { SentNote } from "@/app/view/agents/commentsendbar";
 import { projectsAtom } from "@/app/view/agents/projectsstore";
 import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
@@ -22,6 +24,7 @@ import { projectComments, reviewListRows } from "./codereview";
 import {
     codeReviewOpenListAtom,
     codeReviewsAtom,
+    codeSentNoteAtom,
     confirmClearReview,
     deleteComment,
     sendReview,
@@ -55,6 +58,7 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
     const registry = useAtomValue(projectsAtom);
     const worktrees = useAtomValue(codeWorktreesAtom);
     const agents = useAtomValue(model.agentsAtom);
+    const notes = useAtomValue(codeSentNoteAtom);
     const [openList, setOpenList] = useAtom(codeReviewOpenListAtom);
     const open = openList === "send";
     const listOpen = openList === "comments";
@@ -82,8 +86,10 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
             close();
         }
     }, [hidden]);
+    const note = project == null ? undefined : notes[project.path];
+    const sent = note != null ? <SentNote {...note} className="h-auto px-0" /> : null;
     if (hidden) {
-        return null;
+        return sent;
     }
     const projectName = handoffProjectName(
         project,
@@ -118,6 +124,7 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
 
     return (
         <div className="flex flex-none items-center gap-1.5">
+            {sent}
             <div className="relative">
                 <button
                     ref={attachList}

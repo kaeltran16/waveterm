@@ -938,6 +938,48 @@ async function footerAssert(h, ctx) {
             document.activeElement?.blur?.(); return true;`);
         return [await footer(["↑↓ move", "a apply", "x keep"], /undo/)];
     });
+
+    await step(11, "Terminal view at rest shows f full and no F11 full; in the terminal, F11 full and no f full", async () => {
+        const XTERM = `${WRAP} [data-agent-terminal="${ctx.a.id}"] .xterm-helper-textarea`;
+        const drawn = await footerStore(h, `const R = await mod("app/view/agents/renderedmode.ts");
+            globalStore.set(model.surfaceAtom, "agent");
+            globalStore.set(model.focusIdAtom, ${A});
+            clear(${A}); W.setKeyboardSide(null);
+            globalStore.set(R.viewModeAtom(${A}), "terminal");
+            const ok = await until(() => document.querySelector('${XTERM}')?.checkVisibility(), ${FOOTER_LOAD_WAIT_MS});
+            toHost("${WRAP}"); return ok;`);
+        const rest = await footer(["f full"], /^F11 full$/);
+        await footerStore(h, `document.querySelector('${XTERM}')?.focus(); return true;`);
+        const inTerm = await footer(["F11 full"], /^f full$/);
+        await footerStore(h, `const R = await mod("app/view/agents/renderedmode.ts");
+            globalStore.set(R.viewModeAtom(${A}), "rendered"); document.activeElement?.blur?.(); return true;`);
+        return [{ ok: drawn, drawn }, rest, inTerm];
+    });
+
+    await step(12, "at 1000x700 the rail's Settings sits above the footer on Cockpit, Hub and Agent", async () => {
+        const reads = [];
+        try {
+            await h.cdp("Emulation.setDeviceMetricsOverride", { ...MODELS_VIEWPORT, width: 1000, height: 700 });
+            for (const surface of ["cockpit", "jarvis", "agent"]) {
+                reads.push(
+                    await footerStore(h, `globalStore.set(cockpitZoomAtom, null);
+                        globalStore.set(model.surfaceAtom, ${JSON.stringify(surface)});
+                        const fit = () => {
+                            const settings = document.querySelector('nav button[aria-label="Settings"]')?.getBoundingClientRect();
+                            const footer = document.querySelector("[data-hints-footer]")?.getBoundingClientRect();
+                            return settings != null && footer != null && settings.bottom <= footer.top
+                                ? true
+                                : { settings: settings?.bottom, footer: footer?.top };
+                        };
+                        const ok = await until(() => fit() === true, ${FOOTER_WAIT_MS});
+                        return { ok, surface: ${JSON.stringify(surface)}, window: [innerWidth, innerHeight], at: fit() };`)
+                );
+            }
+        } finally {
+            await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
+        }
+        return reads;
+    });
     return steps;
 }
 

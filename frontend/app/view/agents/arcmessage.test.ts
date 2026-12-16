@@ -163,4 +163,74 @@ describe("arcMessageOf", () => {
     it("only user entries are Arc messages", () => {
         expect(arcMessageOf({ kind: "message", text: "wake: x" }, true, lead)).toBeNull();
     });
+
+    describe("a quick run's agent", () => {
+        const quick: TranscriptContext = { quickRunId: "q-1" };
+
+        it("reads its first prompt as the run's brief", () => {
+            expect(arcMessageOf(user("Fix the flaky test"), true, quick)).toEqual({
+                kind: "brief",
+                role: "quick",
+                text: "Fix the flaky test",
+            });
+        });
+
+        it.each([
+            ["a later prompt", false, quick],
+            ["a first prompt with the start missing", true, { ...quick, startMissing: true }],
+        ])("leaves %s plain", (_name, isFirst, ctx) => {
+            expect(arcMessageOf(user("keep going"), isFirst, ctx)).toBeNull();
+        });
+    });
+
+    describe("Arc's /compact", () => {
+        const command = (args?: string): AgentEntry => ({
+            kind: "command",
+            name: "/compact",
+            ...(args ? { args } : {}),
+        });
+        // orchestrate.HandoffCompact's and conductor's compactCommand's instructions, as Claude Code records the args
+        const LEAD_HANDOFF =
+            "Keep: the interfaces and files each task relies on, why the plan is split as it is, and the human's answers to your own asks. Drop: tool output, plan drafts, code bodies.";
+        const CONDUCTOR =
+            "Keep only: the initiative you conduct, the kickoff file's path, the runs and workers in flight (their ids and chunks), and the turn in progress. Drop: the chunk plan, the chunk states and the calls you made (the initiative stores them; you re-read it), tool output, code bodies, and reports you already acted on.";
+
+        it.each([LEAD_HANDOFF, CONDUCTOR])("is Arc's when its args are an instruction Arc types: %s", (args) => {
+            expect(arcMessageOf(command(args), false, lead)).toEqual({ kind: "compact", text: args });
+        });
+
+        it.each([
+            ["the user's own instructions", command("focus on x")],
+            ["a bare /compact", command()],
+            ["another command with Arc's args", { kind: "command", name: "/clear", args: LEAD_HANDOFF } as AgentEntry],
+        ])("is not Arc's for %s", (_name, entry) => {
+            expect(arcMessageOf(entry, false, lead)).toBeNull();
+        });
+    });
+
+    describe("a job's end line", () => {
+        it.each([
+            ["an exit", "job 1a2b3c4d exited 0 after 42s: npm test"],
+            ["a non-zero exit with its output tail", "job 1a2b3c4d exited 2 after 3m05s: go test ./...\nFAIL pkg/x"],
+            ["a kill from its row", "job 1a2b3c4d killed from its row after 1h02m: `npm run dev`"],
+            ["an Arc restart's cutoff", "job 1a2b3c4d cut off by an Arc restart after 9s: task build"],
+            ["one on a chunk", "job 1a2b3c4d on Keep the rule (part 2) exited 1 after 5s: npm run lint"],
+            ["one on a chunk, killed", "job 1a2b3c4d on Gate killed from its row after 5s: sleep 99"],
+        ])("reads %s as a job end", (_name, text) => {
+            expect(arcMessageOf(user(text), false)).toEqual({ kind: "job", text });
+        });
+
+        it("a job end that is a quick run's first prompt is still a job end", () => {
+            const text = "job 1a2b3c4d exited 0 after 42s: npm test";
+            expect(arcMessageOf(user(text), true, { quickRunId: "q-1" })?.kind).toBe("job");
+        });
+
+        it.each([
+            "the job exited 0 after 42s: npm test",
+            "job 1a2b3c4d finished after 42s: npm test",
+            "job done, what next?",
+        ])("leaves a prompt that only mentions a job plain: %s", (text) => {
+            expect(arcMessageOf(user(text), false)).toBeNull();
+        });
+    });
 });

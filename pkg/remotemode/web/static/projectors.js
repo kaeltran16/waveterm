@@ -1463,7 +1463,17 @@ var INITIATIVE_PREFIX = "initiative:";
 var AGENT_ENVELOPE = /^\[Message from agent "(.*)" \(tab (\S+)\), sent with wsh agents send\.[^\n]*\]\n([^]*)$/;
 var WORKER_NOTICE = /^\[Message from agent "(.*)" \(tab (\S+)\), your worker from wsh agents start\.[^\n]*$/;
 var BOARD_MARKER = /^\[From board "(.*?)"(?: · on (.*?))? · turn (\S+)\]\n([^]*)$/;
+var JOB_END = /^job \S+(?: on .+?)? (?:exited -?\d+|killed from its row|cut off by an Arc restart) after \S+: /;
+var COMPACT = "/compact";
+var ARC_COMPACT_INSTRUCTIONS = /* @__PURE__ */ new Set([
+  "Keep: the interfaces and files each task relies on, why the plan is split as it is, and the human's answers to your own asks. Drop: tool output, plan drafts, code bodies.",
+  "Keep only: the initiative you conduct, the kickoff file's path, the runs and workers in flight (their ids and chunks), and the turn in progress. Drop: the chunk plan, the chunk states and the calls you made (the initiative stores them; you re-read it), tool output, code bodies, and reports you already acted on."
+]);
 function arcMessageOf(entry, isFirstUser, ctx) {
+  if (entry.kind === "command") {
+    const args = entry.args ?? "";
+    return entry.name === COMPACT && ARC_COMPACT_INSTRUCTIONS.has(args) ? { kind: "compact", text: args } : null;
+  }
   if (entry.kind !== "user") {
     return null;
   }
@@ -1490,12 +1500,18 @@ function arcMessageOf(entry, isFirstUser, ctx) {
     const [, name, on, turnId, question] = board;
     return { kind: "board", board: name, ...on ? { on } : {}, turnId, text: question.trim() };
   }
+  if (JOB_END.test(text)) {
+    return { kind: "job", text };
+  }
   const isFirstPrompt = isFirstUser && !ctx?.startMissing;
   if (isFirstPrompt && ctx?.conductorOf) {
     return { kind: "conductor", ...ctx.conductorOf, text };
   }
   if (isFirstPrompt && ctx?.role) {
     return { kind: "brief", role: ctx.role.kind, text };
+  }
+  if (isFirstPrompt && ctx?.quickRunId) {
+    return { kind: "brief", role: "quick", text };
   }
   return null;
 }
@@ -2255,7 +2271,7 @@ function startsTurn(entries, item) {
     return true;
   }
   const e = item.kind === "user" || item.kind === "arc" ? entries[item.index] : void 0;
-  return e?.kind === "user" && !e.queued;
+  return e?.kind === "command" || e?.kind === "user" && !e.queued;
 }
 function itemStart(item) {
   return "index" in item ? item.index : item.startIndex;
@@ -2392,6 +2408,14 @@ function echoesMonitor(e, prev) {
   }
   return prev.steps.some((s) => s.action.verb === "monitor" && s.action.target === desc);
 }
+var SUBMIT_ERROR = /^Error: /m;
+var SUBMIT_LANDED = /^dag \S+ submitted \(/m;
+function refusedSubmit(a, wsh) {
+  if (wsh?.key !== "dag-submit" || a.detail?.kind !== "bash") {
+    return false;
+  }
+  return SUBMIT_ERROR.test(a.detail.output) && !SUBMIT_LANDED.test(a.detail.output);
+}
 function namesJob(a) {
   return a.detail?.kind === "bash" && startedJob(a.detail.output) != null;
 }
@@ -2445,7 +2469,8 @@ ${e.text}`;
     if (e.kind === "action") {
       const wsh = firstWshCall(actionCommand(e));
       const at = { interruptedLater: lastInterrupted > i, last: i === lastAction, active: opts.active };
-      const step = { index: i, action: e, wsh, status: stepStatus(e, at, opts.runningSubagents) };
+      const status = refusedSubmit(e, wsh) ? "fail" : stepStatus(e, at, opts.runningSubagents);
+      const step = { index: i, action: e, wsh, status };
       const prev = run[run.length - 1];
       if (wsh && isCardKey(wsh.key) && step.status === "ok" && (wsh.key !== "job-start" || namesJob(e))) {
         flush();
@@ -2474,9 +2499,22 @@ ${e.text}`;
         }
         return;
       }
-      case "command":
-        items.push({ kind: "command", name: e.name, args: e.args, isSkill: e.isSkill, output: e.output, index: i });
+      case "command": {
+        const message = arcMessageOf(e, false, opts.ctx);
+        if (message) {
+          items.push({ kind: "arc", index: i, message, ts: e.ts, latest: false });
+        } else {
+          items.push({
+            kind: "command",
+            name: e.name,
+            args: e.args,
+            isSkill: e.isSkill,
+            output: e.output,
+            index: i
+          });
+        }
         return;
+      }
       case "compaction":
         items.push({
           kind: "compaction",

@@ -61,4 +61,16 @@ describe("wshdata", () => {
         d.resolve("new");
         await vi.waitFor(() => expect(read("k:ttl").data).toBe("new"));
     });
+
+    it("a fresh copy fetched before notBefore refetches once", async () => {
+        requestWshData("k:since", () => Promise.resolve("before"));
+        await vi.waitFor(() => expect(read("k:since").data).toBe("before"));
+
+        const fetch = vi.fn(() => Promise.resolve("after"));
+        const notBefore = Date.now() + 1;
+        requestWshData("k:since", fetch, notBefore + 2, notBefore);
+        await vi.waitFor(() => expect(read("k:since").data).toBe("after"));
+        requestWshData("k:since", fetch, notBefore + 3, notBefore);
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
 });

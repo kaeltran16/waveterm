@@ -12,6 +12,13 @@ const MIN_QUIET_PROJECTS = 4;
 const CONDUCTOR_STATES = ["auto", "checkin", "done", "kickoff", "paused", "review", "stopped", "usage"];
 // the plan's 140ms actions fade and 360ms reveals, settled
 const SETTLE_MS = 700;
+// a group's rows count as settled once their rects hold this many frames; past the wait they never did
+const SETTLE_FRAMES = 5;
+const SETTLE_WAIT_MS = 5000;
+// above the app's own reveal scroll: briefsurface.tsx waits out the reveal, then up to SETTLE_CAP_MS (2s) to settle
+const REVEAL_SCROLL_WAIT_MS = 4000;
+// the two fills the bar used to share sit at 1.01, which reads as no track at all
+const MIN_TRACK_CONTRAST = 1.15;
 
 // what the hub fixture draws: each group's heading, its control and its rows
 const GROUPS = [
@@ -130,9 +137,38 @@ const LIB = `
         const plan = { ...e, otype: "effort", oid, version: 1, meta: {}, createdts: e.updatedts, events: [] };
         globalStore.set(effortDetailAtom, new Map(globalStore.get(effortDetailAtom)).set(oref, plan));
     };
+    // the rows a group's control implies: its count, less the N of a closed "+N more"
+    const impliedRows = (p) => {
+        const count = Number(flat(headOf(p)?.querySelector("[data-jarvis-group-count]")));
+        const hidden = more(p)?.dataset.jarvisGroupMore === "more" ? Number(flat(more(p)).match(/\\d+/)?.[0] ?? 0) : 0;
+        return count - hidden;
+    };
+    // each row's rect and its reveal pane's, which grows or shrinks around it
+    const rowRects = (p) =>
+        JSON.stringify(rowsOf(headOf(p)).flatMap((r) => [r, r.parentElement?.parentElement].map((el) => {
+            const b = el?.getBoundingClientRect();
+            return b == null ? null : [b.top, b.height];
+        })));
+    // settled: the group draws the rows its control implies, and they hold still for SETTLE_FRAMES frames.
+    // A timer of its own bounds the wait, since a page that paints no frame never calls back.
+    const settleGroup = async (p) => {
+        const deadline = nap(${SETTLE_WAIT_MS}).then(() => false);
+        const frame = () => Promise.race([deadline, new Promise((r) => requestAnimationFrame(() => r(true)))]);
+        let prev = rowRects(p);
+        let held = 0;
+        while (held < ${SETTLE_FRAMES} && (await frame())) {
+            const cur = rowRects(p);
+            held = rowsOf(headOf(p)).length === impliedRows(p) && cur === prev ? held + 1 : 0;
+            prev = cur;
+        }
+        return held >= ${SETTLE_FRAMES};
+    };
     const toggleMore = async (p, want) => {
-        if (more(p)?.dataset.jarvisGroupMore === want) more(p).click();
-        await nap(${SETTLE_MS});
+        if (more(p)?.dataset.jarvisGroupMore === want) {
+            more(p).click();
+            await until(() => more(p)?.dataset.jarvisGroupMore !== want, ${SETTLE_WAIT_MS});
+        }
+        return settleGroup(p);
     };
 `;
 
@@ -303,8 +339,8 @@ async function moreOpenStep(h) {
     await scrollToRegion(h, "initiatives");
     await h.shot("cdp-shots/hub-initiatives-4-more-open.png");
     const closed = await lookEval(h, `${LIB}
-        await toggleMore(fx.busyProject, "less");
-        return { rows: rowsOf(headOf(fx.busyProject)).map(title), control: flat(more(fx.busyProject)) };
+        const settled = await toggleMore(fx.busyProject, "less");
+        return { rows: rowsOf(headOf(fx.busyProject)).map(title), control: flat(more(fx.busyProject)), settled };
     `);
     return {
         step: "InitiativesB1MoreOpen",
@@ -336,16 +372,19 @@ async function revealStep(h) {
             const openChunk = () => [...document.querySelectorAll('[data-hub-initiative="${oid}"] [data-hub-plan] button[aria-expanded="true"]')].map(flat)[0] ?? null;
             const cursorRow = () => rows().find((r) => r.dataset.jarvisBriefCursor === "true");
             await until(() => openChunk() != null && cursorRow() != null, 4000);
-            await nap(${SETTLE_MS});
+            const inView = (r) => {
+                const b = r?.getBoundingClientRect();
+                const scroll = document.querySelector("[data-jarvis-brief-scroll]").getBoundingClientRect();
+                return b != null && b.top >= scroll.top && b.bottom <= scroll.bottom;
+            };
+            await until(() => inView(cursorRow()), ${REVEAL_SCROLL_WAIT_MS});
             const at = cursorRow();
-            const b = at?.getBoundingClientRect();
-            const scroll = document.querySelector("[data-jarvis-brief-scroll]").getBoundingClientRect();
             return {
                 landed: result?.ok === true,
                 chunk: openChunk(),
                 cursor: title(at),
                 selected: at?.getAttribute("aria-pressed") ?? null,
-                inView: b != null && b.top >= scroll.top && b.bottom <= scroll.bottom,
+                inView: inView(at),
                 control: flat(more(fx.busyProject)),
                 folded: flat(foldedLine()),
             };
@@ -489,6 +528,123 @@ async function regionStep(h) {
     };
 }
 
+// the New initiative button names its shortcut in its title, not in its face
+async function newButtonStep(h) {
+    const got = await lookEval(h, `
+        const b = document.querySelector("[data-jarvis-new-initiative]");
+        return { text: flat(b), title: b?.getAttribute("title") ?? "" };
+    `);
+    return {
+        step: "6. the New initiative button reads without ⇧N and its title names the shortcut",
+        ok: got.text === "New initiative" && got.title.includes("⇧N"),
+        detail: JSON.stringify(got),
+    };
+}
+
+// the form is cancelled, so no initiative is made in the dev app's store
+async function chunkPreviewStep(h) {
+    const got = await lookEval(h, `
+        const area = () => document.querySelector('textarea[aria-label="Chunks, one per line"]');
+        const summary = () =>
+            [...(area()?.parentElement?.querySelectorAll("span") ?? [])].map(flat).find((t) => /^\\d+ chunks? · \\d+ stages? · \\d+ done$/.test(t)) ?? null;
+        const typeChunks = async (value, count) => {
+            Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(area(), value);
+            area().dispatchEvent(new Event("input", { bubbles: true }));
+            await until(() => document.querySelectorAll("[data-chunk-tick]").length === count && summary() != null, 3000);
+            return summary();
+        };
+        document.querySelector("[data-jarvis-new-initiative]").click();
+        await until(() => area() != null, 3000);
+        const one = await typeChunks("Only chunk", 1);
+        const two = await typeChunks("Phase 1: First chunk\\nPhase 2: Second chunk", 2);
+        document.querySelector("[data-effort-cancel]").click();
+        const closed = await until(() => area() == null, 3000);
+        return { one, two, closed };
+    `);
+    return {
+        step: "7. the New initiative preview counts 1 chunk · 1 stage, and 2 chunks · 2 stages",
+        ok: got.one === "1 chunk · 1 stage · 0 done" && got.two === "2 chunks · 2 stages · 0 done" && got.closed,
+        detail: JSON.stringify(got),
+    };
+}
+
+// the create is answered in the page, so no initiative is made in the dev app's store
+async function createToastStep(h) {
+    const name = "One chunk initiative";
+    const got = await lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const real = RpcApi.EffortCreateCommand;
+        const toast = () => flat(document.querySelector('[data-jarvis-brief-toast]'));
+        const type = (el, proto, value) => {
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        RpcApi.EffortCreateCommand = async () => ({ effortoid: "hub-one-chunk" });
+        try {
+            document.querySelector("[data-jarvis-new-initiative]").click();
+            const title = () => document.querySelector('input[aria-label="Title"]');
+            await until(() => title() != null, 3000);
+            type(title(), window.HTMLInputElement.prototype, ${JSON.stringify(name)});
+            type(document.querySelector('textarea[aria-label="Chunks, one per line"]'), window.HTMLTextAreaElement.prototype, "Only chunk");
+            const submit = () => document.querySelector("[data-effort-submit]");
+            // the preview's row says the line is parsed: Create is enabled by the title alone
+            await until(() => document.querySelectorAll("[data-chunk-tick]").length === 1 && !submit().disabled, 3000);
+            submit().click();
+            await until(() => toast().includes(${JSON.stringify(name)}), 3000);
+            return { toast: toast() };
+        } finally {
+            RpcApi.EffortCreateCommand = real;
+        }
+    `);
+    await h.shot("cdp-shots/hub-initiatives-7-create-toast.png");
+    return {
+        step: "8. creating an initiative with one chunk toasts 1 chunk, not 1 chunks",
+        ok: got.toast === `Created “${name}” · 1 chunk`,
+        detail: JSON.stringify(got),
+    };
+}
+
+// an empty bar has no fill, so its track is all that says a bar is there
+async function selectedTrackStep(h) {
+    const got = await lookEval(h, `${LIB}
+        const name = "Atlas rules engine";
+        await seedPlan("effort:hub-atlas-kickoff");
+        row(name).scrollIntoView({ block: "center" });
+        row(name).click();
+        await until(() => row(name)?.getAttribute("aria-pressed") === "true", 3000);
+        await nap(${SETTLE_MS});
+        const r = row(name);
+        const track = [...r.querySelectorAll("div")].find((d) => flat(d.nextElementSibling) === "0/1");
+        const luminance = (c) => {
+            const [red, green, blue] = c.match(/[\\d.]+/g).slice(0, 3).map((v) => {
+                const s = Number(v) / 255;
+                return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        const fill = getComputedStyle(r).backgroundColor;
+        const colourOfTrack = track == null ? null : getComputedStyle(track).backgroundColor;
+        const [lo, hi] = [fill, colourOfTrack ?? fill].map(luminance).sort((a, b) => a - b);
+        return {
+            selected: r.getAttribute("aria-pressed"),
+            fill,
+            track: colourOfTrack,
+            width: track?.getBoundingClientRect().width ?? 0,
+            contrast: (hi + 0.05) / (lo + 0.05),
+        };
+    `);
+    await h.shot("cdp-shots/hub-initiatives-8-selected-track.png");
+    await lookEval(h, `
+        const W = await mod("app/view/agents/workspacestore.ts");
+        W.closeWorkspaceTab("hub", "initiative:hub-atlas-kickoff");
+    `);
+    return {
+        step: "9. the selected row with 0 done draws a track its fill does not swallow",
+        ok: got.selected === "true" && got.width > 0 && got.contrast >= MIN_TRACK_CONTRAST,
+        detail: JSON.stringify(got),
+    };
+}
+
 export const hubInitiatives = {
     name: "hub-initiatives",
     surface: "jarvis",
@@ -541,6 +697,10 @@ export const hubInitiatives = {
         steps.push(await moreOpenStep(h));
         steps.push(await revealStep(h));
         steps.push(await regionStep(h));
+        steps.push(await newButtonStep(h));
+        steps.push(await chunkPreviewStep(h));
+        steps.push(await createToastStep(h));
+        steps.push(await selectedTrackStep(h));
         return steps;
     },
     async teardown(h) {

@@ -258,8 +258,35 @@ const NO_ROWS: { oref: string }[] = [];
 function scrollToCursor() {
     document.querySelector('[data-jarvis-brief-cursor="true"]')?.scrollIntoView({ block: "nearest" });
 }
-// a reveal's panes grow over the macro duration, so what it landed on is in place only after it
+// a reveal's panes grow over the macro duration, so what it landed on is not in place before this
 const REVEAL_SETTLED_MS = MOTION.durMacro * 1000 + 60;
+const SETTLED_FRAMES = 5;
+// a column that never comes to rest still gets its scroll
+const SETTLE_CAP_MS = 2000;
+
+// under load the panes are still growing past the macro duration, so this waits for the cursor's row and the
+// column's height to hold still. The row's place is read in the column's content, so the user's scrolling does not count
+function scrollToCursorOnceSettled() {
+    const deadline = performance.now() + SETTLE_CAP_MS;
+    let last = "";
+    let still = 0;
+    const frame = () => {
+        const column = document.querySelector("[data-jarvis-brief-scroll]");
+        const row = document.querySelector('[data-jarvis-brief-cursor="true"]');
+        const now =
+            column != null && row != null
+                ? `${Math.round(row.getBoundingClientRect().top + column.scrollTop)}:${column.scrollHeight}`
+                : "";
+        still = now !== "" && now === last ? still + 1 : 0;
+        last = now;
+        if (still >= SETTLED_FRAMES || performance.now() >= deadline) {
+            scrollToCursor();
+            return;
+        }
+        requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+}
 
 const INITIATIVE_LINE_PREFIX = initiativeLineId("effort:");
 
@@ -730,7 +757,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 setOnly(null);
             }
             setStoredCursor(initiativeLineId(oref));
-            setTimeout(scrollToCursor, REVEAL_SETTLED_MS);
+            setTimeout(scrollToCursorOnceSettled, REVEAL_SETTLED_MS);
             return true;
         },
         [initiatives, showArchived, query, only, setPickedProject, setOpenGroups, setFoldedOpen, setStoredCursor]

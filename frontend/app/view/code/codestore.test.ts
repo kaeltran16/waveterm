@@ -77,6 +77,7 @@ import {
     goToDefinition,
     goToLine,
     isCurrentPick,
+    keepMineAndSave,
     lastCodeProjectAtom,
     openInCode,
     openPath,
@@ -466,6 +467,28 @@ describe("saveCurrent", () => {
 
         expect(globalStore.get(codeSaveAtom)).toMatchObject({ kind: "conflict", path: "src/a.ts" });
         expect(globalStore.get(codeStaleAtom)).toEqual({ path: "src/a.ts" });
+    });
+
+    it("keeping mine writes the draft over a moved disk copy, where a plain save is refused", async () => {
+        const project = seedSession(["src/a.ts"]);
+        const abs = draftKey(project, "src/a.ts");
+        editDraft("one\nmine\n");
+        fileInfo.mockResolvedValue({ size: 99, modtime: 2 });
+
+        await saveCurrent();
+        expect(fileWrite).not.toHaveBeenCalled();
+
+        fileInfo.mockResolvedValue({ size: 9, modtime: 3 });
+        await keepMineAndSave();
+
+        expect(fileWrite).toHaveBeenCalledWith(expect.anything(), {
+            info: { path: abs },
+            data64: Buffer.from("one\nmine\n").toString("base64"),
+        });
+        expect(globalStore.get(codeDraftsAtom).has(abs)).toBe(false);
+        expect(globalStore.get(codeSaveAtom)).toEqual({ kind: "saved", path: "src/a.ts" });
+        expect(globalStore.get(codeStaleAtom)).toBeNull();
+        expect(globalStore.get(codeFileAtom)).toMatchObject({ text: "one\nmine\n", size: 9, modtime: 3 });
     });
 
     it("keeps text typed while the save was in flight", async () => {

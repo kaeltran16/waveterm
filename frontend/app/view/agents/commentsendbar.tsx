@@ -49,7 +49,8 @@ function lead(r: Recipient, files: string): string | null {
     return r.kind === "new" && r.ended ? `${r.ended} has ended · to` : `${files} · to`;
 }
 
-function SentNote({ count, to, at }: { count: number; to: string; at: number }) {
+// Code's review bar draws it too, in its toolbar row: `className` fits the row to its host
+export function SentNote({ count, to, at, className }: { count: number; to: string; at: number; className?: string }) {
     // the age only moves by the minute
     const [, tick] = useState(0);
     useEffect(() => {
@@ -58,7 +59,7 @@ function SentNote({ count, to, at }: { count: number; to: string; at: number }) 
     }, []);
     const age = formatAge(Date.now() - at);
     return (
-        <div data-comment-sent-note className={cn(barRow, "gap-[8px]")}>
+        <div data-comment-sent-note className={cn(barRow, "gap-[8px]", className)}>
             <Check size={14} strokeWidth={2.4} className="flex-none text-success" />
             <span className="text-[12.5px] text-ink-hi">
                 Sent {count} {count === 1 ? "comment" : "comments"} to {to}
