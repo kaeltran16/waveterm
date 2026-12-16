@@ -142,7 +142,7 @@ const REVIEWER = "review t-3";
 async function arrangeDeadWorkers(h, ctx) {
     const run = await arrangeHeldRun(h, ctx, { key: "dead-workers", title: "verify dead task workers", tasks: DEAD_TASKS });
     const c = {};
-    for (const name of ["t-1", "t-2", "t-3 first", "t-3 second", "t-3 review"]) c[name] = await heldStandIn(h, run, name);
+    for (const name of ["t-1", "t-2", "t-3 first", "t-3 second", "t-3 review", "plan review"]) c[name] = await heldStandIn(h, run, name);
     // as the engine starts a task's reviewer (pkg/orchestrate/review.go)
     await fstWriteRun(h, c["t-3 review"], (r) => ({ ...r, review: true }));
     const failed = { state: "failed", lastfailurekind: "worker-exit-unreported", attempts: 1 };
@@ -182,6 +182,7 @@ async function arrangeDeadWorkers(h, ctx) {
         reviewerId: reviewer.tabId,
         endedId: `ended:${run.runId}:t-2`,
         endedRunId: c["t-2"],
+        planReviewerRunId: c["plan review"],
         endedPath: writeTranscript(ctx.dir, "killed-worker", [
             userText("wire the parser"),
             assistantText("Reading parser.py before I wire it."),
@@ -239,7 +240,7 @@ const FAILED_ACTIONS = ["Retry", "Skip", "Escalate…"];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 async function deadWorkerSteps(h, ctx, rec) {
-    const { run, killedId, replacedId, leadId, reviewerId, endedId, endedRunId, endedPath } = ctx.dead;
+    const { run, killedId, replacedId, leadId, reviewerId, endedId, endedRunId, endedPath, planReviewerRunId } = ctx.dead;
     const sent = (taskid, action, extra = {}) => ({ channelid: run.channelId, runid: run.runId, taskid, action, ...extra });
     await setRoster(h, ctx.deadRoster);
     await agentPage(
@@ -390,6 +391,22 @@ async function deadWorkerSteps(h, ctx, rec) {
         "9. replaced task worker: a worker its task moved on from, and one whose task is requeued while its page shows, offer no action and say the task runs in another session; a requeued task's ended page gives way to its run's lead",
         quiet(replaced) && quiet(requeued) && landedOn === leadId,
         JSON.stringify({ replaced, requeued, landedOn, leadId })
+    );
+
+    // last, since the review adds a stage to the run's tree: a plan reviewer whose verdict failed, its tab gone as the
+    // engine leaves it
+    await seedHeldRun(h, run, {}, {
+        planreview: { state: "failed", round: 1, reviewers: [{ lens: "full", state: "failed", runid: planReviewerRunId }] },
+    });
+    await focusAgent(h, `ended:${run.runId}:review:${planReviewerRunId}`);
+    const reviewFailed = `(() => { const s = ${headed}; return s.pill === "failed" && s.pillError && s.dotError; })()`;
+    await polishWaitFor(h, reviewFailed, LOAD_WAIT_MS);
+    const failedReviewer = await h.ev(headed);
+    await h.shot(SHOT(12, "failed-plan-reviewer"));
+    rec(
+        "12. a plan reviewer whose verdict failed: its ended page's pill reads failed and its dot is red, as the review's fold reads it",
+        failedReviewer.pill === "failed" && failedReviewer.pillError && failedReviewer.dotError,
+        JSON.stringify(failedReviewer)
     );
 }
 

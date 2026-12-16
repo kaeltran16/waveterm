@@ -165,6 +165,9 @@ const reads = (s, word, pillTone, markTone) =>
     s.rail === word &&
     s.pillTone === pillTone &&
     [s.dot, s.tree].every((m) => m?.tone === markTone && m.pulses === false);
+// the page reads the standing until its colors finish their fade onto the tones, so a read mid-fade is not taken
+const settledOn = (id, word, pillTone, markTone) =>
+    `(${reads.toString()})(${standingShown(id)}, ${JSON.stringify(word)}, ${JSON.stringify(pillTone)}, ${JSON.stringify(markTone)})`;
 
 // the same standing in the Diff surface's source picker and in the agent's peek
 async function pickedStanding(h, id) {
@@ -199,8 +202,7 @@ async function yourTurnStep(h, ctx, rec) {
     const id = ctx.idleId;
     await focusAgent(h, id);
     await offIdleLine(h, [id]);
-    await polishWaitFor(h, `(${standingShown(id)}).pill === "your turn"`, HEADER_WAIT_MS);
-    await agentPage(h, `await nap(${PILL_FADE_MS}); return true;`);
+    await polishWaitFor(h, settledOn(id, "your turn", "warning", "warning"), HEADER_WAIT_MS);
     const turn = await h.ev(standingShown(id));
     await h.shot("cdp-shots/agent-header-9-your-turn.png");
     const picked = await pickedStanding(h, id);
@@ -210,8 +212,7 @@ async function yourTurnStep(h, ctx, rec) {
         dismissSession(${JSON.stringify(id)});
         return true;`
     );
-    await polishWaitFor(h, `(${standingShown(id)}).pill === "idle"`, HEADER_WAIT_MS);
-    await agentPage(h, `await nap(${PILL_FADE_MS}); return true;`);
+    await polishWaitFor(h, settledOn(id, "idle", "muted", "muted"), HEADER_WAIT_MS);
     const dismissed = await h.ev(standingShown(id));
     await h.shot("cdp-shots/agent-header-9-dismissed.png");
     const told = (p) => p?.word === "your turn" && p.dot === "your-turn";

@@ -4,7 +4,8 @@
 // The one place an agent's state reads as words: the header pill and the rail's Session line both render it.
 
 import { agentRunDone, type AgentVM } from "./agentsviewmodel";
-import { isEndedWorkerId } from "./runlineage";
+import { stageOutcome } from "./agenttreemodel";
+import { isEndedWorkerId, type Lineage } from "./runlineage";
 import type { StoppedAgent } from "./runstopped";
 import { STANDING_WORDS, taskEndWord, type AgentStanding, type WordTone } from "./statuswords";
 
@@ -20,6 +21,7 @@ export const STATE_TONE_COLOR: Record<WordTone, string> = {
 
 const MS_PER_MINUTE = 60_000;
 const DONE: StateWord = { text: "done", tone: "success" };
+const FAILED: StateWord = { text: "failed", tone: "error" };
 
 export interface StateViewInput {
     agent: Pick<AgentVM, "kind" | "startError" | "stopped">;
@@ -40,13 +42,22 @@ export function stoppedView(stopped: StoppedAgent): StateWord {
         : { text: stopped.word, tone: "warning" };
 }
 
-/** Pure: what an ended session came to: a task's worker reads as its task, a run's reviewer or verifier as done. Null
- *  for a live one. */
-export function agentEndWord(agentId: string, task: TaskNode | undefined): StateWord | null {
-    if (!isEndedWorkerId(agentId)) {
+/** Pure: what an ended session came to: a task's worker reads as its task, a run's reviewer or verifier as failed
+ *  when its verdict failed and done otherwise, as the stage's fold reads it. Null for a live one. */
+export function agentEndWord(agent: Pick<AgentVM, "id" | "runId">, lineage: Lineage): StateWord | null {
+    if (!isEndedWorkerId(agent.id)) {
         return null;
     }
-    return task != null ? taskEndWord(task) : DONE;
+    const role = lineage.roles[agent.id];
+    const run = role != null && role.kind !== "lead" ? lineage.runs[role.leadRunId] : undefined;
+    if (role?.kind === "worker") {
+        const task = run?.dag?.tasks?.find((t) => t.id === role.taskId);
+        return task != null ? taskEndWord(task) : DONE;
+    }
+    if (role?.kind === "stage" && run != null && stageOutcome(run, role.stageRole, agent.runId) === "failed") {
+        return FAILED;
+    }
+    return DONE;
 }
 
 /** Pure: the state text and tone an agent reads as, or null for a plain terminal, which has no state. */

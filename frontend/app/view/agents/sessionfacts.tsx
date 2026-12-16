@@ -122,9 +122,6 @@ export function useAgentState(model: AgentsViewModel, agent: AgentVM): AgentStat
     const standingBy = isStandingBy(agent.state, useAtomValue(shellTasksByIdAtom)[agent.id] ?? [], subs);
     const standing = useStanding(model, agent.id);
     const lineage = useAtomValue(model.lineageAtom);
-    const role = lineage.roles[agent.id];
-    const tasks = role?.kind === "worker" ? lineage.runs[role.leadRunId]?.dag?.tasks : undefined;
-    const task = role?.kind === "worker" ? tasks?.find((t) => t.id === role.taskId) : undefined;
     const silentMs = hungSilenceMs(
         agent,
         useAtomValue(getLastOutputAtom(agent.blockId ?? "")),
@@ -135,7 +132,7 @@ export function useAgentState(model: AgentsViewModel, agent: AgentVM): AgentStat
     const view = agentStateView({
         agent,
         standing,
-        end: agentEndWord(agent.id, task),
+        end: agentEndWord(agent, lineage),
         runDone,
         silentMs,
         runStopped: ownRun?.stopped ?? null,

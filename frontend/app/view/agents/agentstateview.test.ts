@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { agentEndWord, agentStateView, standingLabel, type StateViewInput } from "./agentstateview";
+import type { Lineage, RunRole } from "./runlineage";
 import type { StoppedAgent } from "./runstopped";
 import type { AgentStanding } from "./statuswords";
 
@@ -81,14 +82,65 @@ describe("agentStateView", () => {
 
 describe("agentEndWord", () => {
     const task = (over: Partial<TaskNode>) => ({ id: "t-1", state: "done", ...over }) as TaskNode;
-    it.each<[string, string, TaskNode | undefined, { text: string; tone: string } | null]>([
-        ["a live worker has none", "w1", task({}), null],
-        ["a merged task's", "ended:r:t-1", task({ merged: true }), { text: "merged", tone: "success" }],
-        ["a task done with no merge", "ended:r:t-1", task({}), { text: "done", tone: "success" }],
-        ["a failed task's", "ended:r:t-1", task({ state: "failed" }), { text: "failed", tone: "error" }],
-        ["a stage session's, which has no task", "ended:r:review:x", undefined, { text: "done", tone: "success" }],
-    ])("%s", (_name, id, t, want) => {
-        expect(agentEndWord(id, t)).toEqual(want);
+    const worker: RunRole = { kind: "worker", leadRunId: "r", taskId: "t-1" };
+    const reviewer: RunRole = { kind: "stage", leadRunId: "r", stageRole: "plan-reviewer" };
+    const verifier: RunRole = { kind: "stage", leadRunId: "r", stageRole: "verifier" };
+    const review = (state: string) =>
+        ({ round: 1, state: "reviewing", reviewers: [{ lens: "full", state, runid: "s" }] }) as PlanReviewStage;
+    const final = (state: string) => ({ round: 1, state, verifierrunid: "s" }) as FinalStage;
+    const lineageOf = (role: RunRole | undefined, dag: Partial<TaskGroup>): Lineage => ({
+        roles: role ? { "ended:r:x": role } : {},
+        runs: { r: { runId: "r", channelId: "", title: "", project: "", dag: dag as TaskGroup } },
+    });
+    it.each<[string, string, RunRole | undefined, Partial<TaskGroup>, { text: string; tone: string } | null]>([
+        ["a live worker has none", "w1", worker, { tasks: [task({})] }, null],
+        [
+            "a merged task's",
+            "ended:r:x",
+            worker,
+            { tasks: [task({ merged: true })] },
+            { text: "merged", tone: "success" },
+        ],
+        ["a task done with no merge", "ended:r:x", worker, { tasks: [task({})] }, { text: "done", tone: "success" }],
+        [
+            "a failed task's",
+            "ended:r:x",
+            worker,
+            { tasks: [task({ state: "failed" })] },
+            { text: "failed", tone: "error" },
+        ],
+        ["a stage session the lineage does not place", "ended:r:x", undefined, {}, { text: "done", tone: "success" }],
+        [
+            "a plan reviewer that failed",
+            "ended:r:x",
+            reviewer,
+            { planreview: review("failed") },
+            { text: "failed", tone: "error" },
+        ],
+        [
+            "a plan reviewer that passed",
+            "ended:r:x",
+            reviewer,
+            { planreview: review("passed") },
+            { text: "done", tone: "success" },
+        ],
+        [
+            "a final verifier that failed",
+            "ended:r:x",
+            verifier,
+            { final: final("failed") },
+            { text: "failed", tone: "error" },
+        ],
+        [
+            "a final verifier that passed",
+            "ended:r:x",
+            verifier,
+            { final: final("passed") },
+            { text: "done", tone: "success" },
+        ],
+        ["a reviewer an old dag keeps no verdict for", "ended:r:x", reviewer, {}, { text: "done", tone: "success" }],
+    ])("%s", (_name, id, role, dag, want) => {
+        expect(agentEndWord({ id, runId: "s" }, lineageOf(role, dag))).toEqual(want);
     });
 });
 
