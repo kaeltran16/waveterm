@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { launchAgent } from "@/app/cockpit/cockpit-actions";
+import { pushToast } from "@/app/cockpit/notificationstore";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
@@ -40,6 +41,7 @@ describe("workOnInitiative", () => {
     beforeEach(() => {
         vi.mocked(launchAgent).mockReset();
         vi.mocked(openTarget).mockReset();
+        vi.mocked(pushToast).mockReset();
         globalStore.set(agentsAtom, []);
     });
 
@@ -64,6 +66,16 @@ describe("workOnInitiative", () => {
 
         expect(launchAgent).toHaveBeenCalledTimes(1);
         expect(openTarget).toHaveBeenCalledWith(model, { kind: "agent", tabId: "tab-1" });
+    });
+
+    it("names the initiative and where to pick its project when it has none", async () => {
+        await workOnInitiative(model, { ...TARGET, oref: "effort:e-2", title: "Detector work", project: undefined });
+
+        expect(launchAgent).not.toHaveBeenCalled();
+        const toast = vi.mocked(pushToast).mock.calls[0][0];
+        const text = `${toast.title} ${toast.message}`;
+        expect(text).toContain("Detector work");
+        expect(text).toContain("... > Move to project");
     });
 
     it.each([

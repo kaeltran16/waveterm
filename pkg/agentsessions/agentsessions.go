@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -73,6 +74,9 @@ var (
 // The slash-command shape mirrors parseCommand in frontend/app/view/agents/transcriptprojection.ts so
 // one session is not named two different things in two places.
 func sessionTitle(raw string) string {
+	if t := conductorTitle(raw); t != "" {
+		return t
+	}
 	t := unwrapTitle(raw)
 	if !effortRefRe.MatchString(t) {
 		return t
@@ -176,6 +180,24 @@ var (
 const ConductorOpening = "You are the conductor of the autonomous initiative "
 
 const conductorEffortLead = " (effort "
+
+// ConductorTitlePrefix names a conductor's tab and session: `Conductor: <initiative title>`.
+const ConductorTitlePrefix = "Conductor: "
+
+// conductorTitle is a conductor's session title, read from the initiative title its first prompt quotes; "" for any
+// other prompt.
+func conductorTitle(raw string) string {
+	if ConductorEffortOf(raw) == "" {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(raw), "\n")
+	quoted := line[len(ConductorOpening):strings.LastIndex(line, conductorEffortLead)]
+	title, err := strconv.Unquote(quoted)
+	if err != nil {
+		return ""
+	}
+	return ConductorTitlePrefix + title
+}
 
 // ConductorEffortOf is the initiative a conductor's first prompt names, by its oid; "" for any other prompt.
 func ConductorEffortOf(raw string) string {

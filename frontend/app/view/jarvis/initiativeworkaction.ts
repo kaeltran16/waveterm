@@ -63,9 +63,10 @@ export async function workOnInitiative(model: AgentsViewModel, e: WorkOnTarget):
     if (projectPath === "") {
         pushToast({
             title: e.project ? `No folder for the project “${e.project}”` : `“${e.title}” has no project`,
+            // Run autonomously's refusal (pkg/conductor noProjectText) says the same
             message: e.project
                 ? "Register the project so an agent knows where to start."
-                : "Set one with `wsh effort project`, so an agent knows where to start.",
+                : "Pick one with ... > Move to project.",
             level: "error",
         });
         return;

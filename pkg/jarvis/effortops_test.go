@@ -1,6 +1,7 @@
 package jarvis
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -241,24 +242,35 @@ func TestApplyOpsDoneTwiceIsOneDoneEvent(t *testing.T) {
 }
 
 func TestApplyOpsAdvanceSemantics(t *testing.T) {
-	e := mkEffort()
-	// Phase 2 active -> done, Phase 3 becomes active
-	err := ApplyEffortOps(e, []wshrpc.EffortOp{{Op: "advance"}}, "", effortNow)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name     string
+		statuses []string
+		want     []string
+	}{
+		{"the active chunk is done and the next one active", []string{"done", "active", "pending"}, []string{"done", "done", "active"}},
+		{"no active chunk: the first open one activates", []string{"done", "pending", "pending"}, []string{"done", "active", "pending"}},
+		{"a pending chunk before a deferred one", []string{"active", "deferred", "pending"}, []string{"done", "deferred", "active"}},
+		{"a blocked chunk before a deferred one", []string{"active", "deferred", "blocked"}, []string{"done", "deferred", "active"}},
+		{"a deferred chunk when nothing else is open", []string{"active", "skipped", "deferred"}, []string{"done", "skipped", "active"}},
+		{"another chunk still active: nothing activates", []string{"active", "pending", "active"}, []string{"done", "pending", "active"}},
 	}
-	if e.Chunks[1].Status != "done" || e.Chunks[2].Status != "active" {
-		t.Fatalf("advance: %+v", e.Chunks)
-	}
-	// no active chunk: advance just activates the first non-done
-	e2 := mkEffort()
-	e2.Chunks[1].Status = "pending"
-	err = ApplyEffortOps(e2, []wshrpc.EffortOp{{Op: "advance"}}, "", effortNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if e2.Chunks[1].Status != "active" {
-		t.Fatalf("advance-no-active: %+v", e2.Chunks)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &waveobj.Effort{Title: "t", Status: "active"}
+			for i, s := range tc.statuses {
+				e.Chunks = append(e.Chunks, waveobj.EffortChunk{Label: fmt.Sprintf("Phase %d", i+1), Status: s})
+			}
+			if err := ApplyEffortOps(e, []wshrpc.EffortOp{{Op: "advance"}}, "", effortNow); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, c := range e.Chunks {
+				got = append(got, c.Status)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("statuses = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

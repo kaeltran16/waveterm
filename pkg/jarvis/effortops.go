@@ -591,28 +591,47 @@ func workNote(kind, oref, verb string) string {
 	return kind + " " + id + " " + verb
 }
 
-// advance marks the active chunk done and activates the next non-done chunk (the run-card contract:
-// one active at a time). With no active chunk it activates the first non-done.
+// NextChunk is the index of the chunk an initiative picks up next, -1 when none is open: the active one, else the
+// first open one, a deferred one only when nothing else is open. nextChunk in frontend/app/view/jarvis/effortmodel.ts
+// applies the same rule.
+func NextChunk(chunks []waveobj.EffortChunk) int {
+	open := func(c waveobj.EffortChunk) bool { return c.Status != chunkStatusDone && c.Status != "skipped" }
+	picks := []func(waveobj.EffortChunk) bool{
+		func(c waveobj.EffortChunk) bool { return c.Status == chunkStatusActive },
+		func(c waveobj.EffortChunk) bool { return open(c) && c.Status != chunkStatusDeferred },
+		open,
+	}
+	for _, pick := range picks {
+		for i, c := range chunks {
+			if pick(c) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// advance marks the active chunk done and activates the next chunk by NextChunk (the run-card contract: one active
+// at a time, so a chunk still active after the one marked done leaves nothing to activate).
 func advance(e *waveobj.Effort, note string, now int64, by NoteAuthor) {
 	active := -1
 	for i, c := range e.Chunks {
-		if c.Status == "active" {
+		if c.Status == chunkStatusActive {
 			active = i
 			break
 		}
 	}
 	if active >= 0 {
-		e.Chunks[active].Status = "done"
-		chunkNote(e, active, statusNote("done", note), now, by)
+		e.Chunks[active].Status = chunkStatusDone
+		chunkNote(e, active, statusNote(chunkStatusDone, note), now, by)
 		effortEvent(e, "chunk-done", e.Chunks[active].Label, note, now)
 	}
-	for i, c := range e.Chunks {
-		if c.Status == "pending" || c.Status == "blocked" || c.Status == "deferred" {
-			e.Chunks[i].Status = "active"
-			chunkNote(e, i, "activated", now, by)
-			return
-		}
+	next := NextChunk(e.Chunks)
+	if next < 0 || e.Chunks[next].Status == chunkStatusActive {
+		return
 	}
+	e.Chunks[next].Status = chunkStatusActive
+	chunkNote(e, next, "activated", now, by)
 }
 
 // wakeText is a chunk wake as its trail note reads it.

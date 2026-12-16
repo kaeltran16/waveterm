@@ -297,10 +297,11 @@ func TestReopenDuringTheKickoffAttachesItsForm(t *testing.T) {
 func TestStartRefusesWithoutAProjectFolderOrTheMode(t *testing.T) {
 	fake(t)
 	ctx := context.Background()
-	ordinary, unregistered := uuid.NewString(), uuid.NewString()
+	ordinary, unregistered, noProject := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	for _, e := range []*waveobj.Effort{
 		{OID: ordinary, Title: "x", Project: "proj"},
 		{OID: unregistered, Title: "x", Project: "nowhere", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}},
+		{OID: noProject, Title: "Detector work", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}},
 	} {
 		if err := effortstore.Create(ctx, e); err != nil {
 			t.Fatal(err)
@@ -309,7 +310,7 @@ func TestStartRefusesWithoutAProjectFolderOrTheMode(t *testing.T) {
 	prev := projectDir
 	projectDir = func(string) string { return "" }
 	t.Cleanup(func() { projectDir = prev })
-	for oid, want := range map[string]string{ordinary: "not autonomous", unregistered: `"nowhere"`} {
+	for oid, want := range map[string]string{ordinary: "not autonomous", unregistered: `"nowhere"`, noProject: "Detector work"} {
 		if _, err := Start(ctx, oid, "ws", "", ""); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Start(%s) err = %v, want one saying %s", oid, err, want)
 		}

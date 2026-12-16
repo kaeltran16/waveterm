@@ -506,13 +506,14 @@ func TestSidechainTranscriptIsNotASession(t *testing.T) {
 	}
 }
 
-func TestSessionTitleStripsEffortRef(t *testing.T) {
+func TestSessionTitleOfAnInitiativePrompt(t *testing.T) {
 	ref := "effort:89d8c0de-1234-4abc-9def-0123456789ab"
 	cases := map[string]string{
 		"Fix the bug (" + ref + ")":            "Fix the bug",
 		"Fix every chunk of initiative " + ref: "Fix every chunk of initiative",
 		"Ship " + ref + " now":                 "Ship now",
 		"keep effort:notauuid as typed":        "keep effort:notauuid as typed",
+		ConductorOpening + `"Detector \"v2\" work" (effort 61aa4179-9c68).` + "\nLoad the skill now.": ConductorTitlePrefix + `Detector "v2" work`,
 	}
 	for raw, want := range cases {
 		if got := sessionTitle(raw); got != want {
