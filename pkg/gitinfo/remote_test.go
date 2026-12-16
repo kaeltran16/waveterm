@@ -21,8 +21,11 @@ import (
 // answers as a repo on branch main with an origin remote, so a test can time out one chosen git call.
 const fakeGitHangEnv = "GITINFO_FAKE_GIT_HANG"
 
+// fakeGitMarkerEnv names the file the fake creates when it reaches the argument it hangs on.
+const fakeGitMarkerEnv = "GITINFO_FAKE_GIT_MARKER"
+
 // fakeGit is the copy of the test binary useHangingGit puts on PATH, made once per process: a fresh exe's
-// first start is slow on Windows (it is scanned), and a loaded machine stretched it past hangDeadline.
+// first start is slow on Windows (it is scanned), and that must not be repeated in each test.
 var fakeGit struct {
 	once sync.Once
 	dir  string
@@ -31,8 +34,8 @@ var fakeGit struct {
 
 // testGitTimeout replaces gitTimeout for this package's tests. Each budgeted call is 2-6 git process starts,
 // about 0.2s apiece here when idle, and the package's parallel tests start them beside other test processes:
-// under that load one call outran 10s. These tests check what git answers, not the budget (the hang tests set
-// their own deadline), and a hung git still fails well inside go test's own timeout.
+// under that load one call outran 10s. These tests check what git answers, not the budget (the hang tests end
+// their own context), and a hung git still fails well inside go test's own timeout.
 const testGitTimeout = time.Minute
 
 func TestMain(m *testing.M) {
@@ -59,6 +62,10 @@ func TestMain(m *testing.M) {
 
 func runFakeGit(hang string, args []string) {
 	if slices.Contains(args, hang) {
+		if err := os.WriteFile(os.Getenv(fakeGitMarkerEnv), nil, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "fake git marker: %v\n", err)
+			os.Exit(1)
+		}
 		time.Sleep(time.Minute)
 	}
 	switch {
@@ -72,8 +79,32 @@ func runFakeGit(hang string, args []string) {
 	os.Exit(0)
 }
 
+// cutShortAtHang runs call with the fake above as git and ends call's context once the fake reaches hang, so
+// the git call cut short is that one however slowly the machine starts processes.
+func cutShortAtHang(t *testing.T, hang string, call func(ctx context.Context)) {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), "hanging")
+	useHangingGit(t, hang, marker)
+	ctx, cancel := context.WithTimeout(context.Background(), hangReachLimit)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(marker); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(hangPollInterval)
+		}
+	}()
+	start := time.Now()
+	call(ctx)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the fake git never reached %q, the call it hangs on, in %s: %v", hang, time.Since(start), err)
+	}
+}
+
 // useHangingGit puts a copy of the test binary first on PATH as git, run as the fake above.
-func useHangingGit(t *testing.T, hang string) {
+func useHangingGit(t *testing.T, hang, marker string) {
 	t.Helper()
 	fakeGit.once.Do(func() { fakeGit.dir, fakeGit.err = makeFakeGit() })
 	if fakeGit.err != nil {
@@ -81,10 +112,11 @@ func useHangingGit(t *testing.T, hang string) {
 	}
 	t.Setenv("PATH", fakeGit.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(fakeGitHangEnv, hang)
+	t.Setenv(fakeGitMarkerEnv, marker)
 }
 
-// makeFakeGit copies the test binary into a new directory as git and starts it once, so a test's deadline
-// times the hanging call and not the copy's first start.
+// makeFakeGit copies the test binary into a new directory as git and starts it once, so the copy's
+// slow first start does not count against a test's hangReachLimit.
 func makeFakeGit() (string, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -127,8 +159,10 @@ func copyExecutable(from, to string) error {
 	return dst.Close()
 }
 
-// hangDeadline outlives the fake's quick answers and cuts the hanging call short
-const hangDeadline = 2 * time.Second
+// hangReachLimit only bounds a fake that never reaches its hang; a passing test ends when the marker appears
+const hangReachLimit = time.Minute
+
+const hangPollInterval = 10 * time.Millisecond
 
 // cloneOfBare makes a bare remote holding one commit on main and a clone of it whose main tracks
 // origin/main. It returns the bare remote's and the clone's directories.
@@ -246,14 +280,13 @@ func TestPushNotARepo(t *testing.T) {
 }
 
 // a git killed at its deadline exits 1 on Windows, the same code as "no such ref", so a timeout must
-// not read as a detached HEAD or a branch to publish
+// not read as "not a repository", a detached HEAD or a branch to publish
 func TestPushTimedOutGitIsAnError(t *testing.T) {
-	for _, hang := range []string{"symbolic-ref", "@{u}"} {
+	for _, hang := range []string{"--is-inside-work-tree", "symbolic-ref", "@{u}"} {
 		t.Run(hang, func(t *testing.T) {
-			useHangingGit(t, hang)
-			ctx, cancel := context.WithTimeout(context.Background(), hangDeadline)
-			defer cancel()
-			got, err := Push(ctx, t.TempDir())
+			var got *PushResult
+			var err error
+			cutShortAtHang(t, hang, func(ctx context.Context) { got, err = Push(ctx, t.TempDir()) })
 			if err == nil {
 				t.Fatalf("push = %+v (failure %+v), want an error", got, got.Failure)
 			}
@@ -262,10 +295,9 @@ func TestPushTimedOutGitIsAnError(t *testing.T) {
 }
 
 func TestRemoteStatusTimedOutGitIsAnError(t *testing.T) {
-	useHangingGit(t, "@{u}")
-	ctx, cancel := context.WithTimeout(context.Background(), hangDeadline)
-	defer cancel()
-	got, err := RemoteStatus(ctx, t.TempDir())
+	var got *RemoteFacts
+	var err error
+	cutShortAtHang(t, "@{u}", func(ctx context.Context) { got, err = RemoteStatus(ctx, t.TempDir()) })
 	if err == nil {
 		t.Fatalf("status = %+v, want an error", got)
 	}
