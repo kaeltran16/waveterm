@@ -45,6 +45,19 @@ func (f *fakes) setRunning(blockId string, running bool) {
 	f.running[blockId] = running
 }
 
+// seedEffortRun gives the initiative a run in status.
+func seedEffortRun(t *testing.T, oid, status string) {
+	t.Helper()
+	ch, err := wstore.CreateChannel(context.Background(), "runs", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := waveobj.Run{ID: uuid.NewString(), Status: status, EffortRef: &waveobj.RunEffortRef{EffortOID: "effort:" + oid}}
+	if err := wstore.AppendRun(context.Background(), ch.OID, run); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // the first tick owes the idle line and delivers it ahead of the stop; the second, the sweep having ended idle, stops
 func TestIdleConductorIsStoppedOnlyWithNothingLeftToWaitOn(t *testing.T) {
 	// a conductor runs on the long prompt cache, so the workers' short one is no reason to stop it
@@ -127,14 +140,7 @@ func TestIdleLineIsOwedOncePerIdleStretch(t *testing.T) {
 	landed := "initiative: run aaaa1111 landed"
 	seedRunAs := func(status string) func(*testing.T, *fakes, seeded) {
 		return func(t *testing.T, _ *fakes, c seeded) {
-			ch, err := wstore.CreateChannel(context.Background(), "idle", t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			run := waveobj.Run{ID: uuid.NewString(), Status: status, EffortRef: &waveobj.RunEffortRef{EffortOID: "effort:" + c.oid}}
-			if err := wstore.AppendRun(context.Background(), ch.OID, run); err != nil {
-				t.Fatal(err)
-			}
+			seedEffortRun(t, c.oid, status)
 		}
 	}
 	// liveJob seeds a running job as edit shapes it, and ends it in between

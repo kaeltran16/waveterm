@@ -36,6 +36,8 @@ const (
 	// conductorSkill is the skill holding the conductor's rules for the mode
 	conductorSkill = "arc:conductor"
 	defaultHarness = "claude"
+	// stoppedRule tells a conductor opened after a stop what is left for it, since the line that opens it does not
+	stoppedRule = "The user stopped this initiative: start nothing new. Once its live runs and workers have finished, write the final report and finish, unless an `" + effortauto.LinePrefix + "continue` line says the user took it up again."
 )
 
 // projectDir is the folder a project is registered at, "" when it is not. A var so tests need no config watcher.
@@ -55,7 +57,7 @@ func Start(ctx context.Context, effortOID, workspaceId, runtime, prompt string) 
 }
 
 // Reopen opens a conductor tab for the initiative that resumes the session of the conductor whose tab closed last
-// (Autonomy.Session), at its prompt, and returns the tab's id.
+// (Autonomy.Session), at its prompt, and returns the tab's id. In the kickoff the tab comes up with its form attached.
 func Reopen(ctx context.Context, effortOID, workspaceId string) (string, error) {
 	e, cwd, err := loadForStart(ctx, effortOID)
 	if err != nil {
@@ -64,7 +66,19 @@ func Reopen(ctx context.Context, effortOID, workspaceId string) (string, error) 
 	if e.Autonomy.Session == "" {
 		return "", fmt.Errorf("the session of initiative %s's conductor was not recorded when its tab closed", e.OID)
 	}
-	return agentworker.StartSession(ctx, sessionStart(e, cwd, workspaceId, e.Autonomy.Harness, "", e.Autonomy.Session))
+	s := sessionStart(e, cwd, workspaceId, e.Autonomy.Harness, "", e.Autonomy.Session)
+	// attachKickoffForm waits for a turn's end, which a session opened at its prompt has not had
+	if inState(e.Autonomy, waveobj.EffortAuto_Kickoff) {
+		if form := newestKickoffForm(cwd, e.OID); form != "" {
+			s.TabMeta[waveobj.MetaKey_SessionBrainstorm] = form
+		}
+	}
+	return agentworker.StartSession(ctx, s)
+}
+
+// inState reports an initiative in state or paused from it, as one is while its Resume opens the conductor.
+func inState(a *waveobj.EffortAutonomy, state string) bool {
+	return a.State == state || (a.State == waveobj.EffortAuto_Paused && a.PausedFrom == state)
 }
 
 // loadForStart is an autonomous initiative and the folder its conductor runs in.
@@ -102,8 +116,8 @@ func sessionStart(e *waveobj.Effort, cwd, workspaceId, runtime, prompt, resume s
 	}
 }
 
-// launchPrompt names the initiative, says whether the kickoff is fresh or for what is left (the chunks not done),
-// and points the conductor at its skill.
+// launchPrompt names the initiative, says whether the kickoff is fresh or for what is left (the chunks not done) and
+// whether the user stopped it, and points the conductor at its skill.
 func launchPrompt(e *waveobj.Effort, extra string) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, identityLine(e))
@@ -127,6 +141,9 @@ func launchPrompt(e *waveobj.Effort, extra string) string {
 	default:
 		b.WriteString("Nothing is planned yet: run a fresh kickoff.\n")
 	}
+	if inState(e.Autonomy, waveobj.EffortAuto_Stopped) {
+		fmt.Fprintln(&b, stoppedRule)
+	}
 	fmt.Fprintf(&b, "Load the %s skill now and follow it.", conductorSkill)
 	if extra = strings.TrimSpace(extra); extra != "" {
 		b.WriteString("\n\n" + extra)
@@ -146,13 +163,97 @@ func Gone(ctx context.Context, conductorORef string) bool {
 	return sessionOf(ctx, conductorORef) == nil
 }
 
-// errNotPausable leaves an initiative its conductor's close cannot pause as it is
-var errNotPausable = errors.New("not pausable")
+// What closing a conductor's tab does to its initiative, as wshrpc.CommandConductorCloseCheckRtnData words it.
+const (
+	CloseRunsOn = "runs-on"
+	ClosePauses = "pauses"
+	CloseStays  = "stays"
+	CloseNone   = "none"
+)
 
-// tabClosed settles the initiative whose conductor's tab is closing. A conductor at rest leaves it running: the next
-// line owed opens a new one (replaceLocked). One closed at work pauses it, so it reads as stopped and Resume starts a
-// new conductor. One waiting on the user (a check-in, a stop, a review) stays: their answer starts the new one.
-// A closing worker of a conductor leaves its chunk first (detachWorker).
+// closing is what the end of a conductor's tab is settled by.
+type closing struct {
+	oid, ref               string
+	workspaceId, sessionId string
+	midTurn                bool
+}
+
+// readClosing reads a tab on its way out; oid is "" for one that is no conductor's. An error is only the workspace's.
+// mu is not held: a delivery that starts a conductor and is refused closes its tab, which comes here.
+func readClosing(ctx context.Context, tab *waveobj.Tab) (closing, error) {
+	c := closing{
+		oid: effortstore.BareOID(tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "")),
+		ref: waveobj.MakeORef(waveobj.OType_Tab, tab.OID).String(),
+		// one whose session cannot be read is taken for at work
+		midTurn: true,
+	}
+	if c.oid == "" {
+		return c, nil
+	}
+	if s := sessionOf(ctx, c.ref); s != nil {
+		if block, err := wstore.DBGet[*waveobj.Block](ctx, s.blockId); err == nil && block != nil {
+			c.sessionId = block.Meta.GetString(agentworker.MetaSessionId, "")
+		}
+		c.midTurn = midTurn(ctx, s)
+	}
+	var err error
+	c.workspaceId, err = wstore.DBFindWorkspaceForTabId(ctx, tab.OID)
+	return c, err
+}
+
+// outcome is what the close does to the initiative with record a. Live workers and runs do not change it: what they
+// report opens a new conductor.
+func (c closing) outcome(a *waveobj.EffortAutonomy) string {
+	// a stale tab of a conductor already replaced is not the initiative's
+	if a == nil || a.Conductor != c.ref {
+		return CloseNone
+	}
+	switch a.State {
+	case waveobj.EffortAuto_Kickoff:
+		// no event opens a conductor then, so it could not run on
+		return ClosePauses
+	case waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped:
+		// nor without a workspace to open it in
+		if c.midTurn || c.workspaceId == "" {
+			return ClosePauses
+		}
+		return CloseRunsOn
+	}
+	return CloseStays
+}
+
+// CloseOutcome answers what closing the tab now would do, and the initiative's state ("" with CloseNone).
+func CloseOutcome(ctx context.Context, tabId string) (outcome, state string, err error) {
+	tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
+	if err != nil {
+		return "", "", fmt.Errorf("loading tab %s: %w", tabId, err)
+	}
+	if tab == nil {
+		return CloseNone, "", nil
+	}
+	c, err := readClosing(ctx, tab)
+	if err != nil {
+		return "", "", fmt.Errorf("finding the workspace of tab %s: %w", tabId, err)
+	}
+	if c.oid == "" {
+		return CloseNone, "", nil
+	}
+	e, err := effortstore.Get(ctx, c.oid)
+	if errors.Is(err, wstore.ErrNotFound) {
+		return CloseNone, "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("loading initiative %s: %w", c.oid, err)
+	}
+	if outcome = c.outcome(e.Autonomy); outcome == CloseNone {
+		return CloseNone, "", nil
+	}
+	return outcome, e.Autonomy.State, nil
+}
+
+// tabClosed settles the initiative whose conductor's tab is closing, as closing.outcome decides. The record keeps the
+// session and the workspace, for Reopen and the next conductor, and drops the tab: none beside a workspace is the one
+// sign of a closed tab. A closing worker of a conductor leaves its chunk first (detachWorker).
 func tabClosed(ctx context.Context, tabId string) {
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
 	if err != nil || tab == nil {
@@ -163,48 +264,33 @@ func tabClosed(ctx context.Context, tabId string) {
 	if oid := workerEffort(ctx, tab); oid != "" {
 		detachWorker(ctx, oid, tabId)
 	}
-	oid := effortstore.BareOID(tab.Meta.GetString(waveobj.MetaKey_SessionConductor, ""))
-	if oid == "" {
+	c, err := readClosing(ctx, tab)
+	if err != nil {
+		log.Printf("conductor: finding the workspace of initiative %s's closing conductor: %v", c.oid, err)
+	}
+	if c.oid == "" {
 		return
 	}
-	ref := waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
-	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, tabId)
-	if err != nil {
-		log.Printf("conductor: finding the workspace of initiative %s's closing conductor: %v", oid, err)
-	}
-	sessionId, rest := "", false
-	// mu is not held: a delivery that starts a conductor and is refused closes its tab, which comes here
-	if s := sessionOf(ctx, ref); s != nil {
-		if block, err := wstore.DBGet[*waveobj.Block](ctx, s.blockId); err == nil && block != nil {
-			sessionId = block.Meta.GetString(agentworker.MetaSessionId, "")
+	err = effortstore.Update(ctx, c.oid, func(e *waveobj.Effort) error {
+		outcome := c.outcome(e.Autonomy)
+		if outcome == CloseNone {
+			return errUnchanged
 		}
-		rest = atRest(ctx, s)
-	}
-	err = effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
-		// a stale tab of a conductor already replaced is not the initiative's
-		if e.Autonomy == nil || e.Autonomy.Conductor != ref {
-			return errNotPausable
+		if c.sessionId != "" {
+			e.Autonomy.Session = c.sessionId
 		}
-		recorded := false
-		if sessionId != "" && e.Autonomy.Session != sessionId {
-			e.Autonomy.Session, recorded = sessionId, true
+		// the workspace also tells a conductor closed here from another machine's (Elsewhere), so without one the tab stays
+		if c.workspaceId != "" {
+			e.Autonomy.Workspace, e.Autonomy.Conductor = c.workspaceId, ""
 		}
-		// on every close: it tells a conductor closed here from another machine's, whose tab this store never had (Elsewhere)
-		if workspaceId != "" && e.Autonomy.Workspace != workspaceId {
-			e.Autonomy.Workspace, recorded = workspaceId, true
-		}
-		if rest && workspaceId != "" && (e.Autonomy.State == waveobj.EffortAuto_Auto || e.Autonomy.State == waveobj.EffortAuto_Usage) {
-			e.Autonomy.Conductor = ""
-			return nil
-		}
-		// a state the close cannot pause (one waiting on the user, or done) keeps its state
-		if _, err := effortauto.ApplyTo(e, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()}); err != nil && !recorded {
-			return errNotPausable
+		if outcome == ClosePauses {
+			_, err := effortauto.ApplyTo(e, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()})
+			return err
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, errNotPausable) {
-		log.Printf("conductor: settling initiative %s after its conductor's tab closed: %v", oid, err)
+	if err != nil && !errors.Is(err, errUnchanged) {
+		log.Printf("conductor: settling initiative %s after its conductor's tab closed: %v", c.oid, err)
 	}
 }
 

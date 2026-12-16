@@ -288,8 +288,8 @@ func launchConductor(ctx context.Context, oid, workspaceId string) (*wshrpc.Comm
 		return nil, fmt.Errorf("%w: the initiative left the mode before its conductor started", effortauto.ErrState)
 	}
 	// a Pause then Resume that got the lock first started it. One closed since was closed by the user, whose Resume
-	// starts the next.
-	if e.Autonomy.Conductor != "" {
+	// starts the next; its close cleared the tab and kept the workspace.
+	if e.Autonomy.Conductor != "" || e.Autonomy.Workspace != "" {
 		return &wshrpc.CommandEffortMutateRtnData{Effort: e}, nil
 	}
 	ctx, cancel := tabOpCtx(ctx)

@@ -347,14 +347,15 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	return false
 }
 
-// replaceable reports an initiative that runs on without a conductor, its tab closed at rest: the next line owed
-// opens a new one.
+// replaceable reports an initiative that runs on without a conductor, its tab closed: the next line owed opens a new
+// one, which after a stop writes the report.
 func replaceable(e *waveobj.Effort) bool {
 	a := e.Autonomy
-	return a.Conductor == "" && a.Workspace != "" && a.State == waveobj.EffortAuto_Auto && e.Status == effortActive
+	runsOn := a.State == waveobj.EffortAuto_Auto || a.State == waveobj.EffortAuto_Stopped
+	return a.Conductor == "" && a.Workspace != "" && runsOn && e.Status == effortActive
 }
 
-// hostedHere reports a conductor this Arc runs: its tab, or for one closed at rest the workspace its replacement opens
+// hostedHere reports a conductor this Arc runs: its tab, or once that is closed the workspace its replacement opens
 // in, is in this Arc's store. The vault syncs initiatives between machines but not tabs or workspaces, so another
 // machine's conductor reads as not hosted here, and owing it a wake or holding it for this machine's usage would race
 // that machine's own write (12-05: the merge of two such writes dropped the autonomy record).

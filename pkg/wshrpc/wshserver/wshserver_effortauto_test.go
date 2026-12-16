@@ -80,7 +80,8 @@ func seedWorkspace(t *testing.T, tabIds ...string) string {
 	return ws.OID
 }
 
-// autoEffort is an initiative in the mode, in state, with n chunks.
+// autoEffort is an initiative in the mode, in state, with n chunks. A workspace and no conductor is one whose
+// conductor's tab was closed.
 func autoEffort(t *testing.T, a waveobj.EffortAutonomy, n int) *waveobj.Effort {
 	t.Helper()
 	if a.Conductor != "" && a.Workspace == "" {
@@ -95,7 +96,7 @@ func autoEffort(t *testing.T, a waveobj.EffortAutonomy, n int) *waveobj.Effort {
 		t.Fatal(err)
 	}
 	cleanupEffort(t, e.OID)
-	if a.Conductor != "" {
+	if a.Conductor != "" || a.Workspace != "" {
 		return e
 	}
 	// a live conductor, so an answer is typed to it rather than starting a new one
@@ -593,12 +594,14 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 		wantLine  string // "" when no new conductor starts
 		wantErr   string
 		elsewhere bool // the conductor runs on another machine: the line is owed to it there
+		cleared   bool // the close cleared the record, as each does now; an older one still names the closed tab
 	}{
-		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "ws-1", "initiative: resumed", "", false},
-		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", false},
-		{"an action owing no line", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Pause, "", "", "", false},
-		{"resume without a workspace", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "", "", "EC-AUTO-WORKSPACE", false},
-		{"keep going, the conductor on another machine", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", true},
+		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "ws-1", "initiative: resumed", "", false, false},
+		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", false, false},
+		{"keep going after a close that cleared the record", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", false, true},
+		{"an action owing no line", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Pause, "", "", "", false, false},
+		{"resume without a workspace", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "", "", "EC-AUTO-WORKSPACE", false, false},
+		{"keep going, the conductor on another machine", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", true, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -607,6 +610,9 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 			if c.elsewhere {
 				// a workspace this store does not have
 				c.a.Workspace = uuid.NewString()
+			}
+			if c.cleared {
+				c.a.Conductor, c.a.Workspace = "", seedWorkspace(t)
 			}
 			e := autoEffort(t, c.a, 1)
 			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: c.action, WorkspaceId: c.workspace})
@@ -787,6 +793,12 @@ func TestPauseAndResumeDuringTheFirstStartStartOneConductor(t *testing.T) {
 }
 
 func TestAResumeBeforeTheFirstStartStartsTheOnlyConductor(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closed since %v", closed), func(t *testing.T) { resumeBeforeTheFirstStart(t, closed) })
+	}
+}
+
+func resumeBeforeTheFirstStart(t *testing.T, closed bool) {
 	starts, _ := stubConductor(t, nil)
 	e := &waveobj.Effort{Title: "Not started yet", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}}
 	if err := effortstore.Create(context.Background(), e); err != nil {
@@ -795,6 +807,15 @@ func TestAResumeBeforeTheFirstStartStartsTheOnlyConductor(t *testing.T) {
 	cleanupEffort(t, e.OID)
 	for _, action := range []string{effortauto.Action_Pause, effortauto.Action_Resume} {
 		if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: action, WorkspaceId: "ws-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if closed {
+		// as the close leaves it
+		if err := effortstore.Update(context.Background(), e.OID, func(s *waveobj.Effort) error {
+			s.Autonomy.Conductor = ""
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

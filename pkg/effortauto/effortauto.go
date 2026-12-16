@@ -77,8 +77,9 @@ var ErrState = errors.New("EC-AUTO-STATE")
 
 // allowedFrom is the states each action may start from.
 var allowedFrom = map[string][]string{
-	Action_Handoff:   {waveobj.EffortAuto_Kickoff},
-	Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage},
+	Action_Handoff: {waveobj.EffortAuto_Kickoff},
+	// from stopped only when a conductor is closed mid-turn before its report; no control offers it
+	Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped},
 	Action_Resume:    {waveobj.EffortAuto_Paused},
 	Action_KeepGoing: {waveobj.EffortAuto_CheckIn},
 	Action_Stop:      {waveobj.EffortAuto_CheckIn},

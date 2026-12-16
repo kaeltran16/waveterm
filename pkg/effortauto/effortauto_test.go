@@ -45,8 +45,13 @@ func TestApplyAllowedTransitions(t *testing.T) {
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: now}, ""},
 		{"pause a usage wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Usage, UsageResetTs: 9}, Action_Pause, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Usage, PausedTs: now, UsageResetTs: 9}, ""},
+		// a conductor closed mid-turn before its report
+		{"pause a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: 7}, Action_Pause, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Stopped, PausedTs: now, StoppedTs: 7}, ""},
 		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: 5}, Action_Resume, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, "initiative: resumed"},
+		{"resume to a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Stopped, PausedTs: 5, StoppedTs: 7}, Action_Resume, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: 7}, "initiative: resumed"},
 		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_KeepGoing, Facts{Chunks: 12, Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 12}, "initiative: check-in: keep going"},
 		{"stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_Stop, Facts{Now: now},
@@ -98,7 +103,7 @@ func TestApplyAllowedTransitions(t *testing.T) {
 func TestApplyRefusesFromOtherStates(t *testing.T) {
 	allowed := map[string][]string{
 		Action_Handoff:   {waveobj.EffortAuto_Kickoff},
-		Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage},
+		Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped},
 		Action_Resume:    {waveobj.EffortAuto_Paused},
 		Action_KeepGoing: {waveobj.EffortAuto_CheckIn},
 		Action_Stop:      {waveobj.EffortAuto_CheckIn},

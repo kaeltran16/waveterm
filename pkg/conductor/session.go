@@ -328,27 +328,30 @@ func expiryCompactDue(a *waveobj.EffortAutonomy, s *session, st *sessionState) b
 	return idleFor >= cacheLife-expiryCompactLead && idleFor < cacheLife && s.atPrompt()
 }
 
-// atRest reports a conductor whose end cuts nothing off: at its prompt with no background task a stop would kill, or
-// stopped between turns, and no worker of its own running.
+// atRest reports a conductor Arc may stop: that cuts nothing off, and no running worker still reports to its process.
 func atRest(ctx context.Context, s *session) bool {
-	if workerRunning(ctx, s.tabId) {
-		return false
-	}
+	return !workerRunning(ctx, s.tabId) && !midTurn(ctx, s)
+}
+
+// midTurn reports a conductor whose end cuts off something of its own: its turn, a question or dialog it has open, or a
+// background task; for a stopped one, the turn it was cut off in. One that cannot be read counts as mid-turn.
+func midTurn(ctx context.Context, s *session) bool {
 	if !sessionRunning(s.blockId) {
-		return !busyMarked(ctx, s.blockId)
+		return busyMarked(ctx, s.blockId)
 	}
-	if !s.atPrompt() {
-		return false
+	// atPrompt takes an open dialog for a prompt, but it stands inside a turn
+	if !s.atPrompt() || orchestrate.LatestAgentStatus(s.blockId, s.tabId).State == baseds.AgentState_Waiting {
+		return true
 	}
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, s.tabId)
 	if err != nil || tab == nil {
-		return false
+		return true
 	}
 	block, err := wstore.DBGet[*waveobj.Block](ctx, s.blockId)
 	if err != nil || block == nil {
-		return false
+		return true
 	}
-	return !agentworker.BackgroundTasksRunning(tab, block)
+	return agentworker.BackgroundTasksRunning(tab, block)
 }
 
 // settleAtBoot disarms every conductor's block: no process survived the restart, and an armed block replays its last
