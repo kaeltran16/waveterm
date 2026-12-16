@@ -28,6 +28,7 @@ import {
 } from "./briefingmodel";
 import { headline, noteBody } from "./effortfeed";
 import type { EffortCardModel } from "./effortmodel";
+import type { InitiativeWait } from "./initiativewaits";
 import { shortTitle } from "./runreport";
 
 export { shortTitle };
@@ -141,7 +142,8 @@ const namesTicket = (title: string, ticket: string) =>
         .split(/[^a-z0-9-]+/)
         .includes(ticket.toLowerCase());
 
-export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLine {
+// waits: the live work an autonomous initiative waits for (initiativewaits.ts)
+export function initiativeLine(card: EffortCardModel, now = Date.now(), waits: InitiativeWait[] = []): BriefLine {
     const blocked = card.blockedChunks.length;
     const ticket = card.ticket ?? "";
     // an archived initiative's conductor is gone, whatever its last mode was
@@ -150,7 +152,7 @@ export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLi
             ? null
             : autonomyFace(card.autonomy, {
                   lastnote: card.lastnote,
-                  finishing: card.finishing ?? [],
+                  waits,
                   wake: card.wake ?? null,
                   now,
               });

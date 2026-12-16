@@ -20,7 +20,6 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
-	"github.com/wavetermdev/waveterm/pkg/wcore"
 )
 
 const (
@@ -251,21 +250,10 @@ func sameWait(a, b *waveobj.EffortGateWait) bool { return a != nil && b != nil &
 func closedConductor(t *testing.T, f *fakes) seeded {
 	t.Helper()
 	ctx := context.Background()
-	// the launch registers the folder's trust under the home it finds
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	dir := t.TempDir()
-	prev := projectDir
-	projectDir = func(string) string { return dir }
-	t.Cleanup(func() { projectDir = prev })
-	ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	canStart(t)
 	oid := uuid.NewString()
 	if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "parser", Project: "proj", Status: effortActive,
-		Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Workspace: ws.OID, Kickoff: "kickoff.md"}}); err != nil {
+		Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Workspace: seedWorkspace(t), Kickoff: "kickoff.md"}}); err != nil {
 		t.Fatal(err)
 	}
 	return seeded{oid: oid}

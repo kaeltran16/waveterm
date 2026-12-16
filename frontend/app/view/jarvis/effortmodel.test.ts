@@ -4,6 +4,7 @@ import {
     chunkTone,
     effortFacts,
     groupChunksByStage,
+    nextWake,
     parentChoices,
     stageOptions,
 } from "./effortmodel";
@@ -122,6 +123,19 @@ describe("buildEffortCard", () => {
             total: 7,
         } as EffortSummary);
         expect(m.countLine).toBe("2 of 7 · active: Phase 3");
+    });
+});
+
+describe("nextWake", () => {
+    it("is the earliest wake of a chunk still open", () => {
+        const chunks = [
+            { status: "done", wakets: 1 },
+            { status: "pending", wakets: 30 },
+            { status: "blocked", wakets: 20 },
+            { status: "pending" },
+        ];
+        expect(nextWake(chunks)).toBe(20);
+        expect(nextWake([{ status: "pending" }])).toBeNull();
     });
 });
 

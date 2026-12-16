@@ -221,34 +221,45 @@ func TestNoticeQuotesWhatTheUserToldTheWorker(t *testing.T) {
 func TestUsersTurnOwesOnlyAConductorANotice(t *testing.T) {
 	fromUser := said{typed, "keep the old name"}
 	fromAgent := said{typed, agentmsg.Envelope("peer", "tab-9", "fyi")}
+	// where the worker's parent is: its tab open, or gone with an initiative that takes its notices or no longer does
+	const open, goneTaken, goneSettled = "open", "gone", "gone, the initiative finished"
 	cases := []struct {
 		name       string
 		conductors bool
 		msgs       []said
 		crash      bool
 		want       func(workerTab string) []string
+		parent     string
 	}{
 		{"a conductor's worker", true, []said{fromUser}, false, func(w string) []string {
 			return []string{agentmsg.WorkerNotice("", w, []string{"keep the old name"})}
-		}},
+		}, open},
 		{"a conductor's worker, typed into a turn an agent opened", true, []said{fromAgent, {typedMidRun, "keep the old name"}}, false, func(w string) []string {
 			return []string{agentmsg.WorkerNotice("", w, []string{"keep the old name"})}
-		}},
+		}, open},
 		{"a conductor's worker whose process exits in the turn", true, []said{fromUser}, true, func(w string) []string {
 			return []string{agentmsg.WorkerExitNotice("", w, []string{"keep the old name"})}
-		}},
-		{"another agent's worker", false, []said{fromUser}, false, func(string) []string { return nil }},
-		{"a conductor's worker in a turn an agent opened", true, []said{fromAgent}, false, func(string) []string { return nil }},
+		}, open},
+		{"another agent's worker", false, []said{fromUser}, false, func(string) []string { return nil }, open},
+		{"a conductor's worker in a turn an agent opened", true, []said{fromAgent}, false, func(string) []string { return nil }, open},
+		{"a conductor's worker after the conductor's close", true, []said{fromUser}, false, func(w string) []string {
+			return []string{agentmsg.WorkerNotice("", w, []string{"keep the old name"})}
+		}, goneTaken},
+		{"a conductor's worker after the close of a finished initiative", true, []said{fromUser}, false, func(string) []string { return nil }, goneSettled},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := fakeLife(t)
+			in := fakeInitiative(t, c.parent == goneTaken)
 			parentTab, parentBlock := f.agent(t, "", false)
 			workerTab, workerBlock := f.agent(t, parentTab, false)
 			if c.conductors {
 				stampConductors(t, workerTab)
 			}
 			s := newSayer(t, workerTab, workerBlock, "claude", "Fix the parser", f.now)
+			if c.parent != open {
+				f.closeTab(t, parentTab)
+			}
 
 			if c.crash {
 				f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
@@ -261,11 +272,18 @@ func TestUsersTurnOwesOnlyAConductorANotice(t *testing.T) {
 				f.turn(t, workerBlock, s, c.msgs...)
 			}
 
-			if got, want := f.deliveredTo(parentBlock), c.want(workerTab); !slices.Equal(got, want) {
+			got := f.deliveredTo(parentBlock)
+			if c.parent != open {
+				got = in.owed
+			}
+			if want := c.want(workerTab); !slices.Equal(got, want) {
 				t.Errorf("delivered %q, want %q", got, want)
 			}
 			if blockMeta(t, workerBlock).GetBool(MetaNoticeOwed, false) {
 				t.Error("a notice is still owed")
+			}
+			if _, _, marked := orphanMark(t, workerTab); marked {
+				t.Error("a worker that owes only the user's turn was marked orphaned")
 			}
 		})
 	}

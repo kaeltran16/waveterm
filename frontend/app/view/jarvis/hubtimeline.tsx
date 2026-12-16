@@ -18,20 +18,19 @@ import { datedChars, eventTime } from "@/app/view/agents/sessionstime";
 import type { WordTone } from "@/app/view/agents/statuswords";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
-import { ArrowUpRight, Bot, MessagesSquare, Pause, Play, Workflow } from "lucide-react";
+import { ArrowUpRight, Bot, MessagesSquare, Pause, Play, Square, Workflow } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { briefingCursorAtom } from "./briefingstore";
 import {
     hubTimeline,
-    ofInitiative,
     unnamedLiveRuns,
     type HubTimeline,
     type PinnedLine,
     type TimelineEntry,
 } from "./hubtimelinemodel";
+import { ofInitiative } from "./initiativewaits";
 
-const TAB_PREFIX = "tab:";
 const SHORT_ID = 8;
 
 // the feed's time column, its width set once on the feed (timeColumn) in the column's own font, whose ch it counts
@@ -50,6 +49,7 @@ type CardTone = "live" | "ok" | "held" | "failed" | "quiet";
 const STATE_TONE: Record<string, CardTone> = {
     started: "live",
     resumed: "live",
+    continued: "live",
     answered: "live",
     orphaned: "held",
     exited: "failed",
@@ -130,11 +130,9 @@ export function useHubTimeline(model: AgentsViewModel, effort: Effort): HubTimel
     const workers = useAtomValue(model.agentsAtom);
     const seenTs = useAtomValue(briefingCursorAtom);
     const now = useAtomValue(model.structuralNowAtom);
-    const conductor = effort.autonomy?.conductor;
-    const conductorTab = conductor?.startsWith(TAB_PREFIX) ? conductor.slice(TAB_PREFIX.length) : null;
     return useMemo(
-        () => hubTimeline({ effort, runs, workers, conductorTab, seenTs, now, standings, reads }),
-        [effort, runs, workers, conductorTab, seenTs, now, standings, reads]
+        () => hubTimeline({ effort, runs, workers, seenTs, now, standings, reads }),
+        [effort, runs, workers, seenTs, now, standings, reads]
     );
 }
 
@@ -241,6 +239,16 @@ function OpenLink({ kind, onClick, children }: { kind: string; onClick: () => vo
     );
 }
 
+function checkinText(e: Extract<Entry, { kind: "checkin" }>): string {
+    switch (e.answer) {
+        case "raised":
+            return `Check-in: the plan grew from ${e.from} to ${e.to} chunks`;
+        case "cleared":
+            return "The check-in cleared by itself";
+    }
+    return `You answered the check-in: ${e.answer}`;
+}
+
 // a line's words and its tag, for the entries that are not cards
 function lineOf(e: Entry): { text: string; why?: string | null; tag: string; chunk: number | null } | null {
     switch (e.kind) {
@@ -253,9 +261,7 @@ function lineOf(e: Entry): { text: string; why?: string | null; tag: string; chu
         case "parked":
             return { text: `Parked: ${e.label}`, tag: "parked", chunk: e.chunk };
         case "checkin":
-            return e.answer === "raised"
-                ? { text: `Check-in: the plan grew from ${e.from} to ${e.to} chunks`, tag: "check-in", chunk: null }
-                : { text: `You answered the check-in: ${e.answer}`, tag: "check-in", chunk: null };
+            return { text: checkinText(e), tag: "check-in", chunk: null };
     }
     return null;
 }
@@ -389,6 +395,26 @@ function cardOf(e: Entry, actions: TimelineActions, resumeHint: boolean): CardFa
                 reason: null,
                 icon: e.kind === "paused" ? <Pause size={9} aria-hidden /> : <Play size={8} aria-hidden />,
                 foot: resumeHint ? <span>Resume is in the band</span> : null,
+            };
+        case "stopped":
+            return {
+                chip: "conductor",
+                id: "",
+                title: "Stopped",
+                state: e.kind,
+                reason: null,
+                icon: <Square size={8} aria-hidden />,
+                foot: null,
+            };
+        case "continued":
+            return {
+                chip: "conductor",
+                id: "",
+                title: "Continued",
+                state: e.kind,
+                reason: e.next != null ? `Next: ${e.next}` : null,
+                icon: <Play size={8} aria-hidden />,
+                foot: null,
             };
     }
     return null;

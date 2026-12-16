@@ -6,10 +6,12 @@ package conductor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
 
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
@@ -40,7 +42,7 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 		return
 	}
 	outcome := runOutcome(data.Event)
-	if outcome == "" {
+	if outcome == "" && !tickedChunks(data.Event.Kind) {
 		return
 	}
 	run, err := wstore.GetRun(ctx, data.ChannelId, data.RunId)
@@ -58,6 +60,13 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 		return
 	}
 	if e.Autonomy == nil || e.Autonomy.State == waveobj.EffortAuto_Done {
+		return
+	}
+	// before the run's own line, so the conductor reads the land in a state that lets it go on
+	if tickedChunks(data.Event.Kind) {
+		clearCheckIn(ctx, effortOID)
+	}
+	if outcome == "" {
 		return
 	}
 	if quickOnly(data.Event.Kind) && run.Mode != jarvis.RunMode_Quick {
@@ -101,6 +110,34 @@ func runOutcome(ev waveobj.RunEvent) string {
 		return "cancelled"
 	}
 	return ""
+}
+
+// tickedChunks reports an event that follows the engine's ticks of the chunks a run built: its land, or the end of its
+// final stage for a run with no tree to land.
+func tickedChunks(kind string) bool {
+	return kind == waveobj.RunEventKindLanded || kind == waveobj.RunEventKindFinalEnded
+}
+
+// errCheckInStays abandons an initiative update that clears no check-in, so its file is not rewritten.
+var errCheckInStays = errors.New("no check-in to clear")
+
+// clearCheckIn clears the initiative's check-in when the chunks no longer hold it up, and tells its conductor.
+func clearCheckIn(ctx context.Context, effortOID string) {
+	var line string
+	err := effortstore.Update(ctx, effortOID, func(e *waveobj.Effort) error {
+		if line = effortauto.ClearCheckIn(e, nowMs()); line == "" {
+			return errCheckInStays
+		}
+		return nil
+	})
+	if errors.Is(err, errCheckInStays) {
+		return
+	}
+	if err != nil {
+		log.Printf("conductor: clearing the check-in of initiative %s: %v", effortOID, err)
+		return
+	}
+	Post(ctx, effortOID, line)
 }
 
 // quickOnly is an outcome only a quick run is woken for: an orchestrator run completes phases too, and its land is

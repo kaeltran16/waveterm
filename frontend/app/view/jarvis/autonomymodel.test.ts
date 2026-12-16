@@ -7,14 +7,14 @@ import {
     addedChunks,
     autonomyBand,
     autonomyFace,
-    chunkWorkers,
-    finishingWork,
+    canContinue,
+    canReopen,
+    conductorClosed,
     initiativeCard,
-    nextWake,
-    runStages,
     spentSoFar,
     type AutonomyBand,
 } from "./autonomymodel";
+import type { InitiativeWait } from "./initiativewaits";
 
 const MIN = 60_000;
 const NOW = new Date(2026, 11, 2, 15, 0).getTime();
@@ -24,11 +24,55 @@ const RESETS_AT = new Date(2026, 11, 2, 18, 40).getTime();
 const YESTERDAY = new Date(2026, 11, 1, 9, 31).getTime();
 const TOMORROW = new Date(2026, 11, 3, 2, 0).getTime();
 
+const RUN: InitiativeWait = { kind: "run", id: "r1", name: "Fix pager" };
+const WORKER: InitiativeWait = { kind: "worker", id: "w1", name: "Bench: worker" };
+const WAKE = new Date(2026, 11, 5, 9, 0).getTime();
+
 const GATE: EffortGateWait = { resource: "cpu", project: "c:\\arc", role: "worker", ts: NOW - 3 * MIN };
+
+// its conductor's tab was closed: its workspace outlives it on the record
+const CLOSED: EffortAutonomy = { state: "auto", workspace: "ws-1" };
+
+describe("conductorClosed", () => {
+    it.each<[string, EffortAutonomy, boolean]>([
+        ["closed in auto", CLOSED, true],
+        ["closed while paused", { ...CLOSED, state: "paused" }, true],
+        ["still recorded, open or closed before closes were recorded", { ...CLOSED, conductor: "tab:t1" }, false],
+        ["never started", { state: "auto" }, false],
+    ])("%s", (_, a, want) => {
+        expect(conductorClosed(a)).toBe(want);
+    });
+});
+
+describe("canReopen", () => {
+    it.each<[string, EffortAutonomy, boolean]>([
+        ["closed with its session kept", { ...CLOSED, session: "s1" }, true],
+        ["closed in any other state", { ...CLOSED, state: "done", session: "s1" }, true],
+        ["closed with no session recorded", CLOSED, false],
+        ["its tab open, with an earlier close's session", { ...CLOSED, conductor: "tab:t1", session: "s1" }, false],
+    ])("%s", (_, a, want) => {
+        expect(canReopen(a)).toBe(want);
+    });
+});
+
+describe("canContinue", () => {
+    it.each<[string, boolean]>([
+        ["stopped", true],
+        ["review", true],
+        ["done", true],
+        ["kickoff", false],
+        ["auto", false],
+        ["paused", false],
+        ["usage", false],
+        ["checkin", false],
+    ])("%s: %s", (state, want) => {
+        expect(canContinue({ state })).toBe(want);
+    });
+});
 
 describe("autonomyFace", () => {
     it("is absent on an initiative outside the mode", () => {
-        expect(autonomyFace(undefined, { lastnote: NOTE, finishing: [], wake: null, now: NOW })).toBeNull();
+        expect(autonomyFace(undefined, { lastnote: NOTE, waits: [], wake: null, now: NOW })).toBeNull();
     });
 
     it.each([
@@ -41,7 +85,7 @@ describe("autonomyFace", () => {
             "paused",
             { pausedts: PAUSED_AT },
             ["paused", "muted", "paused"],
-            ["paused by you", "14:21", "run 77a0 finishing; nothing new starts"],
+            ["paused by you", "14:21", "run “Fix pager” finishing; nothing new starts"],
         ],
         [
             "usage",
@@ -51,10 +95,7 @@ describe("autonomyFace", () => {
         ],
         ["done", { summary: "landed on main" }, ["done", "ok", null], ["conductor", "2m", "landed on main"]],
     ] as const)("%s reads its state word, tone and line", (state, extra, [word, tone, mark], [who, when, text]) => {
-        const face = autonomyFace(
-            { state, ...extra },
-            { lastnote: NOTE, finishing: ["run 77a0"], wake: null, now: NOW }
-        );
+        const face = autonomyFace({ state, ...extra }, { lastnote: NOTE, waits: [RUN], wake: null, now: NOW });
         expect(face).toEqual({ state: word, tone, mark, who, when, text });
     });
 
@@ -63,29 +104,30 @@ describe("autonomyFace", () => {
         ["a usage reset", { state: "usage", usageresetts: TOMORROW }, "resets Dec 3 02:00"],
         ["a pause with no time kept", { state: "paused" }, ""],
     ])("dates %s on another day", (_, a, when) => {
-        expect(autonomyFace(a, { finishing: [], wake: null, now: NOW })?.when).toBe(when);
+        expect(autonomyFace(a, { waits: [], wake: null, now: NOW })?.when).toBe(when);
     });
 
     it("says nothing new starts alone when nothing is finishing", () => {
-        const face = autonomyFace({ state: "paused", pausedts: PAUSED_AT }, { finishing: [], wake: null, now: NOW });
+        const face = autonomyFace({ state: "paused", pausedts: PAUSED_AT }, { waits: [], wake: null, now: NOW });
         expect(face?.text).toBe("nothing new starts");
     });
 
-    it("names every run and worker that is finishing", () => {
+    it("counts what finishes past the first", () => {
         const face = autonomyFace(
             { state: "paused", pausedts: PAUSED_AT },
-            { finishing: ["run 77a0", "worker 3f2a"], wake: null, now: NOW }
+            { waits: [RUN, WORKER], wake: null, now: NOW }
         );
-        expect(face?.text).toBe("run 77a0, worker 3f2a finishing; nothing new starts");
+        expect(face?.text).toBe("run “Fix pager” and 1 more finishing; nothing new starts");
     });
 
     it.each([
-        [new Date(2026, 11, 5, 9, 0).getTime(), "next wake Dec 5 09:00"],
-        [null, "no wake date set"],
-    ])("is asleep, with its next wake, once the idle conductor's tab is closed", (wake, text) => {
-        const closed = { state: "auto", workspace: "ws-1" };
-        const face = autonomyFace(closed, { lastnote: NOTE, finishing: [], wake, now: NOW });
-        expect([face?.state, face?.mark, face?.text]).toEqual(["asleep", null, text]);
+        ["its next wake", [], WAKE, "next wake Dec 5 09:00"],
+        ["nothing dated", [], null, "no wake date set"],
+        ["live work, with no wake", [WORKER], null, "waits for worker “Bench: worker”"],
+        ["live work, before its wake", [RUN, WORKER], WAKE, "waits for run “Fix pager” and 1 more"],
+    ])("is asleep, and waits for %s, once the idle conductor's tab is closed", (_, waits, wake, text) => {
+        const face = autonomyFace(CLOSED, { lastnote: NOTE, waits, wake, now: NOW });
+        expect([face?.state, face?.mark, face?.who, face?.text]).toEqual(["asleep", null, "tab closed", text]);
     });
 
     it.each([
@@ -96,7 +138,7 @@ describe("autonomyFace", () => {
     ])("a start refused on %s is queued for room, over the latest move", (resource, extra, text) => {
         const face = autonomyFace(
             { state: "auto", conductor: "tab:t1", gatewait: { ...GATE, resource }, ...extra },
-            { lastnote: NOTE, finishing: [], wake: null, now: NOW }
+            { lastnote: NOTE, waits: [], wake: null, now: NOW }
         );
         expect(face).toEqual({ state: "queued", tone: "muted", mark: null, who: "conductor", when: "3m", text });
     });
@@ -104,34 +146,14 @@ describe("autonomyFace", () => {
     it("says nothing of a refused start outside auto", () => {
         const face = autonomyFace(
             { state: "paused", pausedts: PAUSED_AT, gatewait: GATE },
-            { finishing: [], wake: null, now: NOW }
+            { waits: [], wake: null, now: NOW }
         );
         expect([face?.state, face?.text]).toEqual(["paused", "nothing new starts"]);
     });
 
     it("says the kickoff is with you before the conductor has written a note", () => {
-        const face = autonomyFace({ state: "kickoff" }, { finishing: [], wake: null, now: NOW });
+        const face = autonomyFace({ state: "kickoff" }, { waits: [], wake: null, now: NOW });
         expect([face?.who, face?.when, face?.text]).toEqual(["conductor", "", "kickoff with you"]);
-    });
-});
-
-describe("finishingWork", () => {
-    it("names the newest run or worker on each active chunk, and nothing on a chunk that is not active", () => {
-        expect(
-            finishingWork([
-                {
-                    label: "a",
-                    status: "active",
-                    workrefs: [
-                        { kind: "run", oref: "run:0000aaaa-1", ts: 1 },
-                        { kind: "run", oref: "run:77a0bbbb-2", ts: 2 },
-                    ],
-                },
-                { label: "b", status: "active", workrefs: [{ kind: "agent", oref: "tab:3f2acccc", ts: 1 }] },
-                { label: "c", status: "done", workrefs: [{ kind: "run", oref: "run:dddd0000", ts: 3 }] },
-                { label: "d", status: "active" },
-            ])
-        ).toEqual(["run 77a0", "worker 3f2a"]);
     });
 });
 
@@ -188,22 +210,9 @@ describe("initiativeCard", () => {
     });
 });
 
-describe("nextWake", () => {
-    it("is the earliest wake of a chunk still open", () => {
-        const chunks = [
-            { status: "done", wakets: 1 },
-            { status: "pending", wakets: 30 },
-            { status: "blocked", wakets: 20 },
-            { status: "pending" },
-        ];
-        expect(nextWake(chunks)).toBe(20);
-        expect(nextWake([{ status: "pending" }])).toBeNull();
-    });
-});
-
 describe("autonomyBand", () => {
     const LATEST = { text: "started Pause gate on run and worker starts", when: "2m" };
-    const base = { latest: LATEST, finishing: ["run 77a0"], wake: null, total: 24, spent: null, now: NOW };
+    const base = { latest: LATEST, waits: [RUN], wake: null, total: 24, spent: null, now: NOW };
     const CHECKED = new Date(2026, 11, 2, 14, 56).getTime();
 
     it.each([
@@ -217,20 +226,43 @@ describe("autonomyBand", () => {
             "auto",
             {},
             ["live", "live", "Started Pause gate on run and worker starts", "2m"],
-            [["Pause", "pause", false]],
+            [
+                ["Stop", "stop", false],
+                ["Pause", "pause", false],
+            ],
         ],
         [
             "paused",
-            { pausedts: PAUSED_AT },
-            ["muted", "paused", "Paused by you. Run 77a0 finishes; nothing new starts.", "14:21"],
+            { pausedts: PAUSED_AT, pausedfrom: "auto" },
+            ["muted", "paused", "Paused by you. Run “Fix pager” finishes; nothing new starts.", "14:21"],
+            [
+                ["Stop", "stop", false],
+                ["Resume", "resume", true],
+            ],
+        ],
+        [
+            "paused",
+            { pausedts: PAUSED_AT, pausedfrom: "kickoff" },
+            ["muted", "paused", "Paused by you. Run “Fix pager” finishes; nothing new starts.", "14:21"],
             [["Resume", "resume", true]],
         ],
-        ["auto", { gatewait: GATE }, ["muted", "dot", "Waiting for CPU", "3m"], [["Pause", "pause", false]]],
+        [
+            "auto",
+            { gatewait: GATE },
+            ["muted", "dot", "Waiting for CPU", "3m"],
+            [
+                ["Stop", "stop", false],
+                ["Pause", "pause", false],
+            ],
+        ],
         [
             "auto",
             { gatewait: { ...GATE, resource: "memory" }, workspace: "ws-1" },
             ["muted", "dot", "Waiting for memory", "3m"],
-            [["Pause", "pause", false]],
+            [
+                ["Stop", "stop", false],
+                ["Pause", "pause", false],
+            ],
         ],
         [
             "usage",
@@ -248,13 +280,19 @@ describe("autonomyBand", () => {
                 ["Keep going", "keep-going", true],
             ],
         ],
-        ["stopped", {}, ["muted", null, "Stopped. The conductor is writing its final report.", ""], []],
+        [
+            "stopped",
+            {},
+            ["muted", null, "Stopped. Run “Fix pager” finishes, then the conductor writes its report.", ""],
+            [["Continue", "continue", false]],
+        ],
         [
             "review",
             { summary: "All 12 chunks landed on the branch. Final passed.", report: "C:/v/r.md" },
             ["ok", "dot", "All 12 chunks landed on the branch. Final passed.", "2m"],
             [
                 ["Report", "report", false],
+                ["Continue", "continue", false],
                 ["Merge", "merge", true],
             ],
         ],
@@ -262,7 +300,10 @@ describe("autonomyBand", () => {
             "done",
             { summary: "done line moved once", report: "C:/v/r.md" },
             ["ok", "dot", "Done line moved once", "2m"],
-            [["Report", "report", false]],
+            [
+                ["Report", "report", false],
+                ["Continue", "continue", false],
+            ],
         ],
     ] as const)("%s reads its text and control", (state, extra, [tone, mark, text, when], controls) => {
         const band = autonomyBand({ state, ...extra }, base);
@@ -278,16 +319,52 @@ describe("autonomyBand", () => {
     });
 
     it("says nothing new starts alone when a paused initiative has nothing finishing", () => {
-        const band = autonomyBand({ state: "paused", pausedts: PAUSED_AT }, { ...base, finishing: [] });
+        const band = autonomyBand({ state: "paused", pausedts: PAUSED_AT }, { ...base, waits: [] });
         expect(band.text).toBe("Paused by you. Nothing new starts.");
     });
 
-    it("names every run and worker a pause lets finish", () => {
-        const band = autonomyBand(
-            { state: "paused", pausedts: PAUSED_AT },
-            { ...base, finishing: ["run 77a0", "worker 3f2a"] }
-        );
-        expect(band.text).toBe("Paused by you. Run 77a0, worker 3f2a finish; nothing new starts.");
+    it("counts what a pause lets finish past the first", () => {
+        const band = autonomyBand({ state: "paused", pausedts: PAUSED_AT }, { ...base, waits: [RUN, WORKER] });
+        expect(band.text).toBe("Paused by you. Run “Fix pager” and 1 more finish; nothing new starts.");
+    });
+
+    it.each([
+        [[RUN], null, "run “Fix pager”", []],
+        // the wake keeps its place under the band while the text names the work before it
+        [[WORKER, RUN], WAKE, "worker “Bench: worker” and 1 more", ["next wake Dec 5 09:00"]],
+        [[], WAKE, "next wake Dec 5 09:00", []],
+        [[], null, "no wake date set", []],
+    ])("says what an initiative with a closed conductor waits for", (waits, wake, waitsFor, meta) => {
+        const band = autonomyBand(CLOSED, { ...base, waits, wake });
+        expect([band.text, band.meta]).toEqual([`Waiting, conductor tab closed: ${waitsFor}`, meta]);
+        expect(band.controls.map((c) => c.kind)).toEqual(["stop", "pause"]);
+    });
+
+    const STOPPED: EffortAutonomy = { state: "stopped", workspace: "ws-1" };
+    const WRITING = "Stopped. The conductor is writing its final report.";
+    const FINISHING = "Stopped. Run “Fix pager” and 1 more finish, then the conductor writes its report.";
+    const HELD_UP: EffortAutonomy = { ...STOPPED, pending: ["initiative: stop"], gatewait: { ...GATE, own: true } };
+
+    it.each<[string, EffortAutonomy, InitiativeWait[], AutonomyBand["mark"], string, string]>([
+        ["its conductor open", { ...STOPPED, conductor: "tab:t1" }, [], null, WRITING, ""],
+        ["its conductor open, with live work", { ...STOPPED, conductor: "tab:t1" }, [RUN, WORKER], null, FINISHING, ""],
+        ["its conductor closed, with live work", STOPPED, [RUN, WORKER], null, FINISHING, ""],
+        ["its conductor closed and owed a line", { ...STOPPED, pending: ["initiative: stop"] }, [], null, WRITING, ""],
+        // the user's own held line opens the next conductor too
+        ["its conductor closed and owed the user's line", { ...STOPPED, personheld: ["go on"] }, [], null, WRITING, ""],
+        ["its next conductor waiting for room", HELD_UP, [], "dot", "Waiting for CPU", "3m"],
+        [
+            "its conductor closed and nothing due",
+            STOPPED,
+            [],
+            null,
+            "Stopped. No conductor is open to write its final report.",
+            "",
+        ],
+    ])("says who writes a stopped initiative's report: %s", (_, a, waits, mark, text, when) => {
+        const band = autonomyBand(a, { ...base, waits });
+        expect([band.tone, band.mark, band.text, band.when]).toEqual(["muted", mark, text, when]);
+        expect(band.controls.map((c) => c.kind)).toEqual(["continue"]);
     });
 
     it("reads the hold on a review whose merge held, and offers Merge again", () => {
@@ -296,7 +373,7 @@ describe("autonomyBand", () => {
             base
         );
         expect(band.text).toBe("Merge held: Verify failed");
-        expect(band.controls.map((c) => c.kind)).toEqual(["report", "merge"]);
+        expect(band.controls.map((c) => c.kind)).toEqual(["report", "continue", "merge"]);
     });
 
     const ended = (readings: string[], over: Partial<EffortAutonomy> = {}): Partial<EffortAutonomy> => ({
@@ -335,12 +412,13 @@ describe("autonomyBand", () => {
         const band = autonomyBand({ state: "review", report: "C:/v/r.md", nocommits: true, ...extra }, base);
         expect(band.controls).toEqual([
             { label: "Report", kind: "report", primary: true },
+            { label: "Continue", kind: "continue" },
             { label: "Merge", kind: "merge" },
         ]);
     });
 
     it("offers no Report before the report exists", () => {
-        expect(autonomyBand({ state: "review" }, base).controls.map((c) => c.kind)).toEqual(["merge"]);
+        expect(autonomyBand({ state: "review" }, base).controls.map((c) => c.kind)).toEqual(["continue", "merge"]);
     });
 
     it("falls back to the state's own words before the conductor has written a note", () => {
@@ -367,97 +445,6 @@ describe("autonomyBand", () => {
     });
 });
 
-describe("chunkWorkers", () => {
-    const HANDOFF = new Date(2026, 11, 2, 13, 0).getTime();
-    const ADDED = new Date(2026, 11, 2, 14, 2).getTime();
-    const chunk = (label: string, status: string, more: Partial<EffortChunk> = {}): EffortChunk => ({
-        label,
-        status,
-        updatedts: 0,
-        ...more,
-    });
-    const effort = (chunks: EffortChunk[], events: EffortEvent[], autonomy?: EffortAutonomy): Effort =>
-        ({ oid: "e1", title: "t", status: "active", chunks, events, autonomy }) as Effort;
-    const stages = new Map([["run:8e1f0000-live", "building"]]);
-
-    it.each([
-        [
-            "a live run reads its id and stage",
-            chunk("c", "active", { workrefs: [{ kind: "run", oref: "run:8e1f0000-live", ts: 1 }] }),
-            [],
-            { text: "run 8e1f0000 · building", tone: "live" },
-        ],
-        [
-            "a finished run reads its id alone",
-            chunk("c", "done", { workrefs: [{ kind: "run", oref: "run:2a900000-old", ts: 1 }] }),
-            [],
-            { text: "run 2a900000", tone: "muted" },
-        ],
-        [
-            "the newest work ref wins",
-            chunk("c", "active", {
-                workrefs: [
-                    { kind: "run", oref: "run:2a900000-old", ts: 1 },
-                    { kind: "agent", oref: "agent:3f2acccc", ts: 2 },
-                ],
-            }),
-            [],
-            { text: "worker 3f2acccc", tone: "live" },
-        ],
-        ["an owner names who works it", chunk("c", "done", { owner: "fork" }), [], { text: "fork", tone: "muted" }],
-        [
-            "a chunk the conductor added after hand-off",
-            chunk("c", "pending"),
-            [{ ts: ADDED, kind: "chunk-added", label: "c" }],
-            { text: "added 14:02", tone: "muted" },
-        ],
-        [
-            "a chunk done before hand-off was the kickoff's",
-            chunk("c", "done"),
-            [
-                { ts: HANDOFF - 2, kind: "chunk-added", label: "c" },
-                { ts: HANDOFF - 1, kind: "chunk-done", label: "c" },
-            ],
-            { text: "kickoff", tone: "muted" },
-        ],
-        [
-            "a parked chunk",
-            chunk("c", "blocked", { workrefs: [{ kind: "run", oref: "run:8e1f0000-live", ts: 1 }] }),
-            [],
-            { text: "parked", tone: "warn" },
-        ],
-        [
-            "a planned chunk nobody works yet",
-            chunk("c", "pending"),
-            [{ ts: HANDOFF - 2, kind: "chunk-added", label: "c" }],
-            null,
-        ],
-    ] as const)("%s", (_name, c, events, want) => {
-        const got = chunkWorkers(effort([c], [...events], { state: "auto", handoffts: HANDOFF }), stages, NOW);
-        expect(got.get("c") ?? null).toEqual(want);
-    });
-
-    it("dates a chunk added on another day", () => {
-        const added = [{ ts: ADDED, kind: "chunk-added", label: "c" }];
-        const e = effort([chunk("c", "pending")], added, { state: "auto", handoffts: HANDOFF });
-        expect(chunkWorkers(e, stages, TOMORROW).get("c")?.text).toBe("added Dec 2 14:02");
-    });
-
-    it("names no worker on an initiative outside the mode", () => {
-        const c = chunk("c", "active", { workrefs: [{ kind: "run", oref: "run:8e1f0000-live", ts: 1 }] });
-        expect(chunkWorkers(effort([c], []), stages, NOW).size).toBe(0);
-    });
-
-    it("marks nothing as added before the hand-off", () => {
-        const got = chunkWorkers(
-            effort([chunk("c", "pending")], [{ ts: ADDED, kind: "chunk-added", label: "c" }], { state: "kickoff" }),
-            stages,
-            NOW
-        );
-        expect(got.get("c")).toBeUndefined();
-    });
-});
-
 describe("addedChunks", () => {
     it("lists the chunks added after hand-off", () => {
         const e = {
@@ -472,40 +459,6 @@ describe("addedChunks", () => {
             autonomy: { state: "checkin", handoffts: 10 },
         } as Effort;
         expect([...addedChunks(e)]).toEqual(["b"]);
-    });
-});
-
-describe("runStages", () => {
-    it("reads each live run's stage from the briefing's active work", () => {
-        const run = (oid: string, status: string): ActiveWorkItem => ({
-            project: "p",
-            kind: "run",
-            title: "g",
-            detail: "status: " + status,
-            ts: 0,
-            navtarget: "run:" + oid,
-        });
-        const state: WorkState = {
-            sources: { runs: true, sessions: true, dossiers: true, efforts: true, attention: "volatile" },
-            projects: [
-                {
-                    project: "p",
-                    active: [
-                        run("a", "planning"),
-                        run("b", "awaiting-review"),
-                        run("c", "executing"),
-                        run("d", "blocked"),
-                        { project: "p", kind: "session", title: "s", ts: 0, navtarget: "run:e" },
-                    ],
-                },
-            ],
-        };
-        expect(Object.fromEntries(runStages(state))).toEqual({
-            "run:a": "planning",
-            "run:b": "reviewing",
-            "run:c": "building",
-            "run:d": "blocked",
-        });
     });
 });
 

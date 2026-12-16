@@ -282,6 +282,12 @@ describe("agentVMFromInput", () => {
         expect(vm).toMatchObject({ parentTabId: "tab-p", stopped: true });
     });
 
+    it("reads the initiative a worker was started for off its oref", () => {
+        const of = (initiativeORef?: string) =>
+            agentVMFromInput({ id: "tab-w", name: "x", status: "idle", initiativeORef }, NOW).initiativeId;
+        expect([of("effort:e1"), of()]).toEqual(["e1", undefined]);
+    });
+
     it("carries the reported model provider", () => {
         const vm = agentVMFromInput({ id: "t", name: "x", status: "idle", agent: "pi", provider: "anthropic" }, NOW);
         expect(vm.provider).toBe("anthropic");

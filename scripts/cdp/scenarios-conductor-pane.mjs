@@ -6,11 +6,14 @@
 // run's question is a dev attention item made yours through its escalation track.
 //
 // Steps: overview (board Overview: cond-work's pane with a File tab joined, an ask card, three groups, a run line and
-// an agent line), pick-run, pick-landed, pick-zoom, then board States: paused, done, long.
+// an agent line), pick-run, pick-landed, pick-zoom, then board States: paused, done, long; then closed (the line on
+// another agent's pane while the conductor is closed, with its Reopen) and review (Continue on the final review card of
+// an initiative that filed no report data), their writes answered in the page.
 
 import { join } from "node:path";
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, pinDefaultView, restoreDefaultView, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { answerAuto, releaseRpc, REPLY_LIB, takeAuto } from "./scenarios-shared.mjs";
 
 const NAME = "conductor-pane";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -221,6 +224,19 @@ const ws = (h) =>
         return { tabs: s.tabs.map((t) => t.kind === "file" ? "file:" + t.path : t.kind), active: s.active };`
     );
 
+// the initiative's tab in front of another agent's pane
+const showOn = (h, f, id) =>
+    agentPage(
+        h,
+        `const W = await mod("app/view/agents/workspacestore.ts");
+        const model = agentsModel();
+        globalStore.set(model.focusIdAtom, ${JSON.stringify(id)});
+        globalStore.set(model.surfaceAtom, "agent");
+        await nap(${SETTLE_MS});
+        W.openWorkspaceTab(${JSON.stringify(id)}, { kind: "initiative", effortId: ${JSON.stringify(f.effortId)} });
+        return true;`
+    );
+
 // cond-work focused on the Agent surface with its Initiative tab in front. Its first focus seeds the Conductor tab in
 // front, so the Initiative tab opens once that has landed
 const showCond = (h, f) =>
@@ -423,7 +439,7 @@ export const CONDUCTOR_PANE_SCENARIOS = [
                 return [drawn && landed, { drawn, landed, w }];
             });
 
-            await step("paused: the paused card leads with its time and its Resume, and the live run keeps its line", async () => {
+            await step("paused: the paused card leads with its time, its Stop and its Resume, and the live run keeps its line; paused in the kickoff it has no Stop", async () => {
                 await setAsk(h, f, false);
                 await seedDetail(h, paused(f, now));
                 const drawn = await waitRead(h, `(o) => o.cards[0]?.kind === "paused"`);
@@ -431,13 +447,17 @@ export const CONDUCTOR_PANE_SCENARIOS = [
                 const o = await read(h);
                 await h.shot(SHOT(5, "paused"));
                 const card = o?.cards[0];
+                const e = paused(f, now);
+                await seedDetail(h, { ...e, autonomy: { ...e.autonomy, pausedfrom: "kickoff" } });
+                const kickoff = await waitRead(h, `(o) => o.cards[0]?.kind === "paused" && o.cards[0].acts === "resume"`);
                 const ok =
                     drawn &&
                     card.amber &&
-                    card.acts === "resume" &&
+                    card.acts === "stop,resume" &&
+                    kickoff &&
                     o.lines.some((l) => l.kind === "run" && !l.asks) &&
                     groupNames(o).join(",") === "In progress,Next,Done";
-                return [ok, { drawn, o }];
+                return [ok, { drawn, kickoff, o }];
             });
 
             await step("done: the badge reads done, the report card sits above the chunks, every chunk is in Done, and its link opens the report as a File tab", async () => {
@@ -497,6 +517,86 @@ export const CONDUCTOR_PANE_SCENARIOS = [
                 return [ok, { drawn, folded: { ...folded, groups: folded?.groups.map((g) => ({ ...g, rows: g.rows.length })) }, opened: { groups: opened?.groups.map((g) => ({ ...g, rows: g.rows.length })) } }];
             });
 
+            await step("closed: with the conductor closed, its initiative's tab on another agent's pane has one line under the header naming the worker it waits for, with Reopen; Reopen sends one reopen and lands on the conductor's row, and the line is gone", async () => {
+                // the worker keeps its initiative once its parent's tab is gone
+                await setRoster(h, f.agents.map((a) => (a.id === STARTED ? { ...a, initiativeId: f.effortId } : a)));
+                await agentPage(h, `await nap(1500); return true;`);
+                await clearStartErrors(h, f);
+                const e = working(f, now);
+                await seedDetail(h, { ...e, autonomy: { ...e.autonomy, conductor: undefined, workspace: "fixture-ws", session: "fixture-session" } });
+                await showOn(h, f, FOCUS);
+                const line = `document.querySelector("${AGENT_PANE} [data-closed-conductor]")`;
+                const drawn = await agentPage(h, `return until(() => flat(${line}?.querySelector("[data-closed-conductor-text]")).includes("worker"), ${WAIT_MS});`);
+                await agentPage(h, `await nap(${SETTLE_MS}); return true;`);
+                const read1 = await agentPage(
+                    h,
+                    `const el = ${line};
+                    const head = document.querySelector("${AGENT_PANE} [data-chunk-segments]");
+                    const group = document.querySelector("${AGENT_PANE} [data-overview-group]");
+                    return { text: flat(el?.querySelector("[data-closed-conductor-text]")), reopen: el?.querySelector("[data-jarvis-autonomy-reopen]") != null,
+                        placed: el != null && head.getBoundingClientRect().bottom <= el.getBoundingClientRect().top && el.getBoundingClientRect().bottom <= group.getBoundingClientRect().top };`
+                );
+                await h.shot(SHOT(8, "closed"));
+                // with no session kept there is nothing to reopen
+                await seedDetail(h, { ...e, autonomy: { ...e.autonomy, conductor: undefined, workspace: "fixture-ws" } });
+                const noSession = await agentPage(h, `return until(() => ${line} != null && ${line}.querySelector("[data-jarvis-autonomy-reopen]") == null, ${WAIT_MS});`);
+                await seedDetail(h, { ...e, autonomy: { ...e.autonomy, conductor: undefined, workspace: "fixture-ws", session: "fixture-session" } });
+                await agentPage(h, `return until(() => ${line}?.querySelector("[data-jarvis-autonomy-reopen]") != null, ${WAIT_MS});`);
+                await answerAuto(h, { reopenAs: COND });
+                await click(h, `${AGENT_PANE} [data-jarvis-autonomy-reopen]`);
+                await click(h, `${AGENT_PANE} [data-jarvis-autonomy-reopen]`);
+                const landed = await waitWhere(h, `(w) => w.focus === ${JSON.stringify(COND)} && w.surface === "agent"`);
+                const sent = await takeAuto(h);
+                await releaseRpc(h, "EffortAutoCommand");
+                await agentPage(h, `await nap(${SETTLE_MS}); return true;`);
+                await h.shot(SHOT(8, "reopened"));
+                await showOn(h, f, FOCUS);
+                const gone = await agentPage(h, `return until(() => document.querySelector("${AGENT_PANE} [data-workspace-initiative]") != null && ${line} == null, ${WAIT_MS});`);
+                await showCond(h, f);
+                const ok =
+                    drawn &&
+                    read1.text.startsWith("Waiting, conductor tab closed: worker “") &&
+                    read1.reopen &&
+                    read1.placed &&
+                    noSession &&
+                    landed &&
+                    gone &&
+                    JSON.stringify(sent) === JSON.stringify([{ effortoid: f.effortId, action: "reopen", inWorkspace: true }]);
+                return [ok, { drawn, read1, noSession, landed, gone, sent }];
+            });
+
+            await step("review: with no report data, the final review card has Continue beside Merge; sent empty it asks for nothing next, and the card leaves with the initiative back in auto", async () => {
+                const e = done(f, now);
+                await seedDetail(h, { ...e, autonomy: { ...e.autonomy, state: "review", stoppedts: now - 10 * MIN } });
+                const drawn = await waitRead(h, `(o) => o.cards[0]?.kind === "review"`);
+                const acts = (await read(h))?.cards[0]?.acts;
+                await answerAuto(h);
+                const lib = `${REPLY_LIB} const card = () => document.querySelector('${AGENT_PANE} [data-overview-card="review"]');`;
+                const opened = await agentPage(
+                    h,
+                    `${lib} card().querySelector('[data-overview-card-act="continue"]').click();
+                    await until(() => readReply(card()).focused, ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return readReply(card());`
+                );
+                await h.shot(SHOT(9, "review-continue"));
+                await agentPage(h, `${lib} pressReply(card(), "Enter"); return true;`);
+                const left = await waitRead(h, `(o) => o.cards.length === 0 && o.report == null`);
+                const o = await read(h);
+                await h.shot(SHOT(9, "review-continued"));
+                const sent = await takeAuto(h);
+                await releaseRpc(h, "EffortAutoCommand");
+                const ok =
+                    drawn &&
+                    acts === "continue,merge" &&
+                    opened.focused &&
+                    opened.inside &&
+                    left &&
+                    o.badge !== "done" &&
+                    JSON.stringify(sent) === JSON.stringify([{ effortoid: f.effortId, action: "continue", inWorkspace: true }]);
+                return [ok, { drawn, acts, opened, left, badge: o?.badge, sent }];
+            });
+
             return steps;
         },
         async teardown(h, ctx) {
@@ -519,6 +619,7 @@ export const CONDUCTOR_PANE_SCENARIOS = [
                         const E = await mod("app/view/jarvis/effortstore.ts");
                         const C = await mod("app/view/agents/cockpitsessionstore.ts");
                         globalStore.set(C.cockpitZoomAtom, null);
+                        W.closeWorkspaceTab(${JSON.stringify(FOCUS)}, ${JSON.stringify(`initiative:${f.effortId}`)});
                         W.closeWorkspaceTab(${JSON.stringify(COND)}, ${JSON.stringify(`file:${FILE_PATH}`)});
                         W.closeWorkspaceTab(${JSON.stringify(COND)}, ${JSON.stringify(`file:${REPORT_PATH}`)});
                         const cache = new Map(globalStore.get(E.effortDetailAtom));
@@ -546,6 +647,7 @@ export const CONDUCTOR_PANE_SCENARIOS = [
                 );
                 await step("clear start errors", () => clearStartErrors(h, f));
             }
+            await step("release the initiative's actions", () => releaseRpc(h, "EffortAutoCommand"));
             await step("focus the user's agent", () => focusAgent(h, FOCUS));
             await step("restore the roster", () => restoreRoster(h));
             await step("restore the default view", () => restoreDefaultView(h));

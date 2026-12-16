@@ -146,6 +146,7 @@ import { freshKeys } from "./freshrows";
 import { type PeekFocus } from "./graphfocus";
 import { GraphPeek } from "./graphpeek";
 import { hubHistoryAtom } from "./hubhistorytab";
+import { waitsByCardAtom } from "./initiativewaitsstore";
 import { initiativeResume, type InitiativeResume } from "./initiativework";
 import { briefLaunchCommand, workOnInitiative } from "./initiativeworkaction";
 import {
@@ -598,6 +599,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const tray = useMemo(() => trayRows({ queue, projects, now: Date.now() }, query), [queue, projects, query]);
     const conductors = useAtomValue(conductorsAtom);
     const collapsedConductors = useAtomValue(briefCollapsedConductorsAtom);
+    const waits = useAtomValue(useMemo(() => waitsByCardAtom(model, drawnCards), [model, drawnCards]));
     const lines = useMemo(() => {
         const now = Date.now();
         const flat = filterLines(
@@ -605,7 +607,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             query
         );
         return {
-            initiatives: drawnCards.map((c) => initiativeLine(c, now)),
+            initiatives: drawnCards.map((c) => initiativeLine(c, now, waits.get(c.oref))),
             sessions: groupUnderConductors({
                 lines: flat,
                 agents,
@@ -617,7 +619,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             // the head's "N live" counts runs and agents, folded or not, never a conductor row that only groups them
             liveN: flat.filter((l) => !l.stale).length,
         };
-    }, [drawnCards, sessions, lineOf, query, agents, conductors, model_, collapsedConductors, standings]);
+    }, [drawnCards, waits, sessions, lineOf, query, agents, conductors, model_, collapsedConductors, standings]);
     const staleCount = lines.sessions.filter((l) => l.stale).length;
     const view = useMemo(() => {
         const shows = (id: RegionId) => only == null || only === id;

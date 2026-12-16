@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -61,7 +62,11 @@ func sweepDeadTabs(ctx context.Context, workspaceIds []string) (removed, left in
 		if keepsItself(tab, runs) {
 			keep[id] = true
 		}
-		// an owing worker's boot resume delivers its answer to the parent, or raises it as an orphan
+		// its initiative's next conductor is told to read its answer in this tab
+		if conductor.OwesNoticeOf(ctx, tab) {
+			keep[id] = true
+		}
+		// an owing worker's boot resume delivers its answer to the parent or its initiative, or raises it as an orphan
 		if parent := agentworker.ParentOf(tab); parent != "" && owesNotice(ctx, tab) {
 			keep[id] = true
 			keep[parent] = true

@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/google/uuid"
-	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -240,19 +240,28 @@ func CreateTab(ctx context.Context, workspaceId string, tabName string, activate
 }
 
 func createTabObj(ctx context.Context, workspaceId string, name string, meta waveobj.MetaMapType) (*waveobj.Tab, error) {
-	ws, err := GetWorkspace(ctx, workspaceId)
-	if err != nil {
-		return nil, fmt.Errorf("workspace %s not found: %w", workspaceId, err)
-	}
 	tab := &waveobj.Tab{
 		OID:      uuid.NewString(),
 		Name:     name,
 		BlockIds: []string{},
 		Meta:     meta,
 	}
-	ws.TabIds = append(ws.TabIds, tab.OID)
-	wstore.DBInsert(ctx, tab)
-	wstore.DBUpdate(ctx, ws)
+	err := wstore.WithTx(ctx, func(tx *wstore.TxWrap) error {
+		if err := wstore.DBInsert(tx.Context(), tab); err != nil {
+			return fmt.Errorf("error inserting tab: %w", err)
+		}
+		// read in the transaction that writes it: a copy read before would put back a tab closed meanwhile
+		err := wstore.DBUpdateFn(tx.Context(), workspaceId, func(ws *waveobj.Workspace) {
+			ws.TabIds = append(ws.TabIds, tab.OID)
+		})
+		if err != nil {
+			return fmt.Errorf("error adding tab to workspace %s: %w", workspaceId, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return tab, nil
 }
 
@@ -262,7 +271,7 @@ func createTabObj(ctx context.Context, workspaceId string, name string, meta wav
 var WorkerTabCloseHook func(ctx context.Context, tabId string)
 
 // AgentTabCloseHook, when set (by pkg/agentworker at init), hears a tab about to close, so the workers it started
-// settle as orphans. Injected to keep wcore free of an agentworker import.
+// settle without their parent. Injected to keep wcore free of an agentworker import.
 var AgentTabCloseHook func(ctx context.Context, tabId string)
 
 // sendTabUpdates broadcasts what a DeleteTab changed. A var so a test needs no event broker.
@@ -285,11 +294,9 @@ func DeleteTab(ctx context.Context, workspaceId string, tabId string, recursive 
 	}
 
 	// ensure tab is in workspace
-	tabIdx := utilfn.FindStringInSlice(ws.TabIds, tabId)
-	if tabIdx == -1 {
+	if !slices.Contains(ws.TabIds, tabId) {
 		return "", fmt.Errorf("tab %s not found in workspace %s", tabId, workspaceId)
 	}
-	ws.TabIds = append(ws.TabIds[:tabIdx], ws.TabIds[tabIdx+1:]...)
 
 	// close blocks (sends events + stops block controllers)
 	tab, _ := wstore.DBGet[*waveobj.Tab](ctx, tabId)
@@ -312,18 +319,15 @@ func DeleteTab(ctx context.Context, workspaceId string, tabId string, recursive 
 		}
 	}
 
-	// if the tab is active, determine new active tab
-	newActiveTabId := ws.ActiveTabId
-	if ws.ActiveTabId == tabId {
-		if len(ws.TabIds) > 0 {
-			newActiveTabId = ws.TabIds[max(0, min(tabIdx-1, len(ws.TabIds)-1))]
-		} else {
-			newActiveTabId = ""
-		}
+	// read again: the hooks and the blocks' close take time, and a tab can be created meanwhile, also by a hook
+	newActiveTabId := ""
+	err := wstore.DBUpdateFn(ctx, workspaceId, func(ws *waveobj.Workspace) {
+		removeTab(ws, tabId)
+		newActiveTabId = ws.ActiveTabId
+	})
+	if err != nil {
+		return "", fmt.Errorf("error removing tab %s from workspace %s: %w", tabId, workspaceId, err)
 	}
-	ws.ActiveTabId = newActiveTabId
-
-	wstore.DBUpdate(ctx, ws)
 	wstore.DBDelete(ctx, waveobj.OType_Tab, tabId)
 
 	// if no tabs remaining, close window
@@ -341,20 +345,39 @@ func DeleteTab(ctx context.Context, workspaceId string, tabId string, recursive 
 	return newActiveTabId, nil
 }
 
+// removeTab takes tabId out of the workspace's tabs and, when it was the active one, activates the tab before it.
+func removeTab(ws *waveobj.Workspace, tabId string) {
+	tabIdx := slices.Index(ws.TabIds, tabId)
+	if tabIdx != -1 {
+		ws.TabIds = slices.Delete(ws.TabIds, tabIdx, tabIdx+1)
+	}
+	if ws.ActiveTabId != tabId {
+		return
+	}
+	ws.ActiveTabId = ""
+	if len(ws.TabIds) > 0 {
+		ws.ActiveTabId = ws.TabIds[max(0, tabIdx-1)]
+	}
+}
+
 func SetActiveTab(ctx context.Context, workspaceId string, tabId string) error {
-	if tabId != "" && workspaceId != "" {
-		workspace, err := GetWorkspace(ctx, workspaceId)
+	if tabId == "" || workspaceId == "" {
+		return nil
+	}
+	return wstore.WithTx(ctx, func(tx *wstore.TxWrap) error {
+		tab, err := wstore.DBGet[*waveobj.Tab](tx.Context(), tabId)
 		if err != nil {
-			return fmt.Errorf("workspace %s not found: %w", workspaceId, err)
+			return fmt.Errorf("error loading tab %s: %w", tabId, err)
 		}
-		tab, _ := wstore.DBGet[*waveobj.Tab](ctx, tabId)
 		if tab == nil {
 			return fmt.Errorf("tab not found: %q", tabId)
 		}
-		workspace.ActiveTabId = tabId
-		wstore.DBUpdate(ctx, workspace)
-	}
-	return nil
+		err = wstore.DBUpdateFn(tx.Context(), workspaceId, func(ws *waveobj.Workspace) { ws.ActiveTabId = tabId })
+		if err != nil {
+			return fmt.Errorf("error activating tab %s in workspace %s: %w", tabId, workspaceId, err)
+		}
+		return nil
+	})
 }
 
 func UpdateWorkspaceTabIds(ctx context.Context, workspaceId string, tabIds []string) error {

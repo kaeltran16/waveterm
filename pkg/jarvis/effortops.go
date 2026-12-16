@@ -41,8 +41,10 @@ var effortEventKinds = map[string]bool{
 const (
 	EffortEvent_AutoPaused      = "auto-paused"
 	EffortEvent_AutoResumed     = "auto-resumed"
+	EffortEvent_AutoStopped     = "auto-stopped"     // a stop outside the check-in
+	EffortEvent_AutoContinued   = "auto-continued"   // text what to do next, "" when the user gave none
 	EffortEvent_CheckInRaised   = "checkin-raised"   // text "<baseline> <total>"
-	EffortEvent_CheckInAnswered = "checkin-answered" // text "keep going" or "stop"
+	EffortEvent_CheckInAnswered = "checkin-answered" // text "keep going", "stop" or "cleared"
 	EffortEvent_WorkerStarted   = "worker-started"   // text "<tabId> <worker name>"
 	EffortEvent_WorkerEnded     = "worker-ended"     // text WorkerEndedText; label the chunk it was attached to
 	EffortEvent_WorkerAnswered  = "worker-answered"  // text WorkerAnsweredText; label the chunk it is attached to
@@ -62,6 +64,7 @@ const workerEndReasonMax = 200
 
 var initiativeEventKinds = map[string]bool{
 	EffortEvent_AutoPaused: true, EffortEvent_AutoResumed: true, EffortEvent_CheckInRaised: true,
+	EffortEvent_AutoStopped: true, EffortEvent_AutoContinued: true,
 	EffortEvent_CheckInAnswered: true, EffortEvent_WorkerStarted: true, EffortEvent_WorkerEnded: true,
 	EffortEvent_WorkerAnswered: true,
 }
@@ -153,6 +156,25 @@ func chunkNote(e *waveobj.Effort, idx int, text string, now int64, by NoteAuthor
 		Ts: now, Text: text, Author: by.Who, Session: by.Session, Run: by.Run,
 	})
 	e.Chunks[idx].UpdatedTs = now
+}
+
+const statusReasonSep = " · "
+
+// statusNote is the trail note of a chunk's change to status, with the reason it was given, if any.
+func statusNote(status, reason string) string {
+	text := "marked " + status
+	if reason != "" {
+		text += statusReasonSep + reason
+	}
+	return text
+}
+
+// StatusReason is the reason text gives for a change to status, "" when it gives none or is another note.
+func StatusReason(text, status string) string {
+	if reason, ok := strings.CutPrefix(text, statusNote(status, "")+statusReasonSep); ok {
+		return reason
+	}
+	return ""
 }
 
 func effortNote(e *waveobj.Effort, text string, now int64) {
@@ -432,11 +454,7 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			idx, _ := ResolveChunkIndex(e, op.Chunk)
 			doneAgain := op.Status == "done" && e.Chunks[idx].Status == "done"
 			e.Chunks[idx].Status = op.Status
-			text := "marked " + op.Status
-			if note != "" {
-				text += " · " + note
-			}
-			chunkNote(e, idx, text, now, by)
+			chunkNote(e, idx, statusNote(op.Status, note), now, by)
 			kind := "chunk-status"
 			if op.Status == "done" {
 				kind = "chunk-done"
@@ -585,11 +603,7 @@ func advance(e *waveobj.Effort, note string, now int64, by NoteAuthor) {
 	}
 	if active >= 0 {
 		e.Chunks[active].Status = "done"
-		text := "marked done"
-		if note != "" {
-			text += " · " + note
-		}
-		chunkNote(e, active, text, now, by)
+		chunkNote(e, active, statusNote("done", note), now, by)
 		effortEvent(e, "chunk-done", e.Chunks[active].Label, note, now)
 	}
 	for i, c := range e.Chunks {

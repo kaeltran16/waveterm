@@ -1381,6 +1381,118 @@ export const releaseRpc = (h, command) =>
         delete window.__heldRpc?.[${JSON.stringify(command)}];
     `);
 
+// Answers every EffortMutateCommand in the page until releaseRpc: the chunk status changes land on the cached effort as
+// wavesrv writes them (pkg/jarvis/effortops.go), and takeMutates reads the ops sent since. A seeded fixture effort has
+// no object in wavesrv for a real write to find.
+export const recordMutates = (h) =>
+    lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        (window.__heldRpc ??= {}).EffortMutateCommand ??= RpcApi.EffortMutateCommand;
+        window.__effortMutates = [];
+        RpcApi.EffortMutateCommand = async (_client, data) => {
+            window.__effortMutates.push(...data.ops);
+            const cur = globalStore.get(effortDetailAtom).get("effort:" + data.effortoid);
+            const ts = Date.now();
+            const chunks = cur.chunks.map((c) => data.ops.filter((o) => o.op === "setChunkStatus" && o.chunk === c.label).reduce((at, o) => ({
+                ...at,
+                status: o.status,
+                updatedts: ts,
+                notes: [...(at.notes ?? []), { ts, text: "marked " + o.status + (o.note ? " · " + o.note : ""), author: "you" }],
+            }), c));
+            return { effort: { ...cur, chunks, updatedts: ts } };
+        };
+    `);
+export const takeMutates = (h) => h.ev(`(window.__effortMutates ?? []).splice(0)`);
+
+// Answers EffortAutoCommand in the page until releaseRpc: the first calls are refused with each of `refuse` in turn, then
+// a stop, a continue or a reopen lands on the cached effort as wavesrv writes it (pkg/effortauto). A reopen's conductor
+// comes back in `reopenAs`. takeAuto reads what was sent since.
+export const answerAuto = (h, { refuse = [], reopenAs = null } = {}) =>
+    lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        (window.__heldRpc ??= {}).EffortAutoCommand ??= RpcApi.EffortAutoCommand;
+        window.__effortAutos = [];
+        const refuse = ${JSON.stringify(refuse)};
+        const ends = {
+            stop: ({ pausedfrom, pausedts, gatewait, ...a }, e, ts) => ({ ...a, state: "stopped", stoppedts: ts }),
+            continue: ({ stoppedts, nocommits, report, summary, reportdata, merge, acked, checkints, gatewait, ...a }, e) => ({ ...a, state: "auto", baseline: e.chunks.length }),
+            reopen: (a) => ({ ...a, conductor: "tab:${reopenAs}" }),
+        };
+        const kinds = { stop: "auto-stopped", continue: "auto-continued" };
+        RpcApi.EffortAutoCommand = async (_client, data) => {
+            window.__effortAutos.push(data);
+            // long enough for a second press to find the first one in flight
+            await nap(300);
+            if (refuse.length > 0) throw new Error(refuse.shift());
+            const oref = "effort:" + data.effortoid;
+            const cur = globalStore.get(effortDetailAtom).get(oref);
+            const ts = Date.now();
+            const kind = kinds[data.action];
+            const effort = {
+                ...cur,
+                updatedts: ts,
+                autonomy: ends[data.action](cur.autonomy, cur, ts),
+                events: kind == null ? cur.events : [...(cur.events ?? []), { ts, kind, text: data.next }],
+            };
+            globalStore.set(effortDetailAtom, new Map(globalStore.get(effortDetailAtom)).set(oref, effort));
+            return { effort };
+        };
+    `);
+// what was sent, its workspace, which is whichever the app runs in, read as present or not
+export const takeAuto = async (h) =>
+    (await h.ev(`(window.__effortAutos ?? []).splice(0)`)).map(({ workspaceid, ...sent }) => ({ ...sent, inWorkspace: !!workspaceid }));
+
+// A parked card's answer field, in the page: what it shows, typing in it, a key pressed in it. needs is the element
+// that says what the chunk was parked for.
+export const REPLY_LIB = `
+    const replyOf = (card) => card?.querySelector("[data-reply-field]") ?? null;
+    const readReply = (card, needs) => {
+        const el = replyOf(card);
+        const box = card?.getBoundingClientRect();
+        return {
+            open: el != null,
+            focused: el != null && document.activeElement === el,
+            text: el?.value ?? null,
+            needs: flat(needs),
+            needsAbove: el != null && needs != null && needs.getBoundingClientRect().bottom <= el.getBoundingClientRect().top,
+            inside: el != null && [...card.querySelectorAll("*")].every((x) => x.getBoundingClientRect().right <= box.right + 1),
+            send: flat(card?.querySelector("[data-reply-send]")),
+            error: flat(card?.querySelector("[data-chunk-unblock-error], [data-effort-continue-error]")),
+        };
+    };
+    const typeReply = (card, text) => {
+        const el = replyOf(card);
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, text);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const pressReply = (card, key, shiftKey = false) =>
+        replyOf(card).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, code: key, shiftKey }));
+`;
+
+// Puts the runs the autonomy briefing fixture's initiatives wait for among the loaded runs, each with what `over` gives
+// under its name changed, so a run lands under an open page; null takes them out. They sit in a channel of their own: a
+// refresh replaces only the channels it fetched.
+export const seedAutonomyRuns = (h, over) =>
+    lookEval(h, `
+        const { AUTONOMY_RUNS } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const { cockpitRunsAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const CHANNEL = "fixture-autonomy";
+        const over = ${JSON.stringify(over)};
+        globalStore.set(cockpitRunsAtom, (prev) => {
+            const byChannel = { ...prev.byChannel };
+            delete byChannel[CHANNEL];
+            if (over != null) {
+                byChannel[CHANNEL] = Object.entries(AUTONOMY_RUNS).map(([name, run]) => ({ ...run, ...over[name] }));
+            }
+            return { ...prev, byChannel };
+        });
+    `);
+
 // The Skeleton placeholders under a root (Skeleton draws animate-pulse on bg-edge-strong), each with its size and
 // corner, and a step on the one at index i against what its class names: height or min-height in px, the width as a
 // share of its parent, the radius.

@@ -12,6 +12,7 @@ import { eventTime } from "@/app/view/agents/sessionstime";
 import { bucketSpend, usd } from "@/app/view/agents/usagestats";
 import type { QueueAct } from "./briefingmodel";
 import type { LineTone } from "./briefrows";
+import { waitsText, type InitiativeWait } from "./initiativewaits";
 
 export type AutonomyFace = {
     state: string;
@@ -40,22 +41,39 @@ const NOTHING_STARTS = "nothing new starts";
 // "" for a time not kept
 const timeOf = (ts: number | undefined, now: number) => (ts ? eventTime(ts, now) : "");
 
-// the next time Arc wakes the conductor for a chunk, null when none is set
-export function nextWake(chunks: { status: string; wakets?: number }[]): number | null {
-    const wakes = chunks.filter((c) => c.wakets && c.status !== "done" && c.status !== "skipped").map((c) => c.wakets!);
-    return wakes.length > 0 ? Math.min(...wakes) : null;
-}
+// the conductor's tab was closed here: the record keeps the workspace it ran in, and no tab
+export const conductorClosed = (a: EffortAutonomy): boolean => !a.conductor && !!a.workspace;
+
+// the closed conductor's own talk can be brought back; without its session Arc can only start another
+export const canReopen = (a: EffortAutonomy): boolean => conductorClosed(a) && !!a.session;
+
+// a kickoff has no file yet to report against or continue from: Make manual ends it
+export const canStop = (a: EffortAutonomy): boolean =>
+    a.state === "auto" || (a.state === "paused" && a.pausedfrom !== "kickoff");
+
+export const canContinue = (a: EffortAutonomy): boolean =>
+    a.state === "stopped" || a.state === "review" || a.state === "done";
 
 // an auto initiative whose idle conductor's tab was closed: Arc opens a new one for the next event
-const waiting = (a: EffortAutonomy) => a.state === "auto" && !a.conductor && !!a.workspace;
+const waiting = (a: EffortAutonomy) => a.state === "auto" && conductorClosed(a);
+
+// a stopped initiative whose closed conductor nothing replaces: Arc opens one only for a line owed, Arc's own or the
+// user's (mirrors deliverLocked, pkg/conductor deliver.go)
+const unreported = (a: EffortAutonomy) => conductorClosed(a) && !a.pending?.length && !a.personheld?.length;
 
 const RESOURCE_NAMES: Record<string, string> = { cpu: "CPU" };
+const resourceName = (w: EffortGateWait) => RESOURCE_NAMES[w.resource] ?? w.resource;
+const roomText = (resource: string) => `waiting for ${resource}`;
 
 // what an auto initiative waits for at the CPU and memory gate, null when nothing it asked to start was refused; a
 // record outside auto keeps its wait, which shows once it is back
+export function gateResource(a: EffortAutonomy | undefined): string | null {
+    return a?.state === "auto" && a.gatewait?.resource ? resourceName(a.gatewait) : null;
+}
+
 export function gateWaitText(a: EffortAutonomy | undefined): string | null {
-    const resource = a?.state === "auto" ? a.gatewait?.resource : undefined;
-    return resource ? `waiting for ${RESOURCE_NAMES[resource] ?? resource}` : null;
+    const resource = gateResource(a);
+    return resource != null ? roomText(resource) : null;
 }
 
 // a filed clause whose reading starts so is not met (mirrors readingNotMet, pkg/jarvis attentioninitiative.go)
@@ -85,14 +103,14 @@ const wakeText = (wake: number | null, now: number) =>
 // null outside the mode, where the row offers Run autonomously instead
 export function autonomyFace(
     a: EffortAutonomy | undefined,
-    i: { lastnote?: EffortLastNote; finishing: string[]; wake: number | null; now: number }
+    i: { lastnote?: EffortLastNote; waits: InitiativeWait[]; wake: number | null; now: number }
 ): AutonomyFace | null {
     if (a == null) {
         return null;
     }
     const look = STATES[a.state] ?? { state: a.state, tone: "muted" as const, mark: null };
     if (a.state === "paused") {
-        const text = i.finishing.length > 0 ? `${i.finishing.join(", ")} finishing; ${NOTHING_STARTS}` : NOTHING_STARTS;
+        const text = i.waits.length > 0 ? `${waitsText(i.waits)} finishing; ${NOTHING_STARTS}` : NOTHING_STARTS;
         return { ...look, who: "paused by you", when: timeOf(a.pausedts, i.now), text };
     }
     if (a.state === "usage") {
@@ -117,7 +135,7 @@ export function autonomyFace(
             mark: null,
             who: "tab closed",
             when: "",
-            text: wakeText(i.wake, i.now),
+            text: i.waits.length > 0 ? `waits for ${waitsText(i.waits)}` : wakeText(i.wake, i.now),
         };
     }
     const note = i.lastnote;
@@ -128,19 +146,6 @@ export function autonomyFace(
         when: note != null ? formatAge(i.now - note.ts) : "",
         text: (a.state === "done" ? a.summary : undefined) || note?.text || fallback,
     };
-}
-
-// four characters, as the band's "what finishes" reads; a run's id is eight everywhere else (shortId)
-const short = (oref: string) => oref.replace(/^[a-z]+:/, "").slice(0, 4);
-
-// what a pause lets finish: the newest run or worker on each active chunk
-export function finishingWork(chunks: EffortChunkSummary[]): string[] {
-    return chunks
-        .filter((c) => c.status === "active" && (c.workrefs?.length ?? 0) > 0)
-        .map((c) => {
-            const ref = [...c.workrefs!].sort((a, b) => b.ts - a.ts)[0];
-            return `${ref.kind === "run" ? "run" : "worker"} ${short(ref.oref)}`;
-        });
 }
 
 export const INITIATIVE_CHECKIN_KIND = "initiative-checkin";
@@ -193,9 +198,17 @@ export function initiativeCard(kind: string, noCommits = false): { word: Initiat
     return card != null && noCommits && kind === INITIATIVE_REVIEW_KIND ? { ...card, acts: REPORT_FIRST } : card;
 }
 
-// --- the opened plan: its band and who works each chunk ---------------------------------------------------
+// --- the opened plan: its band ----------------------------------------------------------------------------
 
-export type BandControlKind = "pause" | "resume" | "what-it-added" | "stop" | "keep-going" | "report" | "merge";
+export type BandControlKind =
+    | "pause"
+    | "resume"
+    | "what-it-added"
+    | "stop"
+    | "keep-going"
+    | "report"
+    | "continue"
+    | "merge";
 export type BandControl = { label: string; kind: BandControlKind; primary?: boolean };
 
 export type AutonomyBand = {
@@ -204,7 +217,7 @@ export type AutonomyBand = {
     mark: "live" | "paused" | "dot" | null;
     text: string;
     when: string;
-    // the one control the state needs (a check-in needs three)
+    // what the state needs, the primary one last
     controls: BandControl[];
     // where the work lands, null before the kickoff settles it
     lands: string | null;
@@ -212,16 +225,25 @@ export type AutonomyBand = {
 };
 
 const PAUSE: BandControl = { label: "Pause", kind: "pause" };
+const STOP: BandControl = { label: "Stop", kind: "stop" };
 const REPORT: BandControl = { label: "Report", kind: "report" };
+const CONTINUE: BandControl = { label: "Continue", kind: "continue" };
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function pausedText(finishing: string[]): string {
-    if (finishing.length === 0) {
-        return "Paused by you. Nothing new starts.";
+const finishes = (waits: InitiativeWait[]) =>
+    `${capitalize(waitsText(waits))} ${waits.length === 1 ? "finishes" : "finish"}`;
+
+const pausedText = (waits: InitiativeWait[]) =>
+    waits.length === 0 ? "Paused by you. Nothing new starts." : `Paused by you. ${finishes(waits)}; ${NOTHING_STARTS}.`;
+
+function stoppedText(a: EffortAutonomy, waits: InitiativeWait[]): string {
+    if (waits.length > 0) {
+        return `Stopped. ${finishes(waits)}, then the conductor writes its report.`;
     }
-    const verb = finishing.length === 1 ? "finishes" : "finish";
-    return `Paused by you. ${capitalize(finishing.join(", "))} ${verb}; ${NOTHING_STARTS}.`;
+    return unreported(a)
+        ? "Stopped. No conductor is open to write its final report."
+        : "Stopped. The conductor is writing its final report.";
 }
 
 // what the band says and offers in each state; `latest` is the conductor's latest move as the row reads it
@@ -229,7 +251,7 @@ export function autonomyBand(
     a: EffortAutonomy,
     i: {
         latest?: { text: string; when: string };
-        finishing: string[];
+        waits: InitiativeWait[];
         wake: number | null;
         total: number;
         spent: number | null;
@@ -240,6 +262,7 @@ export function autonomyBand(
         text: i.latest?.text ? capitalize(i.latest.text) : fallback,
         when: i.latest?.when ?? "",
     });
+    const stop = canStop(a) ? [STOP] : [];
     const report = a.report ? [REPORT] : [];
     const missed = shortfall(a);
     const endTone = a.stoppedts ? "muted" : "ok";
@@ -248,27 +271,34 @@ export function autonomyBand(
         return [missed, said && capitalize(said)].filter(Boolean).join(". ");
     };
     const gate = gateWaitText(a);
+    // a start the gate refused, in auto or for the conductor that writes a stopped initiative's report
+    const waitsForRoom = (text: string, controls: BandControl[]) => ({
+        tone: "muted" as const,
+        mark: "dot" as const,
+        text: capitalize(text),
+        when: formatAge(i.now - a.gatewait!.ts),
+        controls,
+    });
     const face = ((): Pick<AutonomyBand, "tone" | "mark" | "text" | "when" | "controls"> => {
         switch (a.state) {
             case "kickoff":
                 return { tone: "live", mark: "live", ...latest("Kickoff with you"), controls: [PAUSE] };
             case "auto":
                 if (gate != null) {
-                    const when = formatAge(i.now - a.gatewait!.ts);
-                    return { tone: "muted", mark: "dot", text: capitalize(gate), when, controls: [PAUSE] };
+                    return waitsForRoom(gate, [...stop, PAUSE]);
                 }
                 if (waiting(a)) {
-                    const text = `Waiting, conductor tab closed: ${wakeText(i.wake, i.now)}`;
-                    return { tone: "muted", mark: "dot", text, when: "", controls: [PAUSE] };
+                    const text = `Waiting, conductor tab closed: ${waitsText(i.waits) || wakeText(i.wake, i.now)}`;
+                    return { tone: "muted", mark: "dot", text, when: "", controls: [...stop, PAUSE] };
                 }
-                return { tone: "live", mark: "live", ...latest("Working"), controls: [PAUSE] };
+                return { tone: "live", mark: "live", ...latest("Working"), controls: [...stop, PAUSE] };
             case "paused":
                 return {
                     tone: "muted",
                     mark: "paused",
-                    text: pausedText(i.finishing),
+                    text: pausedText(i.waits),
                     when: timeOf(a.pausedts, i.now),
-                    controls: [{ label: "Resume", kind: "resume", primary: true }],
+                    controls: [...stop, { label: "Resume", kind: "resume", primary: true }],
                 };
             case "usage": {
                 const resets = timeOf(a.usageresetts, i.now);
@@ -288,17 +318,20 @@ export function autonomyBand(
                     when: a.checkints ? formatAge(i.now - a.checkints) : "",
                     controls: [
                         { label: "What it added", kind: "what-it-added" },
-                        { label: "Stop", kind: "stop" },
+                        STOP,
                         { label: "Keep going", kind: "keep-going", primary: true },
                     ],
                 };
             case "stopped":
+                if (a.gatewait != null) {
+                    return waitsForRoom(roomText(resourceName(a.gatewait)), [CONTINUE]);
+                }
                 return {
                     tone: "muted",
                     mark: null,
-                    text: "Stopped. The conductor is writing its final report.",
+                    text: stoppedText(a, i.waits),
                     when: "",
-                    controls: [],
+                    controls: [CONTINUE],
                 };
             case "review": {
                 const held = a.merge != null && a.merge.state !== "landed";
@@ -310,8 +343,8 @@ export function autonomyBand(
                         : finished(`all ${i.total} chunks landed`),
                     when: i.latest?.when ?? "",
                     controls: a.nocommits
-                        ? [...report.map((c) => ({ ...c, primary: true })), { label: "Merge", kind: "merge" }]
-                        : [...report, { label: "Merge", kind: "merge", primary: true }],
+                        ? [...report.map((c) => ({ ...c, primary: true })), CONTINUE, { label: "Merge", kind: "merge" }]
+                        : [...report, CONTINUE, { label: "Merge", kind: "merge", primary: true }],
                 };
             }
             case "done":
@@ -320,14 +353,15 @@ export function autonomyBand(
                     mark: "dot",
                     text: finished("done"),
                     when: i.latest?.when ?? "",
-                    controls: report,
+                    controls: [...report, CONTINUE],
                 };
             default:
                 return { tone: "muted", mark: null, text: a.state, when: "", controls: [] };
         }
     })();
     const meta: string[] = [];
-    if (a.state === "auto" && i.wake != null && (gate != null || !waiting(a))) {
+    const textIsWake = gate == null && waiting(a) && i.waits.length === 0;
+    if (a.state === "auto" && i.wake != null && !textIsWake) {
         meta.push(wakeText(i.wake, i.now));
     }
     if ((a.baseline ?? 0) > 0) {
@@ -339,34 +373,6 @@ export function autonomyBand(
     const lands =
         a.landing === "branch" ? "lands on the initiative branch" : a.landing === "main" ? "lands on main" : null;
     return { ...face, lands, meta };
-}
-
-export type ChunkWorker = { text: string; tone: "live" | "muted" | "warn" };
-
-// Run.Status as the stage a chunk row names; a run in no listed status shows its id alone
-const RUN_STAGE: Record<string, string> = {
-    planning: "planning",
-    "awaiting-review": "reviewing",
-    executing: "building",
-    blocked: "blocked",
-};
-const STATUS_PREFIX = "status: ";
-
-// each live run's stage, read from the briefing's active work (pkg/jarvisstate writes "status: <Run.Status>")
-export function runStages(state: WorkState | undefined): Map<string, string> {
-    const out = new Map<string, string>();
-    for (const p of state?.projects ?? []) {
-        for (const a of p.active ?? []) {
-            if (a.kind !== "run" || a.navtarget == null || !a.detail?.startsWith(STATUS_PREFIX)) {
-                continue;
-            }
-            const stage = RUN_STAGE[a.detail.slice(STATUS_PREFIX.length)];
-            if (stage != null) {
-                out.set(a.navtarget, stage);
-            }
-        }
-    }
-    return out;
 }
 
 // the newest ts of each chunk's event of one kind, by the label it carried then
@@ -388,59 +394,6 @@ export function addedChunks(e: Effort): Set<string> {
     }
     const added = eventTs(e, "chunk-added");
     return new Set((e.chunks ?? []).filter((c) => (added.get(c.label) ?? 0) > handoff).map((c) => c.label));
-}
-
-// who works each chunk of an autonomous initiative: its newest run (with the live run's stage) or worker, its
-// owner (the conductor names a fork there), "added <time>" for one added after hand-off, "kickoff" for one done
-// before it. A chunk with none of these is absent; the map is empty outside the mode.
-export function chunkWorkers(e: Effort, stages: Map<string, string>, now: number): Map<string, ChunkWorker> {
-    const out = new Map<string, ChunkWorker>();
-    const a = e.autonomy;
-    if (a == null) {
-        return out;
-    }
-    const handoff = a.handoffts ?? 0;
-    const added = eventTs(e, "chunk-added");
-    const done = eventTs(e, "chunk-done");
-    for (const c of e.chunks ?? []) {
-        const w = chunkWorker(c, { handoff, added: added.get(c.label), done: done.get(c.label), stages, now });
-        if (w != null) {
-            out.set(c.label, w);
-        }
-    }
-    return out;
-}
-
-const RUN_ID_CHARS = 8;
-const shortId = (oref: string) => oref.replace(/^[a-z]+:/, "").slice(0, RUN_ID_CHARS);
-
-function chunkWorker(
-    c: EffortChunk,
-    i: { handoff: number; added?: number; done?: number; stages: Map<string, string>; now: number }
-): ChunkWorker | null {
-    if (c.status === "blocked") {
-        return { text: "parked", tone: "warn" };
-    }
-    const ref = [...(c.workrefs ?? [])].sort((x, y) => y.ts - x.ts)[0];
-    if (ref?.kind === "run") {
-        const stage = i.stages.get(ref.oref);
-        return stage != null
-            ? { text: `run ${shortId(ref.oref)} · ${stage}`, tone: "live" }
-            : { text: `run ${shortId(ref.oref)}`, tone: "muted" };
-    }
-    if (ref != null) {
-        return { text: `worker ${shortId(ref.oref)}`, tone: c.status === "active" ? "live" : "muted" };
-    }
-    if (c.owner) {
-        return { text: c.owner, tone: "muted" };
-    }
-    if (i.handoff > 0 && (i.added ?? 0) > i.handoff) {
-        return { text: `added ${timeOf(i.added, i.now)}`, tone: "muted" };
-    }
-    if (i.handoff > 0 && c.status === "done" && i.done != null && i.done <= i.handoff) {
-        return { text: "kickoff", tone: "muted" };
-    }
-    return null;
 }
 
 // "spent so far" (decision 8): the spend of every session the usage attribution names the initiative on

@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, 
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
@@ -22,6 +22,7 @@ import {
     pickVitePort,
     prebuiltExe,
     releaseDevApp,
+    stubClaudeEnv,
     sweepStaleStores,
     tauriSourceKey,
     timingLine,
@@ -60,16 +61,23 @@ const TEST_POLL_MS = 50;
 // child, not the CLI: ~0.4 s at most beside a full local run). the kill comes well before the test's own timeout,
 // so a stall fails as one and not as a bare vitest timeout
 const NO_OUT_CHILD_MS = 60_000;
+// any other stage with a fake dev app: the fake's boot is bounded by EXITING_FAKE_BOOT_MS, and the child's own start
+// once took over 30 s under a loaded verify, so the 30 s this once had let vitest time the test out before the kill,
+// and afterEach then could not remove the dir the still-running child held. a passing child exits as its stage ends
+const STAGE_CHILD_MS = 60_000;
+// a test's timeout over its child's kill: room for the checks after the child exits, so a stall fails as a killed
+// child and not as a bare vitest timeout
+const AFTER_CHILD_MS = 30_000;
 // a stage that waits for a build slot waits out the whole other stage, so it needs two stages' time, which ran past
 // 30 s under a full vitest run on a loaded machine. a passing child exits as soon as its stage ends
 const TWO_STAGE_CHILD_MS = 60_000;
 // boot budget for a fake dev app that exits on its own: the wait ends at the fake's exit, so this only bounds a start
-// slowed by a loaded machine (3 s once ran out under a full vitest run). stays under run's 30 s default kill
+// slowed by a loaded machine (3 s once ran out under a full vitest run). stays well under STAGE_CHILD_MS
 const EXITING_FAKE_BOOT_MS = "20000";
 
 // spawn the real CLI: the engine only sees the exit code and the last stdout line. Never in this process's cwd: the
 // CLI unlinks the build junctions in its cwd, which in a run tree are the ones Setup made for the merged result's build
-function run(env, args = [], cwd, timeout = 30_000) {
+function run(env, args = [], cwd, timeout = STAGE_CHILD_MS) {
     const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), "final-verify-cwd-"));
     return new Promise((resolve) => {
         const opts = { env: { ...env, ARC_FINAL_POLL_MS: String(TEST_POLL_MS) }, cwd: cwd ?? scratch, timeout };
@@ -140,7 +148,7 @@ describe("final-verify.mjs", () => {
         expect(r.killed, `the CLI was still running after ${NO_OUT_CHILD_MS / 1000} s`).toBe(false);
         expect(r.code).toBe(EXIT_UNVERIFIED);
         expect(r.last).toBe("ARC_FINAL_OUT is not set");
-    }, NO_OUT_CHILD_MS + 30_000);
+    }, NO_OUT_CHILD_MS + AFTER_CHILD_MS);
 
     // the tree it runs in has a dist/bin junction: the CLI unlinks it there, and never touches the repo's own
     it("is unverified when the dev app never answers CDP, and stops the process it started", async () => {
@@ -175,7 +183,7 @@ describe("final-verify.mjs", () => {
         expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
         expect(existsSync(join(tree, "dist", "bin"))).toBe(false);
         expect(existsSync(join(target, "keep.txt"))).toBe(true);
-    }, 30_000);
+    }, STAGE_CHILD_MS + AFTER_CHILD_MS);
 
     // a dev app is running on the vite port most of the time here: the final one takes another port, and builds
     // and stores everything where the running one cannot see it
@@ -209,6 +217,7 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
                 [],
                 dir
             );
+            expect(r.killed, `the CLI was still running after ${STAGE_CHILD_MS / 1000} s`).toBe(false);
             expect(r.code).toBe(EXIT_UNVERIFIED);
             expect(r.last).toMatch(/^dev app exited with code 0 before answering on :\d+$/);
         } finally {
@@ -234,10 +243,11 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
         // the profile lives in the store, so dropping the store drops it
         expect(env.WEBVIEW2_USER_DATA_FOLDER).toBe(join(env.ARC_DEV_DATA_DIR, "webview2-profile"));
         expect(existsSync(join(out, "webview2-profile"))).toBe(false);
-    }, 30_000);
+    }, STAGE_CHILD_MS + AFTER_CHILD_MS);
 
-    // runs final-verify with a fake dev app that records CLAUDE_CONFIG_DIR, its store, and whether the dir existed.
-    // Each run has its own dir, LOCALAPPDATA and tree, so several can run at once
+    // runs final-verify with a fake dev app that records CLAUDE_CONFIG_DIR, its store, whether the dir existed, and the
+    // `claude` it would start when that is one in the store. Each run has its own dir, LOCALAPPDATA and tree, so several
+    // can run at once
     const claudeDirs = [];
     afterEach(() => {
         for (const d of claudeDirs.splice(0)) rmSync(d, CHILD_DIR_RM);
@@ -249,8 +259,10 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
         const fakeDev = join(dir, "fake-dev.cjs");
         writeFileSync(
             fakeDev,
-            `const fs = require("fs"), c = process.env.CLAUDE_CONFIG_DIR;
-fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, store: process.env.ARC_DEV_DATA_DIR, exists: c ? fs.existsSync(c) : false }));
+            `const fs = require("fs"), path = require("path"), c = process.env.CLAUDE_CONFIG_DIR, store = process.env.ARC_DEV_DATA_DIR;
+const claude = process.env.PATH.split(path.delimiter).map((d) => path.join(d, "claude.exe")).find((f) => fs.existsSync(f)) ?? "";
+const standIn = claude.startsWith(store) ? claude : null;
+fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, store, exists: c ? fs.existsSync(c) : false, standIn }));
 `
         );
         const r = await run(
@@ -265,6 +277,7 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
             args,
             dir
         );
+        expect(r.killed, `the CLI was still running after ${STAGE_CHILD_MS / 1000} s`).toBe(false);
         expect(r.code).toBe(EXIT_UNVERIFIED);
         return JSON.parse(readFileSync(envFile, "utf8"));
     }
@@ -281,18 +294,42 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
         ]);
         expect(isolated.dir).toBe(join(isolated.store, "claude"));
         expect(isolated.exists).toBe(true);
+        expect(isolated.standIn).toBeNull();
         expect(passed.dir).toBe(callerDir);
         expect(unset.dir).toBeNull();
-    }, 30_000);
+    }, STAGE_CHILD_MS + AFTER_CHILD_MS);
 });
 
 describe("parseFinalArgs", () => {
-    it("strips --isolate-claude-config from the scenarios wherever it sits", () => {
-        expect(parseFinalArgs(["a", "--isolate-claude-config", "b"])).toEqual({ scenarios: ["a", "b"], isolateClaudeConfig: true });
+    it.each([
+        ["no flag", ["a", "b"], { isolateClaudeConfig: false, stubClaude: false }],
+        ["--isolate-claude-config between names", ["a", "--isolate-claude-config", "b"], { isolateClaudeConfig: true, stubClaude: false }],
+        ["--stub-claude, which isolates too", ["a", "b", "--stub-claude"], { isolateClaudeConfig: true, stubClaude: true }],
+        ["both", ["--stub-claude", "--isolate-claude-config", "a", "b"], { isolateClaudeConfig: true, stubClaude: true }],
+    ])("passes on the scenarios alone: %s", (_what, argv, flags) => {
+        expect(parseFinalArgs(argv)).toEqual({ scenarios: ["a", "b"], ...flags });
+    });
+});
+
+// the build is handed in: the final stage itself proves that the stand-in compiles and runs
+describe("stubClaudeEnv", () => {
+    const store = join(tmpdir(), "stub-store");
+    const standInDir = join(store, "stub-claude");
+    const callerPath = ["first", "second"].join(delimiter);
+
+    it.each(["Path", "PATH"])("puts the stand-in built in the store first on the app's one %s", (name) => {
+        const caller = { HOME: "home", [name]: callerPath };
+        const built = [];
+        const app = { ...caller, ...stubClaudeEnv(store, caller, (exe) => built.push(exe)) };
+        expect(app).toEqual({ HOME: "home", [name]: [standInDir, callerPath].join(delimiter) });
+        expect(built).toEqual([join(standInDir, "claude.exe")]);
     });
 
-    it("passes every scenario on when the flag is absent", () => {
-        expect(parseFinalArgs(["a", "b"])).toEqual({ scenarios: ["a", "b"], isolateClaudeConfig: false });
+    it("throws when the build fails, so the app never starts on the real claude", () => {
+        const build = () => {
+            throw new Error("go build failed");
+        };
+        expect(() => stubClaudeEnv(store, { PATH: callerPath }, build)).toThrow("go build failed");
     });
 });
 
@@ -388,7 +425,7 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
             expect(dirname(env.ARC_VITE_CACHE_DIR)).toBe(base);
             expect(env.ARC_VITE_CACHE_DIR).not.toContain("node_modules");
         }
-    }, TWO_STAGE_CHILD_MS + 30_000);
+    }, TWO_STAGE_CHILD_MS + AFTER_CHILD_MS);
 
     it("runs two final stages one after the other when one slot is free", async () => {
         const base = makeBase();
@@ -400,7 +437,7 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
         } finally {
             await Promise.all(held.map(close));
         }
-    }, TWO_STAGE_CHILD_MS + 30_000);
+    }, TWO_STAGE_CHILD_MS + AFTER_CHILD_MS);
 
     it("is unverified when other final stages keep every slot past the wait", async () => {
         const base = makeBase();
@@ -408,13 +445,14 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
         try {
             expect(await acquireBuildSlot(base, 0)).toBeNull();
             const r = await run({ ...fakeDevEnv("out", join(dir, "dev.log"), 0), ARC_FINAL_LOCK_WAIT_MS: "500" }, [], dir);
+            expect(r.killed, `the CLI was still running after ${STAGE_CHILD_MS / 1000} s`).toBe(false);
             expect(r.code).toBe(EXIT_UNVERIFIED);
             expect(r.last).toBe("other final stages held every build slot for 1s");
             expect(existsSync(join(dir, "dev.log"))).toBe(false);
         } finally {
             await Promise.all(held.map(close));
         }
-    }, 30_000);
+    }, STAGE_CHILD_MS + AFTER_CHILD_MS);
 
     // its scenarios write the tree's cockpit fixture and cdp-shots: a second stage there deleted the first's fixture
     it("is unverified while another stage runs in the same tree, and starts no dev app", async () => {
@@ -424,13 +462,14 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
         const held = await acquireTreeLock(base, tree);
         try {
             const r = await run(fakeDevEnv("out", join(dir, "dev.log"), 0), [], tree);
+            expect(r.killed, `the CLI was still running after ${STAGE_CHILD_MS / 1000} s`).toBe(false);
             expect(r.code).toBe(EXIT_UNVERIFIED);
             expect(r.last).toBe(`another final-verify is running in ${tree}; run one at a time per tree`);
             expect(existsSync(join(dir, "dev.log"))).toBe(false);
         } finally {
             await close(held);
         }
-    }, 30_000);
+    }, STAGE_CHILD_MS + AFTER_CHILD_MS);
 
     it("is free once the stage holding it is killed", async () => {
         const base = makeBase();

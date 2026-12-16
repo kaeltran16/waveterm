@@ -231,7 +231,7 @@ describe("pauseEntry", () => {
     it.each(["kickoff", "auto", "paused", "usage", "checkin", "stopped", "review"])(
         "offers what the band offers in %s",
         (state) => {
-            const band = autonomyBand({ state }, { finishing: [], wake: null, total: 1, spent: null, now: 0 });
+            const band = autonomyBand({ state }, { waits: [], wake: null, total: 1, spent: null, now: 0 });
             const control = band.controls.find((c) => c.kind === "pause" || c.kind === "resume");
             expect(pauseEntry(effort("active", state))?.label).toBe(control?.label);
         }

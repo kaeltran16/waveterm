@@ -46,18 +46,18 @@ func WorkerStandingByNotice(workerName, workerTabId string, said []string) strin
 func workerLine(workerName, workerTabId string, said []string, body string) string {
 	line := fmt.Sprintf("%s%s\" (tab %s), your worker from wsh agents start. Not typed by the user.] "+body,
 		envelopePrefix, workerName, workerTabId, workerTabId)
-	if words := quotable(said); words != "" {
+	if words := Quotable(said...); words != "" {
 		line += fmt.Sprintf(" (meanwhile the user told it: \"%s\")", words)
 	}
 	return line
 }
 
-// maxSaidLen caps the user's words in a notice, in runes; the worker's transcript holds the rest.
+// maxSaidLen caps the user's words in a line Arc sends an agent, in runes; the worker's transcript holds the rest.
 const maxSaidLen = 1000
 
-// quotable is the user's messages as one line that fits inside double quotes. A double quote becomes a single one, so
+// Quotable is the user's messages as one line that fits inside double quotes. A double quote becomes a single one, so
 // words that quote a notice cannot be read as the line's own sender.
-func quotable(said []string) string {
+func Quotable(said ...string) string {
 	var msgs []string
 	for _, text := range said {
 		if text = strings.Join(strings.Fields(text), " "); text != "" {

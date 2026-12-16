@@ -4,8 +4,11 @@
 package conductor
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,10 +16,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -36,6 +41,47 @@ func seedTab(t *testing.T, meta waveobj.MetaMapType) (tabId, blockORef string) {
 		t.Fatal(err)
 	}
 	return tabId, "block:" + blockId
+}
+
+// seedWorkspace is a workspace holding tabIds.
+func seedWorkspace(t *testing.T, tabIds ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.TabIds = append(ws.TabIds, tabIds...)
+	if err := wstore.DBUpdate(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	return ws.OID
+}
+
+// canStart gives every project a folder, so a conductor can start; the launch registers the folder's trust under the
+// home it finds.
+func canStart(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := t.TempDir()
+	prev := projectDir
+	projectDir = func(string) string { return dir }
+	t.Cleanup(func() { projectDir = prev })
+}
+
+// runsBackgroundTask gives the conductor a transcript with a background task still running.
+func (s seeded) runsBackgroundTask(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sess.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"user","toolUseResult":{"backgroundTaskId":"bg-1"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	meta := waveobj.MetaMapType{waveobj.MetaKey_AgentTranscriptPath: path}
+	if _, err := wstore.UpdateObjectMeta(context.Background(), waveobj.MakeORef(waveobj.OType_Block, s.blockId), meta, false); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestEffortOf(t *testing.T) {
@@ -70,14 +116,18 @@ func TestStartOpensTheConductorsTabWithItsLaunchPrompt(t *testing.T) {
 		name           string
 		chunks         []waveobj.EffortChunk
 		kickoff        string   // the kickoff file, set once the kickoff handed off
-		named, unnamed []string // what the prompt names, and chunk labels it leaves out
+		state, from    string   // the initiative's state, the kickoff when empty, and the one it was paused from
+		named, unnamed []string // what the prompt names, and what it leaves out
 	}{
-		{"a fresh kickoff", nil, "", nil, nil},
+		{"a fresh kickoff", nil, "", "", "", nil, []string{stoppedRule}},
 		{"a kickoff for what is left", []waveobj.EffortChunk{
 			{Label: "tokenizer", Status: "done"}, {Label: "grammar", Status: "pending"}, {Label: "printer", Status: "blocked"},
-		}, "", []string{"grammar", "printer"}, []string{"tokenizer"}},
-		{"a conductor replacing a closed one", []waveobj.EffortChunk{{Label: "grammar", Status: "pending"}}, "/k/kickoff.md",
-			[]string{"/k/kickoff.md", effortauto.LinePrefix + "restarted"}, []string{"grammar"}},
+		}, "", "", "", []string{"grammar", "printer"}, []string{"tokenizer"}},
+		{"a conductor replacing a closed one", []waveobj.EffortChunk{{Label: "grammar", Status: "pending"}}, "/k/kickoff.md", waveobj.EffortAuto_Auto, "",
+			[]string{"/k/kickoff.md", effortauto.LinePrefix + "restarted"}, []string{"grammar", stoppedRule}},
+		{"one opened after a stop", nil, "/k/kickoff.md", waveobj.EffortAuto_Stopped, "", []string{stoppedRule}, nil},
+		// Resume starts the conductor before it leaves the pause
+		{"one a Resume to the stop opens", nil, "/k/kickoff.md", waveobj.EffortAuto_Paused, waveobj.EffortAuto_Stopped, []string{stoppedRule}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,7 +150,7 @@ func TestStartOpensTheConductorsTabWithItsLaunchPrompt(t *testing.T) {
 			}
 			oid := uuid.NewString()
 			e := &waveobj.Effort{OID: oid, Title: "Rewrite the parser", Project: "proj", Chunks: tc.chunks,
-				Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff, Goal: "parse in one pass", Kickoff: tc.kickoff}}
+				Autonomy: &waveobj.EffortAutonomy{State: cmp.Or(tc.state, waveobj.EffortAuto_Kickoff), PausedFrom: tc.from, Goal: "parse in one pass", Kickoff: tc.kickoff}}
 			if err := effortstore.Create(ctx, e); err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +189,7 @@ func TestStartOpensTheConductorsTabWithItsLaunchPrompt(t *testing.T) {
 			}
 			for _, s := range tc.unnamed {
 				if strings.Contains(prompt, s) {
-					t.Errorf("launch prompt %q names the done chunk %q", prompt, s)
+					t.Errorf("launch prompt %q names %q", prompt, s)
 				}
 			}
 		})
@@ -192,6 +242,58 @@ func TestReopenResumesTheClosedConductorsSession(t *testing.T) {
 	}
 }
 
+// the new tab has no turn's end to attach the form at, so it comes up with it
+func TestReopenDuringTheKickoffAttachesItsForm(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name, state, from string
+		files             bool // the project holds the kickoff's brainstorms
+		attached          bool
+	}{
+		{"in the kickoff", waveobj.EffortAuto_Kickoff, "", true, true},
+		{"paused from the kickoff", waveobj.EffortAuto_Paused, waveobj.EffortAuto_Kickoff, true, true},
+		{"in the kickoff with no file", waveobj.EffortAuto_Kickoff, "", false, false},
+		{"paused after the hand off", waveobj.EffortAuto_Paused, waveobj.EffortAuto_Auto, true, false},
+		{"in auto", waveobj.EffortAuto_Auto, "", true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fake(t)
+			canStart(t)
+			s := f.conductor(t, false)
+			dir := blockMeta(t, s.blockId).GetString(waveobj.MetaKey_CmdCwd, "")
+			projectDir = func(string) string { return dir }
+			if c.files {
+				ours := fmt.Sprintf(`{"kickoff":{"effort":"%s"}}`, s.oid)
+				s.writeForm(t, "older", ours, time.Hour)
+				s.writeForm(t, "newest", ours, time.Minute)
+				s.writeForm(t, "theirs", `{"kickoff":{"effort":"0b7c1f5e-0000-4000-8000-000000000000"}}`, 0)
+			}
+			if err := effortstore.Update(ctx, s.oid, func(e *waveobj.Effort) error {
+				e.Project = "proj"
+				e.Autonomy.State, e.Autonomy.PausedFrom, e.Autonomy.Session = c.state, c.from, "sess-old"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			tabId, err := Reopen(ctx, s.oid, seedWorkspace(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.edit(t, func(a *waveobj.EffortAutonomy) { a.Conductor = "tab:" + tabId })
+			s.releaseAtEnd(t)
+			want := ""
+			if c.attached {
+				want = s.formPath(t, "newest")
+			}
+			if got := attached(t, tabId); got != want {
+				t.Fatalf("the reopened tab names %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestStartRefusesWithoutAProjectFolderOrTheMode(t *testing.T) {
 	fake(t)
 	ctx := context.Background()
@@ -214,83 +316,190 @@ func TestStartRefusesWithoutAProjectFolderOrTheMode(t *testing.T) {
 	}
 }
 
+// CloseOutcome is asked just before each close: what it answers is what the close then does
 func TestClosingTheConductorsTab(t *testing.T) {
-	const atPrompt, working, stopped = "at its prompt", "working", "stopped"
+	const atPrompt, working, asking, dialog, background, stopped, cutOff = "at its prompt", "working", "asking", "at a dialog", "background task", "stopped", "cut off"
 	cases := []struct {
-		name      string
-		state     string
-		session   string
-		worker    bool // a worker of its own runs
-		replaced  bool // the initiative names a newer conductor than the closing tab
-		wantState string
-		wantOpen  bool // the initiative runs on, to open a new conductor for the next line
+		name        string
+		state       string
+		session     string
+		worker      bool   // a worker of its own runs
+		run         bool   // a run of the initiative is live
+		replaced    bool   // the initiative names a newer conductor than the closing tab
+		noWorkspace bool   // the closing tab is in no workspace
+		status      string // the initiative's own, "" for active
+		want        string
 	}{
-		{name: "mid-turn", state: waveobj.EffortAuto_Auto, session: working, wantState: waveobj.EffortAuto_Paused},
-		{name: "idle with a worker running", state: waveobj.EffortAuto_Auto, session: atPrompt, worker: true, wantState: waveobj.EffortAuto_Paused},
-		{name: "idle", state: waveobj.EffortAuto_Auto, session: atPrompt, wantState: waveobj.EffortAuto_Auto, wantOpen: true},
-		{name: "stopped by Arc", state: waveobj.EffortAuto_Auto, session: stopped, wantState: waveobj.EffortAuto_Auto, wantOpen: true},
-		{name: "idle at the usage limit", state: waveobj.EffortAuto_Usage, session: atPrompt, wantState: waveobj.EffortAuto_Usage, wantOpen: true},
-		{name: "in its kickoff", state: waveobj.EffortAuto_Kickoff, session: atPrompt, wantState: waveobj.EffortAuto_Paused},
-		{name: "waiting on the user's check-in", state: waveobj.EffortAuto_CheckIn, session: atPrompt, wantState: waveobj.EffortAuto_CheckIn},
-		{name: "done", state: waveobj.EffortAuto_Done, session: stopped, wantState: waveobj.EffortAuto_Done},
-		{name: "a stale tab of a replaced conductor", state: waveobj.EffortAuto_Auto, session: atPrompt, replaced: true, wantState: waveobj.EffortAuto_Auto},
+		{name: "idle", state: waveobj.EffortAuto_Auto, session: atPrompt, want: "runs-on"},
+		{name: "idle with a worker running", state: waveobj.EffortAuto_Auto, session: atPrompt, worker: true, want: "runs-on"},
+		{name: "idle with a run live", state: waveobj.EffortAuto_Auto, session: atPrompt, run: true, want: "runs-on"},
+		{name: "stopped by Arc", state: waveobj.EffortAuto_Auto, session: stopped, want: "runs-on"},
+		{name: "idle at the usage limit", state: waveobj.EffortAuto_Usage, session: atPrompt, worker: true, want: "runs-on"},
+		{name: "idle after a stop", state: waveobj.EffortAuto_Stopped, session: atPrompt, worker: true, want: "runs-on"},
+		{name: "mid-turn", state: waveobj.EffortAuto_Auto, session: working, want: "pauses"},
+		{name: "on its own question", state: waveobj.EffortAuto_Auto, session: asking, want: "pauses"},
+		{name: "at a permission prompt", state: waveobj.EffortAuto_Auto, session: dialog, want: "pauses"},
+		{name: "with its own background task running", state: waveobj.EffortAuto_Auto, session: background, want: "pauses"},
+		{name: "its process gone mid-turn", state: waveobj.EffortAuto_Auto, session: cutOff, want: "pauses"},
+		{name: "mid-turn at the usage limit", state: waveobj.EffortAuto_Usage, session: working, want: "pauses"},
+		{name: "mid-turn after a stop", state: waveobj.EffortAuto_Stopped, session: working, want: "pauses"},
+		{name: "idle in its kickoff", state: waveobj.EffortAuto_Kickoff, session: atPrompt, want: "pauses"},
+		{name: "mid-turn in its kickoff", state: waveobj.EffortAuto_Kickoff, session: working, want: "pauses"},
+		{name: "paused", state: waveobj.EffortAuto_Paused, session: working, want: "stays"},
+		{name: "waiting on the user's check-in", state: waveobj.EffortAuto_CheckIn, session: atPrompt, want: "stays"},
+		{name: "in review", state: waveobj.EffortAuto_Review, session: atPrompt, want: "stays"},
+		{name: "done", state: waveobj.EffortAuto_Done, session: stopped, want: "stays"},
+		{name: "a stale tab of a replaced conductor", state: waveobj.EffortAuto_Auto, session: working, replaced: true, want: "none"},
+		// nothing could open a conductor again, so it does not run on
+		{name: "idle in an unknown workspace", state: waveobj.EffortAuto_Auto, session: atPrompt, noWorkspace: true, want: "pauses"},
+		{name: "idle, the initiative archived", state: waveobj.EffortAuto_Auto, session: atPrompt, status: "archived", want: "pauses"},
+		{name: "idle at the usage limit, the initiative marked done", state: waveobj.EffortAuto_Usage, session: atPrompt, status: "done", want: "pauses"},
+		{name: "idle after a stop, the initiative marked done", state: waveobj.EffortAuto_Stopped, session: atPrompt, status: "done", want: "pauses"},
+		{name: "done, the initiative marked done", state: waveobj.EffortAuto_Done, session: atPrompt, status: "done", want: "stays"},
+		{name: "done in an unknown workspace", state: waveobj.EffortAuto_Done, session: atPrompt, noWorkspace: true, want: "stays"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := fake(t)
 			ctx := context.Background()
-			ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
-			if err != nil {
-				t.Fatal(err)
-			}
 			s := f.conductor(t, c.session != stopped)
 			switch c.session {
 			case atPrompt:
 				s.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
 			case working:
 				s.status(t, baseds.AgentState_Working, "", time.Now())
+			case asking:
+				s.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+				agentask.GlobalRegistry.Set("block:"+s.blockId, agentask.PendingAsk{AskId: "ask-1", BlockId: s.blockId})
+				t.Cleanup(func() { agentask.GlobalRegistry.Drop("block:" + s.blockId) })
+			case dialog:
+				s.status(t, baseds.AgentState_Waiting, baseds.AgentHook_Notification, time.Now())
+			case background:
+				s.runsBackgroundTask(t)
+				s.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+			case cutOff:
+				s.status(t, baseds.AgentState_Working, baseds.AgentHook_PreToolUse, time.Now())
+				f.setRunning(s.blockId, false)
 			}
 			if c.worker {
 				seedWorker(t, f, s, true)
 			}
-			ws.TabIds = append(ws.TabIds, s.tabId)
-			if err := wstore.DBUpdate(ctx, ws); err != nil {
-				t.Fatal(err)
+			if c.run {
+				seedEffortRun(t, s.oid, jarvis.RunStatus_Executing)
 			}
-			s.edit(t, func(a *waveobj.EffortAutonomy) {
-				a.State = c.state
-				if c.replaced {
-					a.Conductor = "tab:" + uuid.NewString()
+			ref, wsId := "tab:"+s.tabId, ""
+			if !c.noWorkspace {
+				wsId = seedWorkspace(t, s.tabId)
+			}
+			if c.replaced {
+				ref = "tab:" + uuid.NewString()
+			}
+			s.edit(t, func(a *waveobj.EffortAutonomy) { a.State, a.Conductor = c.state, ref })
+			if c.status != "" {
+				if err := effortstore.Update(ctx, s.oid, func(e *waveobj.Effort) error { e.Status = c.status; return nil }); err != nil {
+					t.Fatal(err)
 				}
-			})
-
-			if _, err := wcore.DeleteTab(ctx, ws.OID, s.tabId, false); err != nil {
-				t.Fatal(err)
 			}
-			e, err := effortstore.Get(ctx, s.oid)
+
+			outcome, state, err := CloseOutcome(ctx, s.tabId)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if e.Autonomy.State != c.wantState {
-				t.Fatalf("state = %s, want %s", e.Autonomy.State, c.wantState)
+			if outcome != c.want || state != map[bool]string{false: c.state, true: ""}[c.replaced] {
+				t.Fatalf("the close is said to leave it %q from state %q, want %q from %q", outcome, state, c.want, c.state)
 			}
-			if c.wantState == waveobj.EffortAuto_Paused && e.Autonomy.PausedFrom != c.state {
+			if c.noWorkspace {
+				// DeleteTab refuses a tab in no workspace; its hook is what a close runs
+				tabClosed(ctx, s.tabId)
+			} else if _, err := wcore.DeleteTab(ctx, wsId, s.tabId, false); err != nil {
+				t.Fatal(err)
+			}
+
+			e := mustGet(t, s.oid)
+			wantState := map[bool]string{false: c.state, true: waveobj.EffortAuto_Paused}[c.want == "pauses"]
+			if e.Autonomy.State != wantState {
+				t.Fatalf("state = %s, want %s", e.Autonomy.State, wantState)
+			}
+			if c.want == "pauses" && e.Autonomy.PausedFrom != c.state {
 				t.Fatalf("paused from %q, want %q", e.Autonomy.PausedFrom, c.state)
 			}
-			paused := slices.IndexFunc(e.Events, func(ev waveobj.EffortEvent) bool { return ev.Kind == "auto-paused" }) >= 0
-			if want := c.wantState == waveobj.EffortAuto_Paused; paused != want {
+			paused := slices.ContainsFunc(e.Events, func(ev waveobj.EffortEvent) bool { return ev.Kind == "auto-paused" })
+			if want := c.want == "pauses"; paused != want {
 				t.Fatalf("auto-paused recorded = %v, want %v (events %+v)", paused, want, e.Events)
 			}
-			if open := e.Autonomy.Conductor == "" && e.Autonomy.Workspace == ws.OID; open != c.wantOpen {
-				t.Fatalf("conductor %q, workspace %q: open to a new conductor = %v, want %v", e.Autonomy.Conductor, e.Autonomy.Workspace, open, c.wantOpen)
+			// empty beside a workspace is the sign of a closed tab
+			wantConductor := ""
+			if c.replaced || c.noWorkspace {
+				wantConductor = ref
 			}
-			// every close records it, telling a conductor closed here from another machine's; a stale tab's is not the initiative's
-			if want := map[bool]string{false: ws.OID, true: ""}[c.replaced]; e.Autonomy.Workspace != want {
+			if e.Autonomy.Conductor != wantConductor {
+				t.Fatalf("conductor = %q, want %q", e.Autonomy.Conductor, wantConductor)
+			}
+			if want := map[bool]string{false: wsId, true: ""}[c.replaced]; e.Autonomy.Workspace != want {
 				t.Fatalf("workspace = %q, want %q", e.Autonomy.Workspace, want)
 			}
 			// kept so the closed conductor can be reopened; a stale tab's session is not the initiative's
 			if want := map[bool]string{false: "sess-" + s.oid[:8], true: ""}[c.replaced]; e.Autonomy.Session != want {
 				t.Fatalf("session = %q, want %q", e.Autonomy.Session, want)
+			}
+		})
+	}
+}
+
+func TestALineAfterTheConductorsCloseOpensANewOne(t *testing.T) {
+	ctx := context.Background()
+	post := func(t *testing.T, s seeded) { Post(ctx, s.oid, landedLine) }
+	cases := []struct {
+		name, state string
+		then        func(t *testing.T, s seeded)
+		opens       bool
+		carries     []string
+	}{
+		{"in auto", waveobj.EffortAuto_Auto, post, true, []string{landedLine}},
+		{"stopped, for its report", waveobj.EffortAuto_Stopped, post, true, []string{landedLine, stoppedRule}},
+		{"at the usage limit", waveobj.EffortAuto_Usage, post, false, nil},
+		{"once the usage limit resets", waveobj.EffortAuto_Usage, func(t *testing.T, s seeded) {
+			post(t, s)
+			usageTick(ctx)
+		}, true, []string{landedLine, lineUsageReset}},
+		{"paused", waveobj.EffortAuto_Paused, post, false, nil},
+		{"in review", waveobj.EffortAuto_Review, post, false, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fake(t)
+			canStart(t)
+			s := f.conductor(t, true)
+			wsId := seedWorkspace(t, s.tabId)
+			if err := effortstore.Update(ctx, s.oid, func(e *waveobj.Effort) error {
+				e.Project, e.Status = "proj", effortActive
+				e.Autonomy.State = c.state
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+			seedWorker(t, f, s, true)
+			if _, err := wcore.DeleteTab(ctx, wsId, s.tabId, false); err != nil {
+				t.Fatal(err)
+			}
+
+			c.then(t, s)
+			s.releaseAtEnd(t)
+			a, prompts := mustGet(t, s.oid).Autonomy, f.startPrompts()
+			if !c.opens {
+				if len(prompts) != 0 || a.Conductor != "" || !slices.Equal(a.Pending, []string{landedLine}) {
+					t.Fatalf("started %q with conductor %q and %q owed, want nothing started and the line kept", prompts, a.Conductor, a.Pending)
+				}
+				return
+			}
+			if len(prompts) != 1 || a.Conductor == "" || a.Conductor == "tab:"+s.tabId || len(a.Pending) != 0 {
+				t.Fatalf("started %q with conductor %q and %q owed, want one new conductor and nothing owed", prompts, a.Conductor, a.Pending)
+			}
+			for _, want := range c.carries {
+				if !strings.Contains(prompts[0], want) {
+					t.Errorf("started with %q, want it to carry %q", prompts[0], want)
+				}
 			}
 		})
 	}

@@ -102,6 +102,7 @@ export const liveAgentBaseAtom: Atom<AgentVM[]> = atom((get) => {
                 brainstormJudge: row.brainstormJudge,
                 pinned: row.pinned,
                 parentTabId: row.parentTabId,
+                initiativeORef: row.initiativeORef,
                 stopped: row.stopped,
                 sessionId: status.sessionid,
             },

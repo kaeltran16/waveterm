@@ -1,5 +1,4 @@
 import { chunkCount } from "@/app/view/agents/statuswords";
-import { finishingWork, nextWake } from "./autonomymodel";
 
 export type ChunkTone = "done" | "active" | "blocked" | "deferred" | "skipped" | "pending";
 
@@ -61,11 +60,16 @@ export type EffortCardModel = {
     updatedts: number;
     // the newest note: where the initiative was left, which Work on picks up from
     lastnote?: EffortLastNote;
-    // set only while the conductor drives it, with what a pause lets finish (finishingWork)
+    // set only while the conductor drives it
     autonomy?: EffortAutonomy;
-    finishing?: string[];
     wake?: number | null; // when Arc next wakes the conductor for a chunk
 };
+
+// the next time Arc wakes the conductor for a chunk, null when none is set
+export function nextWake(chunks: { status: string; wakets?: number }[]): number | null {
+    const wakes = chunks.filter((c) => c.wakets && c.status !== "done" && c.status !== "skipped").map((c) => c.wakets!);
+    return wakes.length > 0 ? Math.min(...wakes) : null;
+}
 
 // done/(total-skipped): skips shrink the denominator so a finished-by-skipping effort still reads 100%.
 // the count line shows "x of y · n skipped" only when something was skipped; all-skipped is a corner.
@@ -113,9 +117,7 @@ export function buildEffortCard(e: EffortSummary): EffortCardModel {
         shortId: e.oref.replace(/^effort:/, "").slice(0, 8),
         chunkStages: Object.fromEntries(chunks.map((c) => [c.label, c.stage ?? ""])),
         lastnote: e.lastnote,
-        ...(e.autonomy != null
-            ? { autonomy: e.autonomy, finishing: finishingWork(chunks), wake: nextWake(chunks) }
-            : {}),
+        ...(e.autonomy != null ? { autonomy: e.autonomy, wake: nextWake(chunks) } : {}),
     };
 }
 

@@ -56,7 +56,7 @@ func CheckFixRound(g *waveobj.TaskGroup, granted string) error {
 		if failed {
 			return fmt.Errorf("no fix rounds left; put it to the human, who can grant one more: the final stage failed round %d of %d", g.Final.Round, MaxFinalRounds)
 		}
-		return fmt.Errorf("no rounds left: the final stage %s round %d of %d; add what is left as effort chunks", g.Final.State, g.Final.Round, MaxFinalRounds)
+		return fmt.Errorf("no rounds left: the final stage %s round %d of %d; list what is left in your report", g.Final.State, g.Final.Round, MaxFinalRounds)
 	}
 	return nil
 }

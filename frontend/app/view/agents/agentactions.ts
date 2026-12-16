@@ -7,10 +7,20 @@ import { modalsModel } from "@/app/store/modalmodel";
 import { WorkspaceService } from "@/app/store/services";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { gateResource } from "@/app/view/jarvis/autonomymodel";
+import { nextWake } from "@/app/view/jarvis/effortmodel";
+import { initiativeWaitsAtom } from "@/app/view/jarvis/initiativewaitsstore";
 import { fireAndForget, stringToBase64 } from "@/util/util";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
-import { closeSessionCopy, finishedWorkOf, type FinishedWork } from "./closesession";
+import {
+    closeConductorCopy,
+    closeSessionCopy,
+    conductsNothing,
+    finishedWorkOf,
+    type CloseCheck,
+    type FinishedWork,
+} from "./closesession";
 import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
 import { cancelRun } from "./runactions";
@@ -78,29 +88,92 @@ function closeConductor(workspaceId: string, conductorId: string, finished: Fini
     });
 }
 
+type ClosingSession = Pick<AgentVM, "id" | "name" | "kind">;
+
+// the conductors whose close the server is being asked about, so a second press opens no second dialog
+const closeChecks = new Set<string>();
+
+// Asks the server what closing the conductor does to its initiative: it alone knows whether the conductor is at rest.
+async function withCloseCheck(tabId: string, then: (check: CloseCheck) => void): Promise<void> {
+    if (closeChecks.has(tabId)) {
+        return;
+    }
+    closeChecks.add(tabId);
+    let check: CloseCheck;
+    try {
+        check = await RpcApi.ConductorCloseCheckCommand(TabRpcClient, { tabid: tabId });
+    } catch (e) {
+        check = { error: e instanceof Error ? e.message : String(e) };
+    } finally {
+        closeChecks.delete(tabId);
+    }
+    then(check);
+}
+
+// The conductor can start a turn while its dialog is open, so a confirm asks again, and an answer other than the one
+// shown brings the dialog back with it. A dialog that could not tell closes: the user chose it knowing that.
+function askCloseConductor(
+    workspaceId: string,
+    vm: ClosingSession,
+    model: AgentsViewModel,
+    effort: EffortSummary,
+    check: CloseCheck
+): void {
+    const oid = bareEffortId(effort.oref);
+    const finished = finishedWorkOf(globalStore.get(model.lineageAtom), globalStore.get(model.agentsAtom), vm.id, oid);
+    const copy = closeConductorCopy(vm.name, {
+        check,
+        finished,
+        gate: gateResource(effort.autonomy),
+        waits: globalStore.get(initiativeWaitsAtom(model, oid, effort.autonomy?.conductor)),
+        wake: nextWake(effort.chunks ?? []),
+        now: Date.now(),
+    });
+    const confirm = () => {
+        if (conductsNothing(check)) {
+            closeTabs(workspaceId, [vm.id]);
+            return;
+        }
+        if ("error" in check) {
+            closeConductor(workspaceId, vm.id, finished);
+            return;
+        }
+        fireAndForget(() =>
+            withCloseCheck(vm.id, (now) => {
+                if ("outcome" in now && now.outcome === check.outcome) {
+                    closeConductor(workspaceId, vm.id, finished);
+                    return;
+                }
+                const latest = globalStore.get(conductorsAtom)[vm.id] ?? effort;
+                askCloseConductor(workspaceId, vm, model, latest, now);
+            })
+        );
+    };
+    modalsModel.pushModal("ConfirmModal", { ...copy, destructive: true, onConfirm: confirm });
+}
+
 // Close a whole session (its id is the tabId). Shows the same confirm modal as the header Close
 // button, then CloseTab -> wcore.DeleteTab tears down the block and reassigns the active tab.
 // Takes the VM rather than loose id/name strings so the prompt can never name one session while
 // closing another — and so a plain terminal, which has no agent to stop, gets its own wording.
 // Given the model, a lead whose run still holds other tabs is offered its whole run: closing the lead
 // alone leaves those tabs under a lead-less run row, which read as a close that did nothing. A finished run's
-// last open lead says that closing it closes the run. A conductor takes its finished runs and workers with it.
-export function confirmCloseSession(
-    vm: Pick<AgentVM, "id" | "name" | "kind">,
-    model?: Pick<AgentsViewModel, "lineageAtom" | "agentsAtom">
-) {
+// last open lead says that closing it closes the run. A conductor takes its finished runs and workers with it, and its
+// dialog opens once the server has said what the close does to the initiative.
+export function confirmCloseSession(vm: ClosingSession, model?: AgentsViewModel) {
     const ws = globalStore.get(atoms.workspace);
     if (ws?.oid == null) {
+        return;
+    }
+    const effort = model ? globalStore.get(conductorsAtom)[vm.id] : undefined;
+    if (effort) {
+        fireAndForget(() => withCloseCheck(vm.id, (check) => askCloseConductor(ws.oid, vm, model, effort, check)));
         return;
     }
     const lineage = model ? globalStore.get(model.lineageAtom) : undefined;
     const role = lineage?.roles[vm.id];
     const run = role?.kind === "lead" ? lineage.runs[role.runId] : undefined;
     const runTabIds = run ? leadRunTabIds(lineage, globalStore.get(model.agentsAtom), vm.id) : undefined;
-    const effort = model ? globalStore.get(conductorsAtom)[vm.id] : undefined;
-    const finished = effort
-        ? finishedWorkOf(lineage, globalStore.get(model.agentsAtom), vm.id, bareEffortId(effort.oref))
-        : undefined;
     const copy = closeSessionCopy({
         isLead: run != null,
         runFinished: run != null && runFinished(run),
@@ -109,7 +182,6 @@ export function confirmCloseSession(
         runTitle: run?.title ?? "",
         name: vm.name,
         isTerminal: vm.kind === "terminal",
-        finished,
     });
     if (run && runTabIds) {
         modalsModel.pushModal("ConfirmModal", {
@@ -124,7 +196,7 @@ export function confirmCloseSession(
     modalsModel.pushModal("ConfirmModal", {
         ...copy,
         destructive: true,
-        onConfirm: () => (finished ? closeConductor(ws.oid, vm.id, finished) : closeTabs(ws.oid, [vm.id])),
+        onConfirm: () => closeTabs(ws.oid, [vm.id]),
     });
 }
 

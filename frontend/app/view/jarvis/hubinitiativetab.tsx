@@ -25,9 +25,10 @@ import { effortOps, moveToProjectItems, mutationRunner, type MutationDeps } from
 import { showInitiativeMenu } from "./briefprimitives";
 import { SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
+import { UnblockField, useUnblock } from "./chunkunblock";
 import { EffortCreateForm } from "./effortcreateform";
 import * as effortstore from "./effortstore";
-import { effortDetailAtom, loadEffortDetail, setChunkStatus } from "./effortstore";
+import { effortDetailAtom, loadEffortDetail } from "./effortstore";
 import { HubPlanView } from "./hubplanview";
 import { PinnedLines, TimelineFeed, useHubTimeline, type TimelineActions } from "./hubtimeline";
 import { workOnInitiative } from "./initiativeworkaction";
@@ -44,8 +45,6 @@ type View = NonNullable<InitiativeTab["view"]>;
 
 const INSTANT: Transition = { duration: 0 };
 const PAUSED = "paused";
-const BLOCKED = "blocked";
-const PENDING = "pending";
 const ARCHIVED = "archived";
 const EFFORT_PREFIX = "effort:";
 
@@ -122,7 +121,7 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
                 ) : null}
                 {/* keyed, so another initiative's bar neither fades into this one nor shares its pressed Merge */}
                 <KeptBranch key={effort.oid} effort={effort} />
-                {conducted ? <ParkedCards oref={oref} cards={o.cards} /> : null}
+                {conducted ? <ParkedCards effort={effort} cards={o.cards} /> : null}
                 <PinnedLines pinned={timeline.pinned} now={now} actions={actions} />
                 <ViewSwitch
                     effortId={effort.oid}
@@ -377,20 +376,11 @@ function JiraPosted({ lastPost }: { lastPost: EffortJiraPost | undefined }) {
     );
 }
 
-// Unblock sets the chunk back to pending with the in-place plan's write and Undo (briefmutations.ts onSetStatus)
-function unblock(oref: string, label: string) {
-    setChunkStatus(oref, label, PENDING).then(
-        () =>
-            briefUndo.notify(`Marked “${label}” ${PENDING}`, () =>
-                setChunkStatus(oref, label, BLOCKED).catch((e) => briefUndo.error(message(e)))
-            ),
-        (e) => briefUndo.error(`Unblock · ${message(e)}`)
-    );
-}
+type Parked = Extract<WaitCard, { kind: "parked" }>;
 
 // the chunks the conductor parked, as amber cards; one unblocked leaves and the rest close up (moments 1, 2)
-function ParkedCards({ oref, cards }: { oref: string; cards: WaitCard[] }) {
-    const parked = cards.filter((c): c is Extract<WaitCard, { kind: "parked" }> => c.kind === "parked");
+function ParkedCards({ effort, cards }: { effort: Effort; cards: WaitCard[] }) {
+    const parked = cards.filter((c): c is Parked => c.kind === "parked");
     if (parked.length === 0) {
         return null;
     }
@@ -406,31 +396,40 @@ function ParkedCards({ oref, cards }: { oref: string; cards: WaitCard[] }) {
                         animate="animate"
                         exit="exit"
                     >
-                        <div
-                            data-hub-initiative-parked={c.n}
-                            title={c.text || undefined}
-                            className="flex min-w-0 items-center gap-[9px] rounded-[9px] border border-edge-mid bg-warning/12 px-3 py-[9px]"
-                        >
-                            <span className="h-[7px] w-[7px] flex-none rounded-full bg-warning" />
-                            <span className="flex-none font-mono text-[10.5px] font-semibold text-warning-soft">
-                                parked
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-hi">
-                                #{c.n} {c.chunk}
-                            </span>
-                            <button
-                                type="button"
-                                data-hub-initiative-unblock
-                                title="Unblock: the conductor picks it up again"
-                                onClick={() => unblock(oref, c.chunk)}
-                                className={cn(SMALL_BTN, "flex-none")}
-                            >
-                                Unblock
-                            </button>
-                        </div>
+                        <ParkedCard effort={effort} card={c} />
                     </motion.div>
                 ))}
             </AnimatePresence>
+        </div>
+    );
+}
+
+function ParkedCard({ effort, card }: { effort: Effort; card: Parked }) {
+    const unblock = useUnblock(effort.oid, card.chunk);
+    return (
+        <div
+            data-hub-initiative-parked={card.n}
+            className="rounded-[9px] border border-edge-mid bg-warning/12 px-3 py-[9px]"
+        >
+            <div title={card.text || undefined} className="flex min-w-0 items-center gap-[9px]">
+                <span className="h-[7px] w-[7px] flex-none rounded-full bg-warning" />
+                <span className="flex-none font-mono text-[10.5px] font-semibold text-warning-soft">parked</span>
+                <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-hi">
+                    #{card.n} {card.chunk}
+                </span>
+                {unblock.open ? null : (
+                    <button
+                        type="button"
+                        data-hub-initiative-unblock
+                        title="Unblock: answer it, and the conductor picks it up again"
+                        onClick={unblock.start}
+                        className={cn(SMALL_BTN, "flex-none")}
+                    >
+                        Unblock
+                    </button>
+                )}
+            </div>
+            <UnblockField effort={effort} label={card.chunk} needs undo={briefUndo} />
         </div>
     );
 }

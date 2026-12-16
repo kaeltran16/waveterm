@@ -49,13 +49,16 @@ func tabOpCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 // from reading that it has none to recording the new one.
 var startLock sync.Mutex
 
-// branchOps names what is changing an initiative's branch, by its oid: a hand off or a merge. A merge runs for
-// minutes and ends by removing the tree a hand off in between would have given a new conductor.
+// branchOps names what is changing an initiative's branch or ending its work, by its oid: a hand off, a Continue, a
+// finish or a merge. A merge runs for minutes and ends by removing the tree a hand off or a Continue in between would
+// have given a conductor; a finish in the middle of a Continue would end what the user just continued.
 var branchOps sync.Map
 
 const (
-	branchOp_Handoff = "a hand off of the initiative is running"
-	branchOp_Merge   = "the initiative's branch is being merged"
+	branchOp_Handoff  = "a hand off of the initiative is running"
+	branchOp_Continue = "the user is continuing the initiative"
+	branchOp_Finish   = "the initiative's report is being filed"
+	branchOp_Merge    = "the initiative's branch is being merged"
 )
 
 // claimBranch takes the initiative's branch for op, or refuses with the op that has it. It never waits.
@@ -90,18 +93,25 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 		return leaveAutonomy(ctx, data.EffortOID)
 	case effortauto.Action_Reopen:
 		return reopenAutonomy(ctx, data.EffortOID, data.WorkspaceId)
+	case effortauto.Action_Continue:
+		return continueAutonomy(ctx, data)
 	}
-	return actOnAutonomy(ctx, data.EffortOID, data.Action, func(context.Context) (string, error) {
-		if data.WorkspaceId == "" {
-			return "", fmt.Errorf("EC-AUTO-WORKSPACE: the initiative's conductor tab was closed; workspaceid is required to start a new one")
-		}
-		return data.WorkspaceId, nil
-	})
+	return actOnAutonomy(ctx, data.EffortOID, data.Action, effortauto.Facts{}, pressedWorkspace(data), nil)
 }
 
-// actOnAutonomy applies a user's action. One that owes a conductor whose tab was closed a line first starts a new
-// conductor in workspace, which receives that line and every one owed meanwhile.
-func actOnAutonomy(ctx context.Context, oid, action string, workspace func(context.Context) (string, error)) (*wshrpc.CommandEffortMutateRtnData, error) {
+// pressedWorkspace is the workspace of the window the action was pressed in.
+func pressedWorkspace(data wshrpc.CommandEffortAutoData) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) {
+		if data.WorkspaceId == "" {
+			return "", fmt.Errorf("EC-AUTO-WORKSPACE: the initiative's conductor tab was closed; workspaceid is required to open one")
+		}
+		return data.WorkspaceId, nil
+	}
+}
+
+// actOnAutonomy applies a user's action as applyAutonomy does. One that owes a conductor whose tab was closed a line
+// first opens a conductor in workspace, which receives that line and every one owed meanwhile.
+func actOnAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, workspace func(context.Context) (string, error), then func(*waveobj.Effort) error) (*wshrpc.CommandEffortMutateRtnData, error) {
 	e, err := effortstore.Get(ctx, oid)
 	if err == nil && conductorClosed(ctx, e) {
 		startLock.Lock()
@@ -113,11 +123,11 @@ func actOnAutonomy(ctx context.Context, oid, action string, workspace func(conte
 		return nil, goneAsState(err)
 	}
 	if !conductorClosed(ctx, e) {
-		return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, nil)
+		return applyAutonomy(ctx, e.OID, action, f, then)
 	}
-	line, err := effortauto.Apply(e.Autonomy.Clone(), action, effortauto.Facts{Chunks: len(e.Chunks), Now: time.Now().UnixMilli()})
+	line, err := effortauto.Apply(e.Autonomy.Clone(), action, f)
 	if err != nil || line == "" {
-		return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, nil)
+		return applyAutonomy(ctx, e.OID, action, f, then)
 	}
 	workspaceId, err := workspace(ctx)
 	if err != nil {
@@ -125,16 +135,19 @@ func actOnAutonomy(ctx context.Context, oid, action string, workspace func(conte
 	}
 	ctx, cancel := tabOpCtx(ctx)
 	defer cancel()
-	tabId, err := startConductor(ctx, e.OID, workspaceId, e.Autonomy.Harness, "")
+	tabId, err := openForAction(ctx, e, action, workspaceId)
 	if err != nil {
-		return nil, fmt.Errorf("starting a new conductor: %w", err)
+		return nil, err
 	}
-	rtn, err := applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, func(s *waveobj.Effort) error {
+	rtn, err := applyAutonomy(ctx, e.OID, action, f, func(s *waveobj.Effort) error {
 		// a line owed meanwhile may have opened a replacement (replaceLocked does not take startLock)
 		if s.Autonomy.Conductor != e.Autonomy.Conductor {
 			return fmt.Errorf("%w: the initiative got another conductor while this one started (tab %s)", effortauto.ErrState, tabId)
 		}
 		s.Autonomy.Conductor, s.Autonomy.Workspace = waveobj.MakeORef(waveobj.OType_Tab, tabId).String(), workspaceId
+		if then != nil {
+			return then(s)
+		}
 		return nil
 	})
 	if err != nil {
@@ -145,6 +158,23 @@ func actOnAutonomy(ctx context.Context, oid, action string, workspace func(conte
 		return nil, err
 	}
 	return rtn, nil
+}
+
+// openForAction opens the conductor an action on an initiative with a closed one needs: a new one, or on a Resume to
+// the kickoff the closed one, since the talk is in its session.
+func openForAction(ctx context.Context, e *waveobj.Effort, action, workspaceId string) (string, error) {
+	if action == effortauto.Action_Resume && e.Autonomy.PausedFrom == waveobj.EffortAuto_Kickoff && e.Autonomy.Session != "" {
+		tabId, err := reopenConductor(ctx, e.OID, workspaceId)
+		if err != nil {
+			return "", fmt.Errorf("reopening the conductor: %w", err)
+		}
+		return tabId, nil
+	}
+	tabId, err := startConductor(ctx, e.OID, workspaceId, e.Autonomy.Harness, "")
+	if err != nil {
+		return "", fmt.Errorf("starting a new conductor: %w", err)
+	}
+	return tabId, nil
 }
 
 // reopenAutonomy gives an initiative whose conductor's tab was closed that conductor back: a tab in workspaceId resuming
@@ -288,8 +318,8 @@ func launchConductor(ctx context.Context, oid, workspaceId string) (*wshrpc.Comm
 		return nil, fmt.Errorf("%w: the initiative left the mode before its conductor started", effortauto.ErrState)
 	}
 	// a Pause then Resume that got the lock first started it. One closed since was closed by the user, whose Resume
-	// starts the next.
-	if e.Autonomy.Conductor != "" {
+	// starts the next; its close cleared the tab and kept the workspace.
+	if e.Autonomy.Conductor != "" || e.Autonomy.Workspace != "" {
 		return &wshrpc.CommandEffortMutateRtnData{Effort: e}, nil
 	}
 	ctx, cancel := tabOpCtx(ctx)
@@ -377,11 +407,65 @@ func handoffAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*w
 	return rtn, nil
 }
 
+// continueAutonomy takes a stopped or finished initiative up again, with no kickoff: on the branch landing it first
+// takes its branch up, or makes it again when a merge removed it.
+func continueAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	release, err := claimBranch(data.EffortOID, branchOp_Continue)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	e, err := effortstore.Get(ctx, data.EffortOID)
+	if err != nil {
+		return nil, goneAsState(err)
+	}
+	facts := effortauto.Facts{Next: data.Next}
+	if err := checkAutonomy(e, effortauto.Action_Continue, facts); err != nil {
+		return nil, err
+	}
+	if conductor.Elsewhere(ctx, e.Autonomy) {
+		return nil, fmt.Errorf("EC-AUTO-CONTINUE: the conductor runs on another machine; continue it there")
+	}
+	// a checkout cut off by the request's budget would leave a branch its undo has no time to remove
+	ctx, cancel := tabOpCtx(ctx)
+	defer cancel()
+	var project, branch, tree string
+	var created bool
+	if e.Autonomy.Landing == effortauto.Landing_Branch {
+		if project, err = initiativeProjectPath(e.Project); err != nil {
+			return nil, err
+		}
+		if branch, tree, created, err = effortauto.CreateBranch(ctx, project, e.OID); err != nil {
+			return nil, err
+		}
+	}
+	rtn, err := actOnAutonomy(ctx, e.OID, effortauto.Action_Continue, facts, pressedWorkspace(data), func(s *waveobj.Effort) error {
+		s.Autonomy.Branch, s.Autonomy.Worktree = branch, tree
+		if s.Status == "active" {
+			return nil
+		}
+		return jarvis.ApplyEffortOps(s, []wshrpc.EffortOp{{Op: "setStatus", Status: "active"}}, "continued", time.Now().UnixMilli())
+	})
+	if err != nil && created {
+		undoCtx, cancel := tabOpCtx(ctx)
+		defer cancel()
+		if rerr := effortauto.RemoveBranch(undoCtx, project, e.OID); rerr != nil {
+			log.Printf("effort %s: removing the branch of a continue that failed: %v", e.OID, rerr)
+		}
+	}
+	return rtn, err
+}
+
 // finishAutonomy takes the conductor's final report: review on the branch landing, done on main.
 func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
 	if data.Report == "" || strings.TrimSpace(data.Summary) == "" {
 		return nil, fmt.Errorf("EC-AUTO-FINISH: finish needs the report file and a summary line")
 	}
+	release, err := claimBranch(data.EffortOID, branchOp_Finish)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	e, err := effortstore.Get(ctx, data.EffortOID)
 	if err != nil {
 		return nil, err

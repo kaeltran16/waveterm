@@ -179,6 +179,46 @@ func TestEffortMergeSettlesAfterMakeManual(t *testing.T) {
 	}
 }
 
+// a merge ends by removing the branch a Continue takes up, so each is refused while the other runs
+func TestAContinueAndAMergeExcludeEachOther(t *testing.T) {
+	ctx := context.Background()
+	stubConductor(t, nil)
+	projectDir, git := newLandingRepo(t)
+	old := initiativeProjectPath
+	t.Cleanup(func() { initiativeProjectPath = old })
+	initiativeProjectPath = func(string) (string, error) { return projectDir, nil }
+	oid, calls := mergeInitiative(t, waveobj.EffortAuto_Review, &waveobj.RunLand{State: orchestrate.LandState_Held, Reason: "dirty"})
+	cont := func() error {
+		return autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: oid, Action: effortauto.Action_Continue, WorkspaceId: "ws-1"})
+	}
+	merge := func() error {
+		_, err := (&WshServer{}).EffortMergeCommand(ctx, wshrpc.CommandEffortMergeData{EffortOID: oid})
+		return err
+	}
+	var during error
+	land := landInitiative
+	landInitiative = func(ctx context.Context, title, branch string, project func() (string, error), save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
+		during = cont()
+		return land(ctx, title, branch, project, save)
+	}
+	mustAct(t, merge())
+	if during == nil || !strings.Contains(during.Error(), "EC-AUTO-BUSY") || !strings.Contains(during.Error(), "merge") {
+		t.Fatalf("a continue during the merge: err = %v, want a refusal naming the merge", during)
+	}
+	if a := mustEffort(t, oid).Autonomy; a.State != waveobj.EffortAuto_Review || git("branch", "--list", "wave/*") != "" {
+		t.Fatalf("the refused continue left %+v, or made a branch", a)
+	}
+
+	initiativeProjectPath = func(string) (string, error) {
+		during = merge()
+		return projectDir, nil
+	}
+	mustAct(t, cont())
+	if during == nil || !strings.Contains(during.Error(), "EC-AUTO-BUSY") || *calls != 1 {
+		t.Fatalf("a merge during the continue: err = %v after %d lands, want it refused", during, *calls)
+	}
+}
+
 func TestEffortMergeRefusesAManualInitiativeWithNoKeptBranch(t *testing.T) {
 	ctx := context.Background()
 	oid, calls := mergeInitiative(t, waveobj.EffortAuto_Review, &waveobj.RunLand{State: orchestrate.LandState_Landed})

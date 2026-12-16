@@ -8,12 +8,13 @@
 // surface the openers land on reads a real range.
 //
 // Steps: 1-5 main, 6-9 branch, 10 hub, 11 initiative tab, 12 main with no commits recorded, 13 a branch stopped before
-// anything was built, 14 a branch stopped with two chunks open.
+// anything was built, 14 a branch stopped with two chunks open, 15 Continue from the footer.
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, pinDefaultView, restoreDefaultView, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { answerAuto, releaseRpc, REPLY_LIB, takeAuto } from "./scenarios-shared.mjs";
 
 const NAME = "conductor-report";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -37,6 +38,8 @@ const REPORT_PATH = join(REPO, "docs", "superpowers", "plans", "2026-12-08-condu
 const MAIN_SUMMARY = "Open-issues sections 1 and 2 are clear.";
 const BRANCH_SUMMARY = "Verify and Final wall time dropped, with no production code.";
 const HELD_REASON = "main has uncommitted changes";
+const NEXT = "Cut the vitest slice too.";
+const REFUSED = "EC-AUTO-BUSY: the initiative's branch is being merged; try again once it ends";
 const MAP_FAILURE = "git diff main...wave/init-dc4f8b66: exit status 128";
 const NO_RANGE_TITLE = "No commits recorded for this landing";
 const QUESTIONS = [
@@ -912,6 +915,56 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                 return [ok, left];
             });
 
+            await step("15. branch: Continue in the footer of a stopped initiative's report opens the field, a refused one shows the reason and keeps the line, and the next sends it: the report leaves for the Conductor tab's status, and nothing says Stopped", async () => {
+                await seedDetail(h, branchEffort(f, now, { stoppedts: now - 10 * MIN }));
+                await waitRead(h, `(o) => o.inConductorTab && o.questions.some((x) => x.answer === "Stopped")`);
+                await answerAuto(h, { refuse: [REFUSED] });
+                const lib = `${REPLY_LIB} const foot = () => document.querySelector('${AGENT_PANE} [data-report-footer]');
+                    const look = () => ({ ...readReply(foot()), continues: foot()?.querySelector("[data-report-continue]") != null });`;
+                const opened = await agentPage(
+                    h,
+                    `${lib} foot().querySelector("[data-report-continue]").click();
+                    await until(() => look().focused, ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return look();`
+                );
+                await h.shot(SHOT(15, "continue-open"));
+                const refused = await agentPage(
+                    h,
+                    `${lib} typeReply(foot(), ${JSON.stringify(NEXT)}); await nap(50); pressReply(foot(), "Enter");
+                    await until(() => look().error !== "", ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return look();`
+                );
+                await h.shot(SHOT(15, "continue-refused"));
+                const left = await agentPage(
+                    h,
+                    `${lib} foot().querySelector("[data-reply-send]").click();
+                    const pane = () => document.querySelector(${JSON.stringify(AGENT_PANE)});
+                    await until(() => pane().querySelector("[data-conductor-report]") == null && pane().querySelector("[data-conductor-line]") != null, ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return { report: pane().querySelector("[data-conductor-report], [data-overview-report]") != null, badge: flat(pane().querySelector("[data-conductor-badge]")), text: flat(pane()) };`
+                );
+                await h.shot(SHOT(15, "continued"));
+                const sent = await takeAuto(h);
+                await releaseRpc(h, "EffortAutoCommand");
+                await seedDetail(h, branchEffort(f, now));
+                const ask = { effortoid: f.branch.id, action: "continue", next: NEXT, inWorkspace: true };
+                const ok =
+                    opened.focused &&
+                    opened.inside &&
+                    opened.send === "Continue" &&
+                    !opened.continues &&
+                    refused.text === NEXT &&
+                    refused.error === REFUSED &&
+                    refused.focused &&
+                    !left.report &&
+                    left.badge === "auto" &&
+                    !/stopped/i.test(left.text) &&
+                    JSON.stringify(sent) === JSON.stringify([ask, ask]);
+                return [ok, { opened, refused, left, sent }];
+            });
+
             return steps;
         },
         async teardown(h, ctx) {
@@ -972,6 +1025,7 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                 );
                 await step("clear start errors", () => clearStartErrors(h, f));
             }
+            await step("release the initiative's actions", () => releaseRpc(h, "EffortAutoCommand"));
             await step("focus the user's agent", () => focusAgent(h, FOCUS));
             await step("restore the roster", () => restoreRoster(h));
             await step("restore the default view", () => restoreDefaultView(h));

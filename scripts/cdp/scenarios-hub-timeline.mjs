@@ -11,13 +11,13 @@
 // The fixture's dags are not in wavesrv, so DagStatus for its two live runs is answered in the page: the final stage's
 // verifier is held by the CPU gate. Teardown drops the answer and the digests it gave.
 //
-// Steps: timeline (board HubPane), held-stage, ask-and-why, nothing-fresh, paused (board HubPaused),
-// paused-yesterday (the band and the entry name the day), alone-600 (board InitTimeline), open-run, chunk-link.
+// Steps: timeline (board HubPane), held-stage, ask-and-why, nothing-fresh, paused (board HubPaused), unblock-answer (the
+// parked card's field, its writes answered in the page), paused-yesterday (the band and the entry name the day), alone-600 (board InitTimeline), open-run, chunk-link.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { leaveHub, openHub } from "./scenarios-hub-shared.mjs";
-import { dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
+import { dayTime, failRpc, recordMutates, releaseRpc, REPLY_LIB, takeMutates, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const NAME = "hub-timeline";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -38,6 +38,11 @@ const LANDED_TITLES = ["Conductor session per initiative", "Autonomy states on t
 const WORKER_CHUNK = "Read the lane merge flake logs";
 const PAUSED_RUN_TITLE = "Lane merge flake";
 const PARKED = ["Check-in card copy", "Retry budget for the lane merge"];
+const PARKED_FOR = "Needs your call before it goes on.";
+// PARKED[0]'s place in the plan
+const PARKED_N = 4;
+const ANSWER = "Say what it added, then ask.";
+const REFUSED = "the store is busy";
 const HELD_OID = "c0d0b001-1a2b-4c3d-8e4f-5a6b7c8d9e00";
 const BRANCH = "arc/conductor-mode";
 const OLD_WORKER = "c0d0b002-old-worker";
@@ -169,7 +174,7 @@ function paused(f, now) {
         chunk("Attention cards in Hub", "done"),
         chunk(PAUSED_RUN_TITLE, "active", { workrefs: [runRef(f.pausedRun)] }),
         ...PARKED.map((label, i) =>
-            chunk(label, "blocked", { notes: [note(parked[i], "marked blocked · Needs your call before it goes on.")] })
+            chunk(label, "blocked", { notes: [note(parked[i], `marked blocked · ${PARKED_FOR}`)] })
         ),
         chunk("Docs for the attention cards", "pending"),
     ];
@@ -456,6 +461,70 @@ export const HUB_TIMELINE_SCENARIOS = [
                 return [ok, { drew, controls: o?.controls, parked: o?.parked, feed: (o?.feed ?? []).map((e) => e.kind) }];
             });
 
+            await step(`${NAME}: unblock-answer`, async () => {
+                // the parked card's Unblock opens an answer field under what the chunk needs. Esc writes nothing; a
+                // refused send says why beside the kept text; the next one writes the answer as the note of the change
+                // to pending and the card leaves; its Undo parks the chunk again with the same reason
+                const card = `document.querySelector('[data-hub-initiative-view] [data-hub-initiative-parked="${PARKED_N}"]')`;
+                const lib = `${REPLY_LIB} const card = () => ${card}; const look = () => readReply(card(), card()?.querySelector("[data-chunk-unblock-needs]"));`;
+                const open = `card().querySelector("[data-hub-initiative-unblock]").click(); await until(() => look().focused, ${WAIT_MS}); await nap(${SETTLE_MS});`;
+                await recordMutates(h);
+                const opened = await agentPage(h, `${lib} ${open} return look();`);
+                await h.shot(SHOT(6, "unblock-open"));
+                const cancelled = await agentPage(
+                    h,
+                    `${lib} typeReply(card(), "never mind"); pressReply(card(), "Escape");
+                    const gone = await until(() => !look().open, ${WAIT_MS});
+                    return gone && card().querySelector("[data-hub-initiative-unblock]") != null;`
+                );
+                const unwritten = await takeMutates(h);
+                await failRpc(h, "EffortMutateCommand", REFUSED);
+                const refused = await agentPage(
+                    h,
+                    `${lib} ${open} typeReply(card(), ${JSON.stringify(ANSWER)}); await nap(50); pressReply(card(), "Enter");
+                    await until(() => look().error !== "", ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return look();`
+                );
+                await h.shot(SHOT(6, "unblock-refused"));
+                await recordMutates(h);
+                // Shift+Enter breaks the line, so it sends nothing
+                await agentPage(h, `${lib} pressReply(card(), "Enter", true); await nap(200); return true;`);
+                const broken = await takeMutates(h);
+                const left = await agentPage(h, `${lib} pressReply(card(), "Enter"); return until(() => card() == null, ${WAIT_MS});`);
+                const sent = await takeMutates(h);
+                await h.shot(SHOT(6, "unblock-sent"));
+                const back = await agentPage(
+                    h,
+                    `const undo = () => document.querySelector("[data-jarvis-toast-undo]");
+                    await until(() => undo() != null, ${WAIT_MS});
+                    undo()?.click();
+                    return until(() => ${card} != null, ${WAIT_MS});`
+                );
+                const undone = await takeMutates(h);
+                await releaseRpc(h, "EffortMutateCommand");
+                await seedDetail(h, [paused(f, ctx.now)]);
+                const op = (status, note) => [{ op: "setChunkStatus", chunk: PARKED[0], status, note }];
+                const ok =
+                    opened.focused &&
+                    opened.needs === PARKED_FOR &&
+                    opened.needsAbove &&
+                    opened.inside &&
+                    opened.send === "Unblock" &&
+                    cancelled &&
+                    unwritten.length === 0 &&
+                    refused.error === REFUSED &&
+                    refused.text === ANSWER &&
+                    refused.focused &&
+                    refused.inside &&
+                    broken.length === 0 &&
+                    left &&
+                    JSON.stringify(sent) === JSON.stringify(op("pending", ANSWER)) &&
+                    back &&
+                    JSON.stringify(undone) === JSON.stringify(op("blocked", PARKED_FOR));
+                return [ok, { opened, cancelled, unwritten, refused, broken, left, sent, back, undone }];
+            });
+
             await step(`${NAME}: paused-yesterday`, async () => {
                 const at = dayTime(-1, 9, 31);
                 const e = paused(f, ctx.now);
@@ -595,6 +664,7 @@ export const HUB_TIMELINE_SCENARIOS = [
                     return true;`
                 )
             );
+            await step("release the effort writes", () => releaseRpc(h, "EffortMutateCommand"));
             await step("restore the roster", () => restoreRoster(h));
             await step("clear start errors", () => clearStartErrors(h, f));
             await step("leave the hub fixture", () => leaveHub(h));

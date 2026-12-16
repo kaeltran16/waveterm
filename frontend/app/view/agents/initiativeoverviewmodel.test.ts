@@ -295,7 +295,21 @@ describe("initiativeOverview: cards", () => {
         ]);
     });
 
-    it("dates a parked card from the newest note that marked its chunk blocked", () => {
+    it("cards an asking worker of the initiative once its conductor's tab is closed", () => {
+        const o = initiativeOverview(
+            input(effort([chunk("A", "active")], { conductor: undefined, workspace: "ws-1" }), {
+                agents: [
+                    agent("w1", "asking", { parentTabId: "con", initiativeId: "e1", activity: "Allow it?" }),
+                    agent("w2", "asking", { parentTabId: "con", initiativeId: "e2" }),
+                ],
+            })
+        );
+        expect(o.cards).toEqual([
+            { kind: "agent-ask", agentId: "w1", n: null, chunk: null, text: "Allow it?", since: null },
+        ]);
+    });
+
+    it("reads a parked card from the newest note that marked its chunk blocked", () => {
         const e = effort([
             chunk("Resmon", "blocked", {
                 notes: [
@@ -306,8 +320,9 @@ describe("initiativeOverview: cards", () => {
                 ],
             }),
         ]);
-        const card = initiativeOverview(input(e)).cards[0];
-        expect(card.kind === "parked" && card.since).toBe(NOW - 30 * MIN);
+        expect(initiativeOverview(input(e)).cards).toEqual([
+            { kind: "parked", n: 1, chunk: "Resmon", text: "needs the live collector", since: NOW - 30 * MIN },
+        ]);
     });
 
     it("cards a run of the conductor's that no chunk names, with no chunk", () => {

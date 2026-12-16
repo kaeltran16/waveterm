@@ -254,10 +254,28 @@ describe("conductorTab: where it stands", () => {
         expect(s.kind === "status" && s.stale).toBe(note ?? null);
     });
 
-    it("counts a plan move as newer, though the feed leaves it out", () => {
-        const parked: TimelineEntry = { kind: "parked", ts: at(13, 10), chunk: 2, label: "Producers" };
-        const s = conductorTab(withStanding([parked], at(12, 0))).standing;
-        expect(s.kind === "status" && s.stale).toBe("Written before 2 parked.");
+    const continued = (m: number, next: string | null): TimelineEntry => ({ kind: "continued", ts: at(13, m), next });
+    it.each<[string, TimelineEntry[], string]>([
+        ["a parked chunk", [{ kind: "parked", ts: at(13, 10), chunk: 2, label: "Producers" }], "2 parked"],
+        [
+            "a stop, then a continue with what to do next",
+            [{ kind: "stopped", ts: at(13, 10) }, continued(20, "fix the pager first")],
+            "a stop and a continue (“fix the pager first”)",
+        ],
+        ["a continue with nothing said", [continued(10, null)], "a continue"],
+        ["a continue with a long line", [continued(10, "x".repeat(200))], `a continue (“${"x".repeat(60)}…”)`],
+        ["several continues", [continued(10, "one"), continued(20, "two")], "2 continues"],
+        [
+            "a check-in that cleared",
+            [
+                { kind: "checkin", ts: at(13, 10), answer: "raised", from: 2, to: 4 },
+                { kind: "checkin", ts: at(13, 20), answer: "cleared" },
+            ],
+            "a check-in and a check-in cleared",
+        ],
+    ])("counts as newer, though the feed leaves it out: %s", (_, entries, what) => {
+        const s = conductorTab(withStanding(entries, at(12, 0))).standing;
+        expect(s.kind === "status" && s.stale).toBe(`Written before ${what}.`);
     });
 });
 

@@ -6,6 +6,7 @@
 // every agent's tab draws the same view. Run lines take the Cockpit's words (runLineFace), so one run reads one way.
 
 import { chunkTone, type ChunkTone } from "@/app/view/jarvis/effortmodel";
+import { isInitiativeWorker } from "@/app/view/jarvis/initiativewaits";
 import type { AgentVM } from "./agentsviewmodel";
 import { isLiveRun, runLineFace, runWorkers, type RunRead, type RunWait } from "./cockpitsessionmodel";
 import { plural } from "./cockpitsurfacemodel";
@@ -19,7 +20,6 @@ import { initiativeChunkRows, type InitiativeNote } from "./workspaceinitiativem
 
 const RUN_PREFIX = "run:";
 const AGENT_PREFIX = "agent:";
-const TAB_PREFIX = "tab:";
 const CHUNK_DONE = "chunk-done";
 // the note setChunkStatus writes when it blocks a chunk (pkg/jarvis/effortops.go), as jarvisstate's blockedOf reads it
 const BLOCKED_NOTE = "marked blocked";
@@ -260,32 +260,35 @@ function askCards(i: OverviewInput): WaitCard[] {
         }));
 }
 
-// the newest note that marked a chunk blocked
-function blockedSince(c: EffortChunk): number | null {
-    const marks = (c.notes ?? []).filter((n) => n.text.startsWith(BLOCKED_NOTE)).map((n) => n.ts);
-    return marks.length > 0 ? Math.max(...marks) : null;
+// the newest note that marked a chunk blocked, and the reason it gave
+function blockedMark(c: EffortChunk): { ts: number; reason: string } | null {
+    const mark = (c.notes ?? []).filter((n) => n.text.startsWith(BLOCKED_NOTE)).sort((a, b) => b.ts - a.ts)[0];
+    return mark == null ? null : { ts: mark.ts, reason: mark.text.slice(BLOCKED_NOTE.length).replace(/^ · /, "") };
 }
 
 function parkedCards(e: Effort, rows: { tone: ChunkTone; row: OverviewRow }[]): WaitCard[] {
     return rows
         .filter((r) => r.tone === "blocked")
-        .map(({ row }) => ({
-            kind: "parked" as const,
-            n: row.n,
-            chunk: row.label,
-            text: row.notes[0]?.text ?? "",
-            since: blockedSince(e.chunks[row.n - 1]),
-        }));
+        .map(({ row }) => {
+            const mark = blockedMark(e.chunks[row.n - 1]);
+            return {
+                kind: "parked" as const,
+                n: row.n,
+                chunk: row.label,
+                // a chunk parked with no reason, or before statuses were noted, has only its newest note to show
+                text: mark?.reason || (row.notes[0]?.text ?? ""),
+                since: mark?.ts ?? null,
+            };
+        });
 }
 
 function agentAskCards(i: OverviewInput): WaitCard[] {
-    const conductor = i.effort.autonomy?.conductor;
-    if (!conductor?.startsWith(TAB_PREFIX)) {
+    const autonomy = i.effort.autonomy;
+    if (autonomy == null) {
         return [];
     }
-    const tab = conductor.slice(TAB_PREFIX.length);
     return i.agents
-        .filter((a) => a.state === "asking" && a.parentTabId === tab)
+        .filter((a) => a.state === "asking" && isInitiativeWorker(a, i.effort.oid, autonomy.conductor))
         .map((a) => {
             const at = chunkOf(i.effort, AGENT_PREFIX + a.id);
             return {

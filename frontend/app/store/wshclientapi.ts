@@ -372,6 +372,12 @@ export class RpcApiType {
         return client.wshRpcCall("codereviewwrite", data, opts);
     }
 
+    // command "conductorclosecheck" [call]
+    ConductorCloseCheckCommand(client: WshClient, data: CommandConductorCloseCheckData, opts?: RpcOpts): Promise<CommandConductorCloseCheckRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "conductorclosecheck", data, opts);
+        return client.wshRpcCall("conductorclosecheck", data, opts);
+    }
+
     // command "consult" [responsestream]
 	ConsultCommand(client: WshClient, data: CommandConsultData, opts?: RpcOpts): AsyncGenerator<ConsultChunk, void, boolean> {
         if (this.mockClient) return this.mockClient.mockWshRpcStream(client, "consult", data, opts);
