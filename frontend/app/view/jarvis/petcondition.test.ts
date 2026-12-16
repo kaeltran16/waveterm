@@ -153,10 +153,14 @@ describe("wording", () => {
         expect(conditionLine({ kind: "tired", provider: "claude", pct: 100 }, now)).toBe("Claude's window is spent.");
     });
 
-    it("says when the link dropped, in local 24h time", () => {
-        const lostAt = new Date(2026, 9, 13, 9, 5).getTime();
-        expect(conditionLine({ kind: "link-lost", lostAt }, lostAt + 60_000)).toBe(
-            "I can't reach the backend — nothing here has updated since 09:05."
+    it.each([
+        ["today", new Date(2026, 9, 13, 9, 5), "09:05"],
+        ["yesterday", new Date(2026, 9, 12, 23, 59), "Oct 12 23:59"],
+        ["another year", new Date(2025, 9, 13, 9, 5), "Oct 13 2025 09:05"],
+    ])("says when a link lost %s dropped, in local 24h time", (_, lostAt, since) => {
+        const at = new Date(2026, 9, 13, 10, 0).getTime();
+        expect(conditionLine({ kind: "link-lost", lostAt: lostAt.getTime() }, at)).toBe(
+            `I can't reach the backend — nothing here has updated since ${since}.`
         );
     });
 

@@ -128,8 +128,6 @@ export async function openHub(h) {
 }
 
 export const RUN_STOPPED_WORKER = "worker exited";
-// a create reads the channel and the checkout first, which outlasts the default 5s on a busy machine
-const CREATE_TIMEOUT_MS = 60_000;
 
 // A real quick run, stored as one whose worker exited and left no tab: Open and a row's click have a run to load.
 // deferstart spawns nothing, and no agent ever worked it. The lead that asks a question gets a real tab with no
@@ -144,7 +142,7 @@ export async function arrangeStoppedRun(h, ctx, label) {
         runtime: "claude",
         mode: "quick",
         deferstart: true,
-    }, { timeout: CREATE_TIMEOUT_MS });
+    });
     ctx.stoppedRunId = made.run.id;
     await fstWriteRun(h, ctx.stoppedRunId, (run) => ({
         ...run,

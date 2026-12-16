@@ -51,7 +51,11 @@ type PushResult struct {
 func Push(ctx context.Context, cwd string) (*PushResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
+	insideArgs := []string{"rev-parse", "--is-inside-work-tree"}
+	inside, err := run(ctx, cwd, insideArgs...)
+	if err != nil && gitFault(ctx, err) {
+		return nil, describeGitError(insideArgs, err)
+	}
 	if err != nil || strings.TrimSpace(inside) != "true" {
 		return &PushResult{IsRepo: false}, nil
 	}

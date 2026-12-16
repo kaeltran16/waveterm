@@ -186,6 +186,13 @@ something a job cannot watch, set the chunk's wake, then close the worker (`wsh 
 the wake, start a new worker on the chunk whose brief carries the old worker's pick-up lines; it re-reads the
 files it needs.
 
+**Split open-ended looking into short workers.** A scan, an audit or a review pass has no natural end, and each
+call re-reads everything the worker has seen, screenshots included: scan workers briefed for 75 minutes passed
+300k tokens of context in about 20. Give each such worker one surface or one flow, about 20 minutes of work. Its
+brief says to append findings to a report file as it goes and, if the 20 minutes run out first, to write there what
+is left and how to pick it up, then end its turn. Close it and start a fresh worker on the rest, whose brief names
+that file. The worker cannot see its own context size, so state the limit in minutes.
+
 A worker that ends its turn on a background task it started (a shell polling the job) stays running, and its
 usual notice waits for that task. After 5 minutes Arc tells you instead that its turn ended and the task still
 runs. When the task only waits on a job that runs elsewhere, start that wait as a chunk job (above) and close

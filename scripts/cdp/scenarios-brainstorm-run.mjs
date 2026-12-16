@@ -7,6 +7,8 @@
 // is seeded too, so a tick that does run (t-1's child cancelled) announces nothing.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { dagPeekPublish } from "./scenarios-runs.mjs";
+import { dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const DISPATCH_WAIT_MS = 60_000;
 const RUN_WAIT_MS = 15_000;
@@ -136,6 +138,30 @@ const RUN_HEAD_BOXES = (pane) => `(() => {
     return { title: box(title), open: box(open), main: box(main), overlap, openInside: !!open && !!main && open.right <= main.right };
 })()`;
 
+// the rail's Activity rows as drawn: the event's text, its time and whether that is whole, where the text starts, and the
+// toggle that unfolds the older ones
+const RUN_ACTIVITY = (pane) => `(() => {
+    ${UNCUT_LIB}
+    const rail = ${pane}?.querySelector("[data-brainstorm-run-rail]");
+    const toggle = [...(rail?.querySelectorAll("button") ?? [])].find((b) => /^(\\+\\d+ more|less)$/.test(b.innerText.trim()));
+    const section = toggle?.parentElement.parentElement;
+    const rows = [...(section?.querySelectorAll("div") ?? [])].filter(
+        (d) => d.children.length === 2 && [...d.children].every((c) => c.tagName === "SPAN" && c.children.length === 0)
+    );
+    return {
+        toggle: toggle?.innerText.trim() ?? null,
+        rows: rows.map((r) => ({
+            time: r.children[0].innerText.trim(),
+            whole: uncut(r.children[0]),
+            text: r.children[1].innerText.trim(),
+            textLeft: Math.round(r.children[1].getBoundingClientRect().left),
+        })),
+    };
+})()`;
+const CLICK_ACTIVITY_TOGGLE = (pane) =>
+    `[...(${pane}?.querySelectorAll("[data-brainstorm-run-rail] button") ?? [])].find((b) => /^(\\+\\d+ more|less)$/.test(b.innerText.trim()))?.click()`;
+const TOLD_YESTERDAY = "keep the migration reversible";
+
 export default function (kit) {
     const {
         bsArrangeAgent,
@@ -199,6 +225,18 @@ export default function (kit) {
             await polishNap(250);
         } while (Date.now() - start < ms);
         return { ...s, ok: false };
+    }
+
+    // the rail's Activity section, once want(read) holds or the deadline passes
+    async function activityUntil(h, want) {
+        const start = Date.now();
+        let a;
+        do {
+            a = await h.ev(RUN_ACTIVITY(BS_PANE)).catch((e) => ({ toggle: null, rows: [], error: String(e?.message ?? e) }));
+            if (want(a)) return { ...a, ok: true };
+            await polishNap(250);
+        } while (Date.now() - start < RUN_WAIT_MS);
+        return { ...a, ok: false };
     }
 
     async function treeUntil(h, want, ms = RUN_WAIT_MS) {
@@ -445,6 +483,25 @@ export default function (kit) {
             } finally {
                 await h.cdp("Emulation.setDeviceMetricsOverride", VERIFY_WIDE).catch(() => {});
             }
+
+            // the run's own events are minutes old; one published from the day before is the oldest, behind "+N more"
+            const toldAt = dayTime(-1, 12, 0);
+            const told = `you told t-1 · ${TOLD_YESTERDAY}`;
+            await dagPeekPublish(h, ctx, [["task-told", { taskid: "t-1", text: TOLD_YESTERDAY }, Date.now() - toldAt]]);
+            const folded = await activityUntil(h, (a) => /^\+\d+ more$/.test(a.toggle ?? ""));
+            await h.ev(CLICK_ACTIVITY_TOGGLE(BS_PANE));
+            const unfolded = await activityUntil(h, (a) => a.rows.find((r) => r.text === told)?.whole === true);
+            await h.shot("cdp-shots/brainstorm-run-landed-activity.png");
+            await h.ev(CLICK_ACTIVITY_TOGGLE(BS_PANE));
+            rec(
+                "3c. +N more shows the run's activity from the day before with its date and clock whole, and every row's text starts on one line",
+                folded.ok &&
+                    unfolded.ok &&
+                    unfolded.rows.find((r) => r.text === told)?.time === timeText(toldAt) &&
+                    unfolded.rows.every((r) => r.whole) &&
+                    new Set(unfolded.rows.map((r) => r.textLeft)).size === 1,
+                { want: timeText(toldAt), folded, unfolded }
+            );
 
             const bs = ctx.bs;
             bsWrite(bs, { ...ctx.bsFile, canvas: "../escape" });

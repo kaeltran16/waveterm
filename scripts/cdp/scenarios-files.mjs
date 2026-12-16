@@ -1292,10 +1292,10 @@ export const diffComments = {
                 })))`)
             );
         const draftTitle = () => h.ev(`${q(`${DRAFT} label`)}?.textContent ?? ""`);
-        // the first card's top sits just below line n's bottom: the zone hangs under the line, after its padding
-        const cardUnder = (side, n) => `(() => { ${DIFF_LINE_LIB}
+        // the first card's (or box's) top sits just below line n's bottom: the zone hangs under the line, after its padding
+        const cardUnder = (side, n, sel = "[data-diff-comment-card]") => `(() => { ${DIFF_LINE_LIB}
             const l = lineBox(${JSON.stringify(side)}, ${n});
-            const c = ${q("[data-diff-comment-card]")};
+            const c = ${q(sel)};
             if (!l || !c) return false;
             const gap = c.getBoundingClientRect().top - l.bottom;
             return gap >= -1 && gap < 20; })()`;
@@ -1585,6 +1585,113 @@ export const diffComments = {
                 `once=${escOnce} armed="${armedHint}" disarmed="${disarmedHint}" afterTyping=${escAfterTyping} twice=${escTwice}`
             );
 
+            // two boxes at once: each is found by its title, and its label must lead to its own field
+            const FIRST = "Comment on line 3";
+            const SECOND = "Comment on line 5";
+            const boxOf = (title) => `[...document.querySelectorAll(${JSON.stringify(DRAFT)})].find((b) => {
+                const l = b.querySelector("label"); return l?.textContent === ${JSON.stringify(title)} && l.control === b.querySelector("textarea"); })`;
+            const holds = (title, note) => `(${boxOf(title)})?.querySelector("textarea").value === ${JSON.stringify(note)}`;
+            const focusIn = (title) => `document.activeElement === (${boxOf(title)})?.querySelector("textarea")`;
+            const boxCount = (n) => `document.querySelectorAll(${JSON.stringify(DRAFT)}).length === ${n}`;
+            const boxes = () =>
+                h.ev(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(DRAFT)})].map((b) => ({ title: b.querySelector("label").textContent,
+                    value: b.querySelector("textarea").value, focused: b.contains(document.activeElement) })))`);
+            const typeOn = async (n, title, note) => {
+                const at = await plusOn(n);
+                if (at != null) await clickAt(at.plus.x, at.plus.mid);
+                const focused = await until(focusIn(title), 3000);
+                if (focused) await h.cdp("Input.insertText", { text: note });
+                return focused;
+            };
+            const ONE = "The floor belongs in config.";
+            const TWO = "Name the incident here.";
+            const typedOne = await typeOn(3, FIRST, ONE);
+            const typedTwo = await typeOn(5, SECOND, TWO);
+            const bothOpen = await until(`${boxCount(2)} && ${holds(FIRST, ONE)} && ${holds(SECOND, TWO)} && ${focusIn(SECOND)}`, 3000);
+            const whenBoth = await boxes();
+            await h.shot("cdp-shots/diff-comments-two-drafts.png");
+            await ctrlEnter();
+            const LINE5 = `[...document.querySelectorAll("[data-diff-comment-card]")].find((c) => c.querySelector("[data-diff-comment-label]").textContent === "Line 5")`;
+            const addedSecond = await until(`${boxCount(1)} && ${holds(FIRST, ONE)} && (${LINE5})?.querySelector("[data-diff-comment-note]").textContent === ${JSON.stringify(TWO)}`, 3000);
+            rec(
+                "4d. with a comment typed on line 3, the + on line 5 opens a second box and both hold their text; adding the second leaves the first open with its text",
+                typedOne && typedTwo && bothOpen && addedSecond,
+                `typed=${typedOne}/${typedTwo} both=${bothOpen} ${whenBoth} added=${addedSecond} ${await boxes()}`
+            );
+
+            await h.ev(`(${LINE5})?.querySelector("[data-diff-comment-delete]").click()`);
+            await until(`!(${LINE5})`, 3000);
+            const retypedTwo = await typeOn(5, SECOND, TWO);
+            // its box is open, so the + goes back into it, at the end of its text
+            const backInOne = await typeOn(3, FIRST, " Not here.");
+            const ONE_MORE = `${ONE} Not here.`;
+            const typedLast = await until(`${holds(FIRST, ONE_MORE)} && ${holds(SECOND, TWO)}`, 3000);
+            await h.goto("cockpit");
+            const bothLeft = await until(boxCount(0), 5000);
+            await h.goto("files");
+            const bothBack = await until(
+                `${boxCount(2)} && ${holds(FIRST, ONE_MORE)} && ${holds(SECOND, TWO)} && ${focusIn(FIRST)}`,
+                10000
+            );
+            const whenBack = await boxes();
+            // the ring is on the box with the focus, and on no other
+            const ringed = await h.ev(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(TEXTAREA)})]
+                .filter((t) => getComputedStyle(t).boxShadow.includes("2px"))
+                .map((t) => t === document.activeElement))`);
+            await h.shot("cdp-shots/diff-comments-two-drafts-back.png");
+            rec(
+                "4e. with both boxes typed in, line 3's last, a switch to the Cockpit and back leaves both open with their text and the focus, with its ring, in line 3's",
+                retypedTwo && backInOne && typedLast && bothLeft && bothBack && ringed === "[true]",
+                `typed=${retypedTwo}/${backInOne}/${typedLast} left=${bothLeft} back=${bothBack} ringed=${ringed} ${whenBack}`
+            );
+
+            const hintIs = (title, text) => `(${boxOf(title)})?.querySelector("[data-diff-comment-hint]").textContent === ${JSON.stringify(text)}`;
+            await key("Escape", "Escape", 27);
+            const armedOne = await until(
+                `${hintIs(FIRST, "Esc again discards your text")} && ${hintIs(SECOND, "Held until you send the review")}`,
+                3000
+            );
+            await key("Escape", "Escape", 27);
+            const droppedOne = await until(`${boxCount(1)} && ${holds(SECOND, TWO)}`, 3000);
+            // Cancel is the first button; a box a failed step left open goes too, so the steps below start from none
+            await h.ev(`document.querySelectorAll(${JSON.stringify(`${DRAFT} button:first-of-type`)}).forEach((b) => b.click())`);
+            const noneOpen = await until(boxCount(0), 3000);
+            rec(
+                "4f. two presses of Esc in one box drop it and leave the other with its text, which its own Cancel closes",
+                armedOne && droppedOne && noneOpen,
+                `armed=${armedOne} dropped=${droppedOne} none=${noneOpen}`
+            );
+
+            const policyPath = join(ctx.dir, "src", "retry", "policy.go");
+            const POLICY_MOVED = DC_POLICY_BOARD.replace("package retry\n", "package retry\n// retries are per job\n// budgets are per tenant\n");
+            const cardReads = (label) => `${q("[data-diff-comment-label]")}?.textContent === ${JSON.stringify(label)}`;
+            const FOLLOWS = "Say where the budget is read.";
+            const CARET = 4;
+            const typedFollows = await typeOn(3, FIRST, FOLLOWS);
+            await until(holds(FIRST, FOLLOWS), 3000);
+            await h.ev(`${q(TEXTAREA)}?.setSelectionRange(${CARET}, ${CARET})`);
+            writeFileSync(policyPath, POLICY_MOVED);
+            // the saved card moving says the poll has read the file
+            const polled = await until(cardReads("Lines 9–11"), 20000);
+            const FOLLOWED = "Comment on line 5";
+            const followed = await until(
+                `${boxCount(1)} && ${holds(FOLLOWED, FOLLOWS)} && ${focusIn(FOLLOWED)} && ${q(TEXTAREA)}.selectionStart === ${CARET} && ${cardUnder("modified", 5, DRAFT)}`,
+                3000
+            );
+            const whenMoved = await boxes();
+            const caretAt = await h.ev(`${q(TEXTAREA)}?.selectionStart ?? null`);
+            await h.shot("cdp-shots/diff-comments-draft-moved.png");
+            // the file and the boxes go back to what the steps below start from
+            writeFileSync(policyPath, DC_POLICY_BOARD);
+            const restored = await until(`${cardReads("Lines 7–9")} && ${holds(FIRST, FOLLOWS)}`, 20000);
+            await h.ev(`document.querySelectorAll(${JSON.stringify(`${DRAFT} button:first-of-type`)}).forEach((b) => b.click())`);
+            const followClosed = await until(boxCount(0), 3000);
+            rec(
+                "4g. two lines added above line 3 while its box is being typed in move the box under line 5 on the next poll, titled for it, with its text, focus and caret; taking them out moves it back",
+                typedFollows && polled && followed && restored && followClosed,
+                `typed=${typedFollows} polled=${polled} followed=${followed} caret=${caretAt} ${whenMoved} restored=${restored} closed=${followClosed}`
+            );
+
             const legacy = await openFile(LEGACY);
             const hinted = await until(`!!${q("[data-diff-split-hint]")}`, 5000);
             const hintText = await h.ev(`${q("[data-diff-split-hint]")}?.textContent ?? ""`);
@@ -1615,12 +1722,9 @@ export const diffComments = {
 
             await openFile(POLICY);
             const before = (await cards()).map((c) => c.label);
-            writeFileSync(
-                join(ctx.dir, "src", "retry", "policy.go"),
-                "package retry\n// retries are per job\n// budgets are per tenant\n\nfunc Budget() int {\n    return 8\n}\n\nfunc Floor() int {\n    return 1\n}\n"
-            );
+            writeFileSync(policyPath, POLICY_MOVED);
             // no refresh key: the working-tree poll reloads the open pair by itself
-            const moved = await until(`${q("[data-diff-comment-label]")}?.textContent === "Lines 9–11"`, 20000);
+            const moved = await until(cardReads("Lines 9–11"), 20000);
             const under11 = await until(cardUnder("modified", 11), 3000);
             const [after] = await cards();
             const line11 = await lineBox("modified", 11);
@@ -1661,7 +1765,7 @@ export const diffComments = {
 
             // a shell tab made a roster agent by the status report `wsh agentstatus` sends, its block's cwd the
             // temp repo; the shell is never shown, so it never starts there
-            writeFileSync(join(ctx.dir, "src", "retry", "policy.go"), DC_POLICY_BOARD);
+            writeFileSync(policyPath, DC_POLICY_BOARD);
             await openCanvasTerminal(h, ctx, DC_AGENT_TOPIC);
             await h.rpc("setmeta", { oref: `block:${ctx.blockId}`, meta: { "cmd:cwd": ctx.dir } });
             const reportAgent = (state) =>
@@ -1898,10 +2002,12 @@ export const diffComments = {
             ctx.launchedTabId = launch.tab;
             const task = launch.block?.["cmd:args"]?.at(-1) ?? "";
             const norm = (p) => String(p ?? "").replace(/\\/g, "/").toLowerCase();
-            // the agent's batch is keyed by its tab; the project's batch from step 8 holds the same note
-            const batchGone = Object.keys(
-                JSON.parse(await h.ev(`localStorage.getItem(${JSON.stringify(COMMENT_STORAGE_KEY)}) || "{}"`))
-            ).every((k) => !k.includes(ctx.tabId));
+            // the agent's batch is keyed by its tab; the project's batch from step 8 holds the same note. The app clears it
+            // only once it has loaded the new tab, after the launch above returned.
+            const batchGone = await until(
+                `Object.keys(JSON.parse(localStorage.getItem(${JSON.stringify(COMMENT_STORAGE_KEY)}) || "{}")).every((k) => !k.includes(${JSON.stringify(ctx.tabId)}))`,
+                10000
+            );
             rec(
                 `10b. Start agent with 1 comment launches claude in ${name}'s folder with the comment as its task, and the batch clears`,
                 launched &&

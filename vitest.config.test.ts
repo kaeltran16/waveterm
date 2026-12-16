@@ -29,8 +29,8 @@ describe("Vitest worktree isolation", () => {
         expect(TEST_EXCLUDES).toContain("**/.superpowers/**");
     });
 
-    it("gives a test 30 s and a hook 120 s, the margins a loaded full run needs for those that spawn git or node", () => {
-        expect(config.test?.testTimeout).toBe(30_000);
+    it("gives a test and a hook 120 s, the margin a loaded full run needs for those that spawn git or node", () => {
+        expect(config.test?.testTimeout).toBe(120_000);
         expect(config.test?.hookTimeout).toBe(120_000);
     });
 

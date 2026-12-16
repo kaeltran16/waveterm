@@ -2,8 +2,8 @@
 // Judging, JudgePick, JudgeFailed and Answered boards, and HardCases' ten options; the header row, the body's
 // `Question N → <part>` meta line opening the pane at its part; the judged list drawn as the pane draws it (label over
 // detail, the rank as a tag, the read with its pros and cons toggle, the dropped behind theirs); a pick sending the
-// pane's line, recorded as picked here; an answer and a part's edit kept in the Brainstorm tab; and the narrow column
-// stacking the option rows. kit is scenarios-rendered-brainstorm.mjs's RBS_KIT.
+// pane's line, recorded as picked here; an answer and a part's edit kept in the Brainstorm tab and its check review;
+// and the narrow column stacking the option rows. kit is scenarios-rendered-brainstorm.mjs's RBS_KIT.
 
 import { agentPage, focusAgent, makeTab } from "./agent-page-fixtures.mjs";
 
@@ -123,6 +123,13 @@ const IN_REVIEW = file({
     history: HISTORY_2,
     check: { yours: [], calls: [], answered: [], touched: [] },
 });
+// the parts that check has nothing to ask about: one of the user's it left unchanged, and a note
+const UNCHANGED = JUDGE_PICK.parts[1];
+const NOTE = { ...part("found", "Final length", "yours", "A Final takes 9 minutes at the median."), kind: "note" };
+const UNCHANGED_TYPED = "Every run, workers too";
+const NOTE_TYPED = "A Final takes 9 minutes, 20 when three overlap.";
+const NOTED = { ...JUDGE_PICK, parts: [...JUDGE_PICK.parts, NOTE] };
+const NOTED_IN_REVIEW = { ...IN_REVIEW, parts: [...IN_REVIEW.parts, NOTE] };
 
 export default (kit) => {
     const {
@@ -630,6 +637,90 @@ export default (kit) => {
                     closedPane &&
                     card;
                 return [ok, { started, shown, shared, agent, back, closed, closedPane, card }];
+            });
+
+            await step("the check review shows the edits open on an unchanged part and on a note, each under its own line without a press or the focus; Esc closes one and leaves the other, and a sent one closes to its link", async () => {
+                const DRAWN = [
+                    { id: UNCHANGED.id, line: "unchanged", text: UNCHANGED_TYPED },
+                    { id: NOTE.id, line: "notes", text: NOTE_TYPED },
+                ];
+                const inDesign = (id) => editAt(`[data-brainstorm-part="${id}"]`);
+                const lineOf = (x) => editAt(`[data-brainstorm-review-links="${x.line}"]`);
+                const boxOf = (x) => `${lineOf(x)}?.querySelector('[data-brainstorm-review-edit="${x.id}"]')`;
+                // the box, how many its line holds, whether it sits under the titles, and its part's link
+                const read = async (x) => ({
+                    ...(await readEdit(h, boxOf(x))),
+                    ...(await h.ev(`(() => {
+                        const box = ${boxOf(x)}?.getBoundingClientRect();
+                        const link = ${lineOf(x)}?.querySelector('[data-brainstorm-review-link="${x.id}"]');
+                        return {
+                            boxes: ${lineOf(x)}?.querySelectorAll("[data-brainstorm-edit]").length ?? null,
+                            under: box != null && link != null && box.top >= link.getBoundingClientRect().bottom,
+                            link: link?.getAttribute("aria-expanded") ?? null,
+                        };
+                    })()`)),
+                });
+                const open = (r, x) => r.value === x.text && r.boxes === 1 && r.under && !r.focused && r.link === "false";
+                const plain = (r) => r.value == null && r.boxes === 0 && r.link === "false";
+                const linesDrawn = DRAWN.map((x) => `${lineOf(x)} != null`).join(" && ");
+                const gone = (x) =>
+                    polishWaitFor(h, `${lineOf(x)} != null && ${lineOf(x)}.querySelector("[data-brainstorm-edit]") == null`, kit.WAIT_MS);
+
+                writeFile(ctx, NOTED);
+                await openDesign(h, ctx);
+                await polishWaitFor(h, `${inDesign(NOTE.id)} != null`, kit.BS_POLL_WAIT_MS);
+                const started = [];
+                for (const x of DRAWN) {
+                    started.push(await startEdit(h, inDesign(x.id)));
+                    await typeEdit(h, inDesign(x.id), x.text);
+                }
+                writeFile(ctx, NOTED_IN_REVIEW);
+                await polishWaitFor(h, linesDrawn, kit.BS_POLL_WAIT_MS);
+                const first = [await read(DRAWN[0]), await read(DRAWN[1])];
+                const agent = await awayToAgent(h, ctx, otherTab);
+                await polishWaitFor(h, linesDrawn, kit.WAIT_MS);
+                const back = [await read(DRAWN[0]), await read(DRAWN[1])];
+                await h.ev(`${lineOf(DRAWN[0])}?.scrollIntoView({ block: "center" })`);
+                await h.shot(SHOT(14, "edits-under-lines"));
+
+                await escEdit(h, boxOf(DRAWN[0]));
+                const closed = await gone(DRAWN[0]);
+                const afterEsc = [await read(DRAWN[0]), await read(DRAWN[1])];
+
+                await recordSends(h);
+                await h.ev(`(() => {
+                    const el = ${boxOf(DRAWN[1])}?.querySelector("[data-brainstorm-edit]");
+                    el?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+                    return el != null;
+                })()`);
+                const line = await waitSent(h, 0);
+                const sentClosed = await gone(DRAWN[1]);
+                const afterSend = await read(DRAWN[1]);
+                // the next step counts its own lines from 0
+                await h.ev(`(() => { window.__rbsSent = []; return true; })()`);
+
+                await agentPage(
+                    h,
+                    `const S = await mod("app/view/agents/brainstormstore.ts");
+                    S.openBrainstormDesign(${JSON.stringify(ctx.agentId)}, false);
+                    return true;`
+                );
+                writeFile(ctx, JUDGE_PICK);
+                const closedPane = await closePaneTabs(h, ctx);
+                const card = await polishWaitFor(h, `${CARD}?.querySelector('[data-view-swap="judged"]') != null`, kit.BS_POLL_WAIT_MS);
+                const ok =
+                    started.every(Boolean) &&
+                    DRAWN.every((x, i) => open(first[i], x) && open(back[i], x)) &&
+                    agent &&
+                    closed &&
+                    plain(afterEsc[0]) &&
+                    open(afterEsc[1], DRAWN[1]) &&
+                    line === `brainstorm: edit ${NOTE.id}: ${NOTE_TYPED}` &&
+                    sentClosed &&
+                    plain(afterSend) &&
+                    closedPane &&
+                    card;
+                return [ok, { started, first, agent, back, closed, afterEsc, line, sentClosed, afterSend, closedPane, card }];
             });
 
             await step("a pick sends its line: option 2 sends what the pane sends for it, recorded as picked here", async () => {

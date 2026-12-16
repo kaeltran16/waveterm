@@ -126,8 +126,8 @@ import {
     visibleSubagents,
     type SubagentState,
 } from "./session-models/sessionviewmodel";
+import { eventTimeSecs } from "./sessionstime";
 import {
-    clockTime,
     isStandingBy,
     monitorExpiresAt,
     monitorSubline,
@@ -636,7 +636,7 @@ function ShellTaskRows({
                         {left != null && expires != null ? (
                             <span
                                 data-monitor-left
-                                title={`expires ${clockTime(expires)}`}
+                                title={`expires ${eventTimeSecs(expires, now)}`}
                                 className="shrink-0 font-mono text-[10.5px] text-muted"
                             >
                                 {left}

@@ -6,6 +6,7 @@ import { SURFACE_LABEL } from "./attach.mjs";
 import {
     MIN_FONT_PX,
     closeWaitingTray,
+    dayTime,
     floorDetail,
     floorOk,
     lookEval,
@@ -14,6 +15,7 @@ import {
     polishWaitFor,
     reloadApp,
     restoreLocalStorage,
+    timeText,
     usageRateLimits,
     waitForProjectInConfig,
 } from "./scenarios-shared.mjs";
@@ -149,17 +151,23 @@ export const jarvisAvatarFaults = {
         };
         const leadLine = (kind) =>
             h.ev(`document.querySelector('[data-pet-condition=${JSON.stringify(kind)}]')?.textContent?.trim() ?? null`);
-        const state = async (step, expression, posture, shot, extra = async () => ({ ok: true })) => {
-            const reached = await until(expression, posture);
-            await settle();
-            const s = await scene();
-            const more = await extra();
-            await h.shot(`cdp-shots/jarvis-avatar-fault-${shot}.png`);
-            rec(
-                step,
-                reached && s?.expression === expression && s?.posture === posture && more.ok,
-                JSON.stringify({ expression: s?.expression, posture: s?.posture, toneVar: s?.toneVar, ...more })
-            );
+        const state = async (step, expression, posture, shot, { extra = async () => ({ ok: true }), attention } = {}) => {
+            let ok = false;
+            let detail;
+            // the 10s attention poll can overwrite the injection before it is read, so a miss is read again from a
+            // fresh one
+            for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+                if (attempt > 0) await closePeek();
+                if (attention) await setAttention(attention);
+                const reached = await until(expression, posture);
+                await settle();
+                const s = await scene();
+                const more = await extra();
+                await h.shot(`cdp-shots/jarvis-avatar-fault-${shot}.png`);
+                ok = reached && s?.expression === expression && s?.posture === posture && more.ok;
+                detail = { expression: s?.expression, posture: s?.posture, toneVar: s?.toneVar, attempt, ...more };
+            }
+            rec(step, ok, JSON.stringify(detail));
         };
 
         try {
@@ -177,28 +185,53 @@ export const jarvisAvatarFaults = {
             await state("2. a window past the ok band makes it tired", "tired", "none", "tired");
 
             await h.ev(`globalThis.__waveLink.set({ connected: false, everConnected: true, lostAt: Date.now() - 10000 })`);
-            await state("3. a link down past the grace outranks tired, and the peek leads with it", "link-lost", "none", "link-lost", async () => {
-                const opened = await openPeek();
-                const line = await leadLine("link-lost");
-                return { ok: opened && String(line).startsWith("I can't reach the backend"), opened, line };
+            await state("3. a link down past the grace outranks tired, and the peek leads with it", "link-lost", "none", "link-lost", {
+                extra: async () => {
+                    const opened = await openPeek();
+                    const line = await leadLine("link-lost");
+                    return { ok: opened && String(line).startsWith("I can't reach the backend"), opened, line };
+                },
             });
             await closePeek();
 
             await h.ev(`globalThis.__waveLink.set({ connected: true, everConnected: true, lostAt: null })`);
-            await setAttention([JARVIS_FAULT_HELD]);
-            await state("4. a held land outranks tired, and the peek names the run and the reason", "run-held", "none", "run-held", async () => {
-                const opened = await openPeek();
-                const line = await leadLine("run-held");
-                return {
-                    ok: opened && line === "retry budget can't land — merge conflict in policy.go.",
-                    opened,
-                    line,
-                };
+            await state("4. a held land outranks tired, and the peek names the run and the reason", "run-held", "none", "run-held", {
+                attention: [JARVIS_FAULT_HELD],
+                extra: async () => {
+                    const opened = await openPeek();
+                    const line = await leadLine("run-held");
+                    return {
+                        ok: opened && line === "retry budget can't land — merge conflict in policy.go.",
+                        opened,
+                        line,
+                    };
+                },
             });
             await closePeek();
 
-            await setAttention([JARVIS_FAULT_HELD, JARVIS_FAULT_ESCALATION]);
-            await state("5. a waiting escalation composes with the held land as posture", "run-held", "escalation", "run-held-escalation");
+            await state("5. a waiting escalation composes with the held land as posture", "run-held", "escalation", "run-held-escalation", {
+                attention: [JARVIS_FAULT_HELD, JARVIS_FAULT_ESCALATION],
+            });
+
+            const lostAt = dayTime(-1, 12, 0);
+            await setAttention([]);
+            await h.ev(`globalThis.__waveLink.set({ connected: false, everConnected: true, lostAt: ${lostAt} })`);
+            await state("6. a link lost the day before names the day, whole", "link-lost", "none", "link-lost-yesterday", {
+                extra: async () => {
+                    const want = `I can't reach the backend — nothing here has updated since ${timeText(lostAt)}.`;
+                    const opened = await openPeek();
+                    const whole = await polishWaitFor(
+                        h,
+                        `(() => {
+                            const t = document.querySelector('[data-pet-condition="link-lost"] > .flex-1');
+                            return t?.textContent === ${JSON.stringify(want)} && t.scrollWidth <= t.clientWidth && t.scrollHeight <= t.clientHeight;
+                        })()`,
+                        3000
+                    );
+                    return { ok: opened && whole, opened, want, line: await leadLine("link-lost") };
+                },
+            });
+            await closePeek();
         } catch (e) {
             rec("scenario aborted", false, String(e?.message ?? e));
         }

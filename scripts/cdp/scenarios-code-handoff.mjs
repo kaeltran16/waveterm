@@ -10,6 +10,7 @@ const SOURCE = "src/x.py";
 const README = "README.md";
 const SEND = `document.querySelector('[data-code-send-to-agent]')`;
 const SEND_LINE = `document.querySelector('[data-code-send-line]')`;
+const SEND_NOTE = `${SEND}?.parentElement?.querySelector('input')`;
 const REVIEW_SEND = `document.querySelector('[data-code-review-send]')`;
 const REVIEW_PICKER = `${REVIEW_SEND}?.parentElement?.querySelector('[data-code-agent-picker-empty]')`;
 const REVIEW_COUNT = `document.querySelector('[data-code-review-count]')`;
@@ -19,7 +20,10 @@ const ESCAPE = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape
 const ALT_SHIFT_M = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'M', code: 'KeyM', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))`;
 
 const CARET_LINE = 5;
+const MAX_TABS = 80; // more than the stops between the review bar and the path bar
 const LIST_ROWS = `[data-code-agent-row], [data-code-agent-picker-empty]`;
+// a closing list keeps its rows through its exit, inert
+const REVIEW_SEND_OPEN = `!!${REVIEW_SEND}?.parentElement?.querySelector(":not([inert]) > [data-code-agent-row]")`;
 const ALT = 1; // CDP Input.dispatchKeyEvent modifier bitmask
 const SHIFT = 8;
 const KEYS = {
@@ -28,15 +32,18 @@ const KEYS = {
     Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
     Escape: { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
     Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
+    Backspace: { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 },
     M: { key: "M", code: "KeyM", windowsVirtualKeyCode: 77 },
 };
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// a real key, so it goes where the focus is; `repeats` holds it down for that many auto-repeats
-async function press(h, name, { modifiers = 0, repeats = 0 } = {}) {
+// a real key, so it goes where the focus is; `repeats` holds it down for that many auto-repeats, with
+// `onDown` run after each of them and after the press itself
+async function press(h, name, { modifiers = 0, repeats = 0, onDown } = {}) {
     const { text, ...key } = KEYS[name];
     for (let i = 0; i <= repeats; i++) {
         await h.cdp("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...key, text, modifiers, autoRepeat: i > 0 });
+        await onDown?.();
     }
     await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers });
     await nap(100);
@@ -65,6 +72,8 @@ function handoffState(h) {
             if (el?.matches("[data-code-agent-picker-empty]")) return "empty";
             if (el === ${SEND}) return "send";
             if (el === ${REVIEW_SEND}) return "review-send";
+            if (el === ${REVIEW_COUNT}) return "review-count";
+            if (el?.closest("[data-code-review-list]")) return "comment";
             return el?.tagName ?? null;
         };
         return {
@@ -342,6 +351,75 @@ export const codeHandoff = {
         // before W3-59 the second press left it open
         await h.ev(ESCAPE);
 
+        await caretInEditor(h);
+        const held = [];
+        await press(h, "M", { modifiers: ALT | SHIFT, repeats: 5, onDown: async () => held.push(await h.ev(REVIEW_SEND_OPEN)) });
+        const released = await h.ev(REVIEW_SEND_OPEN);
+        const afterHold = await handoffState(h);
+        await h.shot("cdp-shots/code-handoff-held.png");
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        const heldClosed = await listClosed(h);
+        const afterHeldClose = await handoffState(h);
+        rec(
+            "holding Alt+Shift+M opens the list once and it stays open, and the next press closes it",
+            held.length === 6 && held.every((open) => open === true) && released === true && afterHold?.focus === "first" && heldClosed && inEditor(afterHeldClose),
+            JSON.stringify({ held, released, afterHold, heldClosed, afterHeldClose })
+        );
+        if (!heldClosed) await press(h, "Escape");
+
+        const commentsClosed = async () => (await polishWaitFor(h, `!${REVIEW_LIST}`, 3000)) === true;
+        // a list a failed step left open would fail the steps after it too
+        const closeLeftovers = async () => {
+            for (let i = 0; i < 2 && (await h.ev(`!!${REVIEW_LIST} || document.querySelector("${LIST_ROWS}") != null`)); i++) {
+                await press(h, "Escape");
+                await polishWaitFor(h, `!${REVIEW_LIST} && document.querySelector("${LIST_ROWS}") == null`, 1000);
+            }
+        };
+        const overComments = async (openComments) => {
+            await caretInEditor(h);
+            await openComments();
+            const opened = (await polishWaitFor(h, `!!${REVIEW_LIST}`, 3000)) === true;
+            const from = (await handoffState(h))?.focus;
+            await press(h, "M", { modifiers: ALT | SHIFT });
+            const alone = (await polishWaitFor(h, `!${REVIEW_LIST} && ${REVIEW_SEND_OPEN}`, 3000)) === true;
+            const on = (await handoffState(h))?.focus;
+            await h.shot("cdp-shots/code-handoff-over-comments.png");
+            await press(h, "Escape");
+            const closed = (await listClosed(h)) && (await commentsClosed());
+            const back = await handoffState(h);
+            await closeLeftovers();
+            return { ok: opened && alone && on === "first" && closed, opened, from, alone, on, closed, back };
+        };
+        const fromEditor = await overComments(() => h.ev(`${REVIEW_COUNT}?.click()`));
+        const fromRow = await overComments(async () => {
+            await clickOn(h, REVIEW_COUNT);
+            await polishWaitFor(h, `!!${REVIEW_LIST}`, 3000);
+            await press(h, "Tab");
+        });
+        rec(
+            "Alt+Shift+M over the comment list leaves only the send list, on its first row, and Esc gives the focus back to where it was before the comment list",
+            fromEditor.ok && fromEditor.from === "editor" && inEditor(fromEditor.back) && fromRow.ok && fromRow.from === "comment" && fromRow.back?.focus === "review-count",
+            JSON.stringify({ fromEditor, fromRow })
+        );
+
+        await caretInEditor(h);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        await press(h, "Tab", { modifiers: SHIFT });
+        await press(h, "Tab", { modifiers: SHIFT });
+        const onCount = (await handoffState(h))?.focus;
+        await press(h, "Enter");
+        const onlyComments = (await polishWaitFor(h, `!!${REVIEW_LIST} && document.querySelector("${LIST_ROWS}") == null`, 3000)) === true;
+        const overSend = await handoffState(h);
+        await h.shot("cdp-shots/code-handoff-comments-over-send.png");
+        await press(h, "Escape");
+        const noneOpen = (await listClosed(h)) && (await commentsClosed());
+        rec(
+            "opening the comment list from its button closes the send list and keeps the focus on the button",
+            onCount === "review-count" && onlyComments && overSend?.focus === "review-count" && noneOpen,
+            JSON.stringify({ onCount, onlyComments, overSend, noneOpen })
+        );
+        await closeLeftovers();
+
         // the list opens over the editor's focus when nothing clicks its button, and over the button's when a click does
         const oneList = async (openSendList) => {
             await caretInEditor(h);
@@ -363,6 +441,119 @@ export const codeHandoff = {
             "Alt+Shift+M over Send to agent's list leaves only the review list, on its first row, and Esc gives the focus back to where it started",
             overButton.ok && overButton.back?.focus === "send" && overEditor.ok && inEditor(overEditor.back),
             JSON.stringify({ overButton, overEditor })
+        );
+
+        // a list's backdrop stops a click on another list's button, but not the keyboard
+        const tabTo = async (el, modifiers = 0) => {
+            for (let i = 0; i < MAX_TABS; i++) {
+                if (await h.ev(`${el} != null && document.activeElement === ${el}`)) return true;
+                await press(h, "Tab", { modifiers });
+            }
+            return false;
+        };
+        const openLists = `[${SEND_LINE} && "agent", ${REVIEW_LIST} && "comments", ${REVIEW_SEND}?.parentElement?.querySelector("${LIST_ROWS}") && "review"].filter(Boolean).join()`;
+        const onlyOpen = async (name) => {
+            await polishWaitFor(h, `${openLists} === "${name}"`, 3000);
+            return { lists: await h.ev(openLists), note: await h.ev(`${SEND_NOTE}?.value ?? null`), ...(await handoffState(h)) };
+        };
+        await caretInEditor(h);
+        await clickOn(h, SEND);
+        const onNote = await tabTo(SEND_NOTE, SHIFT);
+        await h.cdp("Input.insertText", { text: "kept note" });
+        const toCount = await tabTo(REVIEW_COUNT, SHIFT);
+        await press(h, "Enter");
+        const overAgent = await onlyOpen("comments");
+        await h.shot("cdp-shots/code-handoff-comments-over-agent.png");
+        await press(h, "Escape");
+        const overAgentClosed = await onlyOpen("");
+        await closeLeftovers();
+        rec(
+            "the comment list opened by key over Send to agent's list is the only one open, and Esc closes it with the focus on its button",
+            onNote && toCount && overAgent.lists === "comments" && overAgent.focus === "review-count" && overAgentClosed.lists === "" && overAgentClosed.focus === "review-count",
+            JSON.stringify({ onNote, toCount, overAgent, overAgentClosed })
+        );
+
+        // held down: the repeats land on the row that takes the focus, and must neither pick it nor reach the file
+        const agentOver = async (openFirst, name) => {
+            await h.ev(`${REVIEW_COUNT}?.focus()`);
+            await openFirst();
+            const first = await onlyOpen(name);
+            const toSend = await tabTo(SEND);
+            await press(h, "Enter", { repeats: 3 });
+            const over = await onlyOpen("agent");
+            await h.shot(`cdp-shots/code-handoff-agent-over-${name}.png`);
+            await press(h, "Escape");
+            const closed = await onlyOpen("");
+            await closeLeftovers();
+            const ok =
+                first.lists === name && toSend && over.lists === "agent" && over.note === "kept note" && over.focus === "first" && closed.lists === "" && closed.focus === "review-count" && closed.unsaved === false && closed.sentTo === "";
+            return { ok, first, toSend, over, closed };
+        };
+        const agentOverComments = await agentOver(() => press(h, "Enter"), "comments");
+        const agentOverReview = await agentOver(() => press(h, "M", { modifiers: ALT | SHIFT }), "review");
+        rec(
+            "Send to agent opened by key over either review list is the only one open, still holds its note, and Esc gives the focus back to where it was before the first list",
+            agentOverComments.ok && agentOverReview.ok,
+            JSON.stringify({ agentOverComments, agentOverReview })
+        );
+        await clickOn(h, SEND);
+        await tabTo(SEND_NOTE, SHIFT); // Tab into a field selects its text
+        await press(h, "Backspace");
+        const noteCleared = (await onlyOpen("agent")).note === "";
+        await press(h, "Escape");
+        const agentClosed = (await onlyOpen("")).lists === "";
+        rec("the note is cleared and every list closed", noteCleared && agentClosed, JSON.stringify({ noteCleared, agentClosed }));
+
+        // a list's backdrop goes as it closes, while its rows stay through the exit
+        const holdEnter = async (button, opensOn) => {
+            const open = `${button}?.parentElement?.querySelector(":scope > .fixed") != null`;
+            await caretInEditor(h);
+            await h.ev(`${button}?.focus()`);
+            const samples = [];
+            await press(h, "Enter", { repeats: 5, onDown: async () => samples.push(await h.ev(open)) });
+            const after = { open: await h.ev(open), ...(await handoffState(h)) };
+            const ok = samples.length === 6 && samples.every((o) => o === true) && after.open === true && after.focus === opensOn && after.unsaved === false && after.sentTo === "";
+            return { ok, samples, after };
+        };
+        const heldCount = await holdEnter(REVIEW_COUNT, "review-count");
+        await h.shot("cdp-shots/code-handoff-held-enter.png");
+        await press(h, "Enter");
+        const countAgain = await onlyOpen("");
+        await closeLeftovers();
+        const heldReview = await holdEnter(REVIEW_SEND, "first");
+        await closeLeftovers();
+        const heldAgent = await holdEnter(SEND, "first");
+        await closeLeftovers();
+        rec(
+            "holding Enter on each list's button opens its list once and it stays open, and the next Enter on the comment count closes it",
+            heldCount.ok && countAgain.lists === "" && countAgain.focus === "review-count" && countAgain.unsaved === false && heldReview.ok && heldAgent.ok,
+            JSON.stringify({ heldCount, countAgain, heldReview, heldAgent })
+        );
+
+        // the close gives the focus back to the button that opened the list, so the repeats land on it again
+        const holdEnterToClose = async (button, name) => {
+            const open = `${button}?.parentElement?.querySelector(":scope > .fixed") != null`;
+            await caretInEditor(h);
+            await h.ev(`${button}?.focus()`);
+            await press(h, "Enter");
+            const first = await onlyOpen(name);
+            const toButton = await tabTo(button, SHIFT);
+            const openBefore = await h.ev(open);
+            const samples = [];
+            await press(h, "Enter", { repeats: 5, onDown: async () => samples.push(await h.ev(open)) });
+            await h.shot(`cdp-shots/code-handoff-held-enter-closes-${name}.png`);
+            const after = await onlyOpen("");
+            await closeLeftovers();
+            const ok =
+                first.lists === name && first.focus === "first" && toButton && openBefore === true && samples.length === 6 && samples.every((o) => o === false) && after.lists === "" && after.unsaved === false && after.sentTo === "";
+            return { ok, first, toButton, openBefore, samples, after };
+        };
+        const closedReview = await holdEnterToClose(REVIEW_SEND, "review");
+        const closedAgent = await holdEnterToClose(SEND, "agent");
+        rec(
+            "holding Enter on the button of an open agent list closes the list once and it stays closed, with nothing sent",
+            closedReview.ok && closedAgent.ok,
+            JSON.stringify({ closedReview, closedAgent })
         );
 
         await clickOn(h, SEND);
@@ -411,6 +602,19 @@ export const codeHandoff = {
             "a review sent from its button, which goes away with the bar, leaves the focus in the editor",
             clickSent && afterClickSend?.sentTo === "second-block,first-block" && inEditor(afterClickSend),
             JSON.stringify({ clickSent, afterClickSend })
+        );
+
+        await seedComments(h, comment);
+        await polishWaitFor(h, `!!${REVIEW_COUNT}`, 3000);
+        await clickOn(h, REVIEW_COUNT);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        await press(h, "Enter");
+        const countSent = (await polishWaitFor(h, `${REVIEW_COUNT} == null`, 3000)) === true;
+        const afterCountSend = await handoffState(h);
+        rec(
+            "a review sent over the comment list, whose button goes away with the bar, leaves the focus in the editor",
+            countSent && afterCountSend?.sentTo === "second-block,first-block,first-block" && inEditor(afterCountSend),
+            JSON.stringify({ countSent, afterCountSend })
         );
         return steps;
     },

@@ -13,6 +13,7 @@ import { useCopyFeedback, writeClipboard, type CopyState } from "@/app/element/c
 import { CrossFade } from "@/app/element/crossfade";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { useEscapeClose } from "@/app/hook/useEscapeClose";
+import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
@@ -23,12 +24,12 @@ import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import { Check, Copy, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { AgentPicker } from "./codeagentpicker";
+import { AgentPicker, dropHeldEnter } from "./codeagentpicker";
 import { codeBlameOnAtom, toggleBlame } from "./codeblamestore";
 import { isMarkdownPath } from "./codeclassify";
 import { handoffLine, handoffProjectName, liveAgentsForProject } from "./codehandoff";
 import { selectionLines } from "./codereview";
-import { codeReviewSendOpenAtom } from "./codereviewstore";
+import { codeReviewOpenListAtom } from "./codereviewstore";
 import {
     codeDraftsAtom,
     codeFileAtom,
@@ -181,20 +182,16 @@ type SendStatus = { label: string; failed?: boolean } | null;
 // channel timeline stays the source of truth, and this surface has no channel to post to.
 function SendToAgent({ model, path, projectName }: { model: AgentsViewModel; path: string; projectName: string }) {
     const agents = useAtomValue(model.agentsAtom);
-    const [open, setOpen] = useState(false);
+    const [openList, setOpenList] = useAtom(codeReviewOpenListAtom);
+    const open = openList === "agent";
     const [note, setNote] = useState("");
     const [status, setStatus] = useState<SendStatus>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
     const targets = liveAgentsForProject(agents, projectName);
-    const close = () => setOpen(false);
+    const close = () => setOpenList(null);
     useEscapeClose(open, close, triggerRef);
-    // Alt+Shift+M reaches the review list from inside this one
-    const reviewOpen = useAtomValue(codeReviewSendOpenAtom);
-    useEffect(() => {
-        if (reviewOpen) {
-            setOpen(false);
-        }
-    }, [reviewOpen]);
+    // the path bar goes away with the file, and the list would reopen with the next one
+    useEffect(() => () => globalStore.set(codeReviewOpenListAtom, (list) => (list === "agent" ? null : list)), []);
 
     const compose = () => {
         const sel = codeEditorSelection();
@@ -209,7 +206,7 @@ function SendToAgent({ model, path, projectName }: { model: AgentsViewModel; pat
 
     const send = async (target: AgentVM) => {
         const line = compose();
-        setOpen(false);
+        close();
         setNote("");
         setStatus({ label: "Sending…" });
         try {
@@ -225,7 +222,7 @@ function SendToAgent({ model, path, projectName }: { model: AgentsViewModel; pat
     // so the clipboard is the honest fallback rather than a disabled button with no explanation
     const copyInstead = async () => {
         const line = compose();
-        setOpen(false);
+        close();
         setNote("");
         const outcome = await writeClipboard(line);
         settle(outcome === "copied" ? { label: "Copied reference" } : { label: "Copy failed", failed: true });
@@ -238,7 +235,8 @@ function SendToAgent({ model, path, projectName }: { model: AgentsViewModel; pat
                 type="button"
                 data-code-send-to-agent
                 title={status?.label}
-                onClick={() => setOpen((v) => !v)}
+                onKeyDown={dropHeldEnter} // closing the list puts the focus back here, so a held Enter would reopen it
+                onClick={() => setOpenList(open ? null : "agent")}
                 className={cn(
                     "flex max-w-[280px] cursor-pointer items-center gap-1 rounded-[6px] border border-border px-2 py-[3px] text-[11px]",
                     status?.failed ? "text-error" : "text-muted hover:text-primary"

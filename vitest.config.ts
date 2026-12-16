@@ -13,6 +13,11 @@ export const TEST_EXCLUDES = [
     "**/.superpowers/**",
 ];
 
+// the limit only has to stop a hung test, well inside verify's 10 min on the whole run. a test or hook that starts git
+// can take ~50x longer in a loaded final stage than alone: a tsmutate.test.mjs test with 8 git starts took 33.2 s
+// against 0.7 s, three more tests took 21-24 s, and blindreview.test.mjs's beforeAll (~20 git commands) passed 30 s
+const SPAWNING_TIMEOUT_MS = 120_000;
+
 export default defineConfig({
     plugins: [
         tsconfigPaths(),
@@ -48,12 +53,8 @@ export default defineConfig({
             ["**/scripts/**", "forks"],
             ["**/codesymbolquery.test.ts", "forks"],
         ],
-        // under the full suite's load, tests that spawn git or node run ~5x slower than alone; the 5 s default
-        // failed the final stage twice
-        testTimeout: 30_000,
-        // a beforeAll that builds a git fixture runs ~20 git commands (scripts/bench/blindreview.test.mjs), where a test
-        // runs a few: it passed 30 s in a loaded final stage
-        hookTimeout: 120_000,
+        testTimeout: SPAWNING_TIMEOUT_MS,
+        hookTimeout: SPAWNING_TIMEOUT_MS,
         reporters: ["verbose", "junit"],
         outputFile: {
             junit: "test-results.xml",

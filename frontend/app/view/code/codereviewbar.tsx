@@ -15,12 +15,12 @@ import { projectsAtom } from "@/app/view/agents/projectsstore";
 import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import { MessageSquare, Send, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AgentPicker } from "./codeagentpicker";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { AgentPicker, dropHeldEnter, useListOpener } from "./codeagentpicker";
 import { handoffProjectName, liveAgentsForProject } from "./codehandoff";
 import { projectComments, reviewListRows } from "./codereview";
 import {
-    codeReviewSendOpenAtom,
+    codeReviewOpenListAtom,
     codeReviewsAtom,
     confirmClearReview,
     deleteComment,
@@ -35,35 +35,41 @@ const POPOVER =
     "absolute right-0 top-[calc(100%+6px)] z-[60] overflow-hidden rounded-[10px] border border-border bg-surface p-2 shadow-popover-md";
 const SEND_LABEL: Record<CopyState, string> = { idle: "Send review", copied: "Copied", failed: "Copy failed" };
 
+// A sent review takes the bar away, and with it the focus a closing list gave back to one of its buttons. A
+// ref's cleanup is the last code to run before the button leaves the page, while it still has the focus to pass on.
+function usePassesFocusOn(buttonRef: RefObject<HTMLButtonElement | null>) {
+    return useCallback((button: HTMLButtonElement) => {
+        buttonRef.current = button;
+        return () => {
+            buttonRef.current = null;
+            if (document.activeElement === button) {
+                focusCodeEditor();
+            }
+        };
+    }, []);
+}
+
 export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
     const project = useAtomValue(codeProjectAtom);
     const reviews = useAtomValue(codeReviewsAtom);
     const registry = useAtomValue(projectsAtom);
     const worktrees = useAtomValue(codeWorktreesAtom);
     const agents = useAtomValue(model.agentsAtom);
-    const [open, setOpen] = useAtom(codeReviewSendOpenAtom);
-    const [listOpen, setListOpen] = useState(false);
+    const [openList, setOpenList] = useAtom(codeReviewOpenListAtom);
+    const open = openList === "send";
+    const listOpen = openList === "comments";
     const [error, setError] = useState<string | null>(null);
     const [copyState, setCopyState] = useState<CopyState>("idle");
     const sendRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLButtonElement>(null);
-    // A sent review takes the bar away, and with it the focus the list gave back to this button. A ref's cleanup
-    // is the last code to run before the button leaves the page, while it still has the focus to pass on.
-    const attachSend = useCallback((button: HTMLButtonElement) => {
-        sendRef.current = button;
-        return () => {
-            sendRef.current = null;
-            if (document.activeElement === button) {
-                focusCodeEditor();
-            }
-        };
-    }, []);
-    const closeSend = () => setOpen(false);
-    const closeList = () => setListOpen(false);
-    useEscapeClose(open, closeSend, sendRef);
-    useEscapeClose(listOpen, closeList, listRef);
-    // the flag is module-scoped so Alt+Shift+M can open it, which would otherwise reopen it on the way back to Code
-    useEffect(() => () => globalStore.set(codeReviewSendOpenAtom, false), []);
+    const attachSend = usePassesFocusOn(sendRef);
+    const attachList = usePassesFocusOn(listRef);
+    const close = () => setOpenList(null);
+    useEscapeClose(open, close, sendRef);
+    useEscapeClose(listOpen, close, listRef);
+    const keepListOpener = useListOpener(listOpen);
+    // module-scoped so Alt+Shift+M can open the send list, which would otherwise reopen on the way back to Code
+    useEffect(() => () => globalStore.set(codeReviewOpenListAtom, null), []);
 
     const comments = project == null ? [] : projectComments(reviews, project.path);
     const count = comments.length;
@@ -71,9 +77,9 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
     // the bar stays mounted while it draws nothing: a popover left open would keep its Escape and its backdrop
     // live with nothing on screen, and reappear open with the next comment
     useEffect(() => {
-        if (hidden) {
-            setListOpen(false);
-            setOpen(false);
+        // Send to agent may be open when a sent review takes the bar away: that list is not the bar's to close
+        if (hidden && (open || listOpen)) {
+            close();
         }
     }, [hidden]);
     if (hidden) {
@@ -87,7 +93,7 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
     const targets = liveAgentsForProject(agents, projectName);
 
     const send = async (target: AgentVM | null) => {
-        setOpen(false);
+        close();
         const res = await sendReview(target, projectName);
         setError("message" in res ? res.message : null);
         if (target == null) {
@@ -97,25 +103,35 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
     };
 
     const openRow = (path: string, line: number) => {
-        setListOpen(false);
+        close();
         void openInCode(model, { projectPath: project.path, rel: path, line });
+    };
+
+    const toggleList = () => {
+        if (listOpen) {
+            close();
+            return;
+        }
+        keepListOpener();
+        setOpenList("comments");
     };
 
     return (
         <div className="flex flex-none items-center gap-1.5">
             <div className="relative">
                 <button
-                    ref={listRef}
+                    ref={attachList}
                     type="button"
                     data-code-review-count={count}
                     title={`${count} review comment${count === 1 ? "" : "s"} in this project`}
-                    onClick={() => setListOpen((v) => !v)}
+                    onKeyDown={dropHeldEnter} // the focus stays here, so a held Enter would toggle the list
+                    onClick={toggleList}
                     className="flex flex-none cursor-pointer items-center gap-1 rounded-[6px] px-1 py-0.5 text-[12px] text-accent-soft hover:bg-accent/10"
                 >
                     <MessageSquare size={13} strokeWidth={1.8} />
                     {count}
                 </button>
-                {listOpen ? <div className="fixed inset-0 z-50" onClick={closeList} /> : null}
+                {listOpen ? <div className="fixed inset-0 z-50" onClick={close} /> : null}
                 <PopoverReveal open={listOpen} origin="top right" className={cn(POPOVER, "w-[320px]")}>
                     <div data-code-review-list className="max-h-[46vh] overflow-y-auto">
                         {reviewListRows(comments).map((row) => (
@@ -154,9 +170,10 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
                     type="button"
                     data-code-review-send
                     title="Send the review (Alt+Shift+M)"
+                    onKeyDown={dropHeldEnter} // closing the list puts the focus back here, so a held Enter would reopen it
                     onClick={() => {
                         setError(null);
-                        setOpen(!open);
+                        setOpenList(open ? null : "send");
                     }}
                     className={cn(
                         BUTTON,
@@ -167,7 +184,7 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
                     <Send size={13} strokeWidth={1.8} />
                     <span>{SEND_LABEL[copyState]}</span>
                 </button>
-                {open ? <div className="fixed inset-0 z-50" onClick={closeSend} /> : null}
+                {open ? <div className="fixed inset-0 z-50" onClick={close} /> : null}
                 <PopoverReveal open={open} origin="top right" className={cn(POPOVER, "w-[260px]")}>
                     <AgentPicker
                         targets={targets}

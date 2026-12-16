@@ -303,8 +303,8 @@ describe("eventCount", () => {
             ev(31, "dag-done"),
         ];
         const groups = filterGroups(groupEvents(evs), "task", "t-3");
-        expect(groups.length).toBeLessThan(taskLifecycle(evs, "t-3").length);
-        expect(eventCount(groups)).toBe(taskLifecycle(evs, "t-3").length);
+        expect(groups.length).toBeLessThan(taskLifecycle(evs, "t-3", 0).length);
+        expect(eventCount(groups)).toBe(taskLifecycle(evs, "t-3", 0).length);
         expect(eventCount(groupEvents(evs))).toBe(evs.length);
     });
 });

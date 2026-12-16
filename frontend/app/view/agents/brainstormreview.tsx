@@ -257,8 +257,8 @@ function ReviewRowView({
     cursor: boolean;
     open: boolean;
 }) {
-    const { edit, pressed, start, type, cancel, sent } = usePartEdit(s.path, row.id);
-    const editing = edit != null;
+    const partEdit = usePartEdit(s.path, row.id);
+    const editing = partEdit.edit != null;
     const act = useAction();
     const working = f.working != null;
     const locked = working || act.busy;
@@ -308,7 +308,7 @@ function ReviewRowView({
                             type="button"
                             disabled={locked}
                             title={lockTitle}
-                            onClick={() => start(row.body)}
+                            onClick={() => partEdit.start(row.body)}
                             className={QUIET_BTN}
                         >
                             Edit
@@ -407,43 +407,13 @@ function ReviewRowView({
                     {part != null ? <PartMockups agentId={agent.id} s={s} f={f} part={part} /> : null}
                 </div>
             </PaneReveal>
-            {editing ? (
-                <motion.div
-                    variants={viewFade}
-                    initial={pressed ? "initial" : false}
-                    animate="animate"
-                    className={cn(UNDER_COL, UNDER_BODY, under)}
-                >
-                    <textarea
-                        data-brainstorm-edit
-                        aria-label={`Edit ${row.title}`}
-                        autoFocus={pressed}
-                        rows={3}
-                        value={edit}
-                        onChange={(e) => type(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                cancel();
-                                return;
-                            }
-                            onEnter(e, () => {
-                                if (edit.trim() === "" || locked) {
-                                    return;
-                                }
-                                void send({ kind: "edit", part: row.id, text: edit }).then((ok) => {
-                                    if (ok) {
-                                        sent(edit);
-                                    }
-                                });
-                            });
-                        }}
-                        className={FIELD}
-                    />
-                    <span className="text-[11.5px] text-muted">Enter sends · Esc cancels</span>
-                </motion.div>
-            ) : null}
+            <EditBox
+                part={row}
+                partEdit={partEdit}
+                locked={locked}
+                send={send}
+                className={cn(UNDER_COL, UNDER_BODY, under)}
+            />
             {row.calls.map((c, i) => (
                 <div
                     key={i}
@@ -458,6 +428,91 @@ function ReviewRowView({
                 </div>
             ))}
             <ErrorLine error={act.error} className={cn("col-[3/-1]", under)} />
+        </div>
+    );
+}
+
+// a part's open edit, or nothing while it has none
+function EditBox({
+    part,
+    partEdit,
+    locked,
+    send,
+    className,
+}: {
+    part: { id: string; title: string };
+    partEdit: ReturnType<typeof usePartEdit>;
+    locked: boolean;
+    send: (action: BrainstormAction) => Promise<boolean>;
+    className: string;
+}) {
+    const { edit, pressed, type, cancel, sent } = partEdit;
+    if (edit == null) {
+        return null;
+    }
+    return (
+        <motion.div variants={viewFade} initial={pressed ? "initial" : false} animate="animate" className={className}>
+            <textarea
+                data-brainstorm-edit
+                aria-label={`Edit ${part.title}`}
+                autoFocus={pressed}
+                rows={3}
+                value={edit}
+                onChange={(e) => type(e.target.value)}
+                onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        cancel();
+                        return;
+                    }
+                    onEnter(e, () => {
+                        if (edit.trim() === "" || locked) {
+                            return;
+                        }
+                        void send({ kind: "edit", part: part.id, text: edit }).then((ok) => {
+                            if (ok) {
+                                sent(edit);
+                            }
+                        });
+                    });
+                }}
+                className={FIELD}
+            />
+            <span className="text-[11.5px] text-muted">Enter sends · Esc cancels</span>
+        </motion.div>
+    );
+}
+
+// an edit the design started on a part the review draws only as a link. The line can hold several, so each is headed
+// by its part's title
+function LinkEdit({
+    agent,
+    s,
+    f,
+    part,
+}: {
+    agent: AgentVM;
+    s: BrainstormState;
+    f: BrainstormFile;
+    part: BrainstormPart;
+}) {
+    const partEdit = usePartEdit(s.path, part.id);
+    const act = useAction();
+    if (partEdit.edit == null) {
+        return null;
+    }
+    return (
+        <div data-brainstorm-review-edit={part.id} className={UNDER_BODY}>
+            <span className="text-[12.5px] font-semibold text-secondary">{part.title}</span>
+            <EditBox
+                part={part}
+                partEdit={partEdit}
+                locked={f.working != null || act.busy}
+                send={(action) => act.run(() => sendBrainstorm(agent, action))}
+                className={UNDER_BODY}
+            />
+            <ErrorLine error={act.error} />
         </div>
     );
 }
@@ -510,6 +565,9 @@ function PartLinks({
                     </button>
                 ))}
             </div>
+            {parts.map((p) => (
+                <LinkEdit key={p.id} agent={agent} s={s} f={f} part={p} />
+            ))}
             {part != null ? (
                 <div
                     data-brainstorm-review-body={part.id}

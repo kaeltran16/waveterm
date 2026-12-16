@@ -17,6 +17,7 @@
 
 import { formatReset, usageLevel } from "@/app/view/agents/agentsviewmodel";
 import { providerLabel } from "@/app/view/agents/cockpitrailmodel";
+import { eventTime } from "@/app/view/agents/sessionstime";
 
 export interface PetSignals {
     // rank 1: present only once wslink.linkLostSince is non-null, so a reconnect blip or a boot that never
@@ -101,7 +102,7 @@ export function postureFor(signals: PetSignals): PetPosture {
 export function conditionLine(expr: PetExpression, nowMs: number): string {
     switch (expr.kind) {
         case "link-lost":
-            return `I can't reach the backend — nothing here has updated since ${clockTime(expr.lostAt)}.`;
+            return `I can't reach the backend — nothing here has updated since ${eventTime(expr.lostAt, nowMs)}.`;
         case "run-held": {
             // the reason is the raw hold reason: it can be empty, or already a sentence with its own period
             const reason = expr.reason.trim().replace(/\.+$/, "");
@@ -123,10 +124,4 @@ export function conditionLine(expr: PetExpression, nowMs: number): string {
         case "at-rest":
             return "Nothing needs saying.";
     }
-}
-
-// local 24h HH:MM, the clock the user reads the rest of the cockpit by
-function clockTime(epochMs: number): string {
-    const d = new Date(epochMs);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }

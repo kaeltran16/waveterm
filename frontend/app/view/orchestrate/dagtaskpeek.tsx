@@ -70,7 +70,8 @@ export function DagTaskPeek({
         ? resolveTaskWorker({ id: task.id, runid: task.reviewrunid }, reviewRun, agentsCtx?.agents ?? [])
         : null;
     const { events, status } = useRunEventsState(group.runid, group.channelid);
-    const peek = taskPeek(task, digestTask, briefs, tick || Date.now(), { group, events });
+    const now = tick || Date.now();
+    const peek = taskPeek(task, digestTask, briefs, now, { group, events });
 
     const verbs = useTaskVerbs({ channelid: group.channelid, runid: group.runid, taskid: view.id }, view.actions);
 
@@ -175,7 +176,7 @@ export function DagTaskPeek({
                 </div>
             ) : null}
             <PeekLifecycle
-                rows={taskLifecycle(events, task.id)}
+                rows={taskLifecycle(events, task.id, now)}
                 status={status}
                 emptyText="No events for this task yet"
             />

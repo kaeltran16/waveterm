@@ -19,6 +19,7 @@ import { X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type SyntheticEvent } from "react";
 import type { RunEventsStatus } from "../agents/runeventstore";
+import { datedChars } from "../agents/sessionstime";
 import type { GlyphKind } from "./dagcanvas";
 import type { Rect } from "./daglayout";
 import { StateGlyph } from "./dagnodes";
@@ -227,6 +228,7 @@ export function PeekLifecycle({
         entranceRef.current = computeEntrances(entranceRef.current, status, ids).state;
     }, [idsKey, status]);
     const rowsArrived = useDidBecomeTrue(rows.length > 0);
+    const dated = datedChars(rows.map((r) => r.time));
     return (
         <section data-dag-peek-lifecycle className="flex flex-col">
             <div className="flex items-baseline gap-2 border-b border-edge-faint pb-1.5">
@@ -255,9 +257,19 @@ export function PeekLifecycle({
                             variants={cardVariants}
                             initial={entering.has(r.id) ? "initial" : false}
                             animate="animate"
-                            className="grid grid-cols-[40px_8px_minmax(0,1fr)] gap-x-2.5 border-b border-edge-faint py-2"
+                            className={cn(
+                                "grid gap-x-2.5 border-b border-edge-faint py-2",
+                                dated == null
+                                    ? "grid-cols-[40px_8px_minmax(0,1fr)]"
+                                    : "grid-cols-[auto_8px_minmax(0,1fr)]"
+                            )}
                         >
-                            <span className="font-mono text-[11.5px] leading-[18px] text-ink-mid">{r.time}</span>
+                            <span
+                                style={dated != null ? { width: `${dated}ch` } : undefined}
+                                className="font-mono text-[11.5px] leading-[18px] whitespace-nowrap text-ink-mid"
+                            >
+                                {r.time}
+                            </span>
                             <span
                                 aria-hidden
                                 className={cn(
