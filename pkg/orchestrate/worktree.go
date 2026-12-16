@@ -197,13 +197,21 @@ func removeWorktreeDir(ctx context.Context, projectPath, wt string) error {
 	// unregistered is not removed: git drops the registration first and can then fail to delete the
 	// directory. Finish the delete here and report what is on disk, never what git's exit code implied —
 	// a directory reported as cleaned up and still present is worse than a cleanup that admits it failed.
-	if _, err := os.Stat(wt); err != nil {
-		return nil
+	if _, err := os.Stat(wt); err == nil {
+		if err := os.RemoveAll(wt); err != nil {
+			return fmt.Errorf("removing worktree dir %s: %w", wt, err)
+		}
 	}
-	if err := os.RemoveAll(wt); err != nil {
-		return fmt.Errorf("removing worktree dir %s: %w", wt, err)
-	}
+	pruneClaudeConfig()
 	return nil
+}
+
+// pruneClaudeConfig drops the claude config entries of the trees just removed. A failure leaves stale entries, never
+// a failed removal.
+func pruneClaudeConfig() {
+	if err := jarvis.PruneClaudeProjects(); err != nil {
+		log.Printf("pruning claude config: %v", err)
+	}
 }
 
 // leftBehind reports whether a failed removal of wt got through git: the tree is unregistered, which frees its
