@@ -254,7 +254,8 @@ export const codeJumps = {
             detail: JSON.stringify(cross),
         });
 
-        // 8. Enter on a file in Diff opens it in Code with the tree's cursor on it, not on the row left behind
+        // 8. Enter on a file in Diff opens it in Code with the tree's cursor on it, not on the row left behind, and a
+        // pointer resting on another row does not read as a second cursor
         await openFileInCode(h, "src/a.ts");
         const changed = { "job.sh": "echo job\n", "test/stats.test.js": "// stats\n" };
         for (const [rel, content] of Object.entries(changed)) {
@@ -284,9 +285,29 @@ export const codeJumps = {
                     selected: selected.map((r) => r.querySelector("span.min-w-0")?.textContent),
                 };
             `);
+            const at = await pageEval(h, `
+                const b = row("README.md")?.getBoundingClientRect();
+                return b == null ? null : { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+            `);
+            if (at != null) {
+                await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
+            }
+            const hover = await pageEval(h, `
+                const resting = await until(() => row("README.md")?.matches(":hover"), 4000);
+                const bg = (n) => { const r = row(n); return r == null ? null : getComputedStyle(r).backgroundColor; };
+                return { resting, hovered: bg("README.md"), cursor: bg("stats.test.js") };
+            `);
             await shot(h, `diff-enter-${name}`);
-            const ok = listed && shown && landed?.opened === true && landed.cursor === "test/stats.test.js" && landed.selected.join() === "stats.test.js";
-            return { ok, listed, shown, landed };
+            await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+            const ok =
+                listed &&
+                shown &&
+                landed?.opened === true &&
+                landed.cursor === "test/stats.test.js" &&
+                landed.selected.join() === "stats.test.js" &&
+                !!hover?.resting &&
+                hover.hovered !== hover.cursor;
+            return { ok, listed, shown, landed, hover };
         };
         // Code already on the project, with another file under the cursor; then Code with nothing selected
         const warm = await enterInDiff("warm");
