@@ -128,8 +128,9 @@ describe("inUse", () => {
         }
     });
 
+    // a port just let go can be handed to another process before the probe; the OS never hands out port 1
     it("is false for a port nobody listens on", async () => {
-        expect(await inUse(await freePort())).toBe(false);
+        expect(await inUse(1)).toBe(false);
     });
 });
 
