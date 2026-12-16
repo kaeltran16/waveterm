@@ -337,7 +337,8 @@ export function RenderedView({
     const ctx = useTranscriptContext(model, agent);
     useAutoOpen(model, agent, entries);
     const canvasReveal = useMemo(() => lastCanvasReveal(entries) ?? undefined, [entries]);
-    const timelineCtx = useMemo(() => ({ ...ctx, canvasReveal }), [ctx, canvasReveal]);
+    // following holds a turn that ends open while the reader is up the transcript (W3-9)
+    const timelineCtx = useMemo(() => ({ ...ctx, canvasReveal, following: atBottom }), [ctx, canvasReveal, atBottom]);
     const working = useWorkingTail(model.nowAtom, agent, entries);
     const turnLive = useTurnLive(agent.blockId, turnOpen(agent), entries);
     const foot = useQueuedFoot(agent, entries);

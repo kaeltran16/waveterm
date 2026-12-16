@@ -34,6 +34,7 @@ import {
     entryFades,
     foldOpen,
     foldSettledAtMount,
+    foldSettles,
     isJsonDocument,
     layoutInputs,
     noticeTones,
@@ -125,11 +126,14 @@ const GUTTER_VISIBLE = "overflow-x-visible overflow-y-clip flow-root";
 // A finished turn's work behind its Worked-for line, which opens to the items in order. live: the working turn, drawn
 // open with no line and unclipped, so its rows sit as they would flat; when it finishes the same rows fold. finishing:
 // the turn just finished under a mounted feed, so it mounts open and folds its work away under the new line. unfold:
-// drawn open with no reveal, so a find over the transcript sees every row where it will stay.
+// drawn open with no reveal, so a find over the transcript sees every row where it will stay. following: the host's
+// reader state (TranscriptContext): a turn that ends while the reader is up the transcript stays open, with no line,
+// until they follow again.
 function TurnFold({
     fold,
     live,
     finishing,
+    following,
     unfold,
     compact,
     stopKey,
@@ -138,6 +142,7 @@ function TurnFold({
     fold: FoldSummary;
     live: boolean;
     finishing: boolean;
+    following: boolean | undefined;
     unfold: boolean;
     compact: boolean;
     stopKey: string;
@@ -146,16 +151,19 @@ function TurnFold({
     const [toggled, setToggled] = useState(false);
     const [settled, setSettled] = useState(() => foldSettledAtMount({ live, finishing }));
     useEffect(() => {
-        if (!live) {
+        if (foldSettles({ live, following })) {
             setSettled(true);
         }
-    }, [live]);
+    }, [live, following]);
     const open = foldOpen({ unfold, live, settled, toggled });
+    // a turn held open draws no line yet: revealed above the reader's rows, it pushed them down. It reveals as the
+    // turn settles
+    const lined = !live && (settled || foldSettles({ live, following }));
     // a turn that mounts live gains rows as they arrive, and those enter as the feed's own do
     const body = <AnimatePresence initial={live}>{children}</AnimatePresence>;
     return (
         <div data-turn-fold={live ? undefined : ""} data-turn-live={live ? "" : undefined}>
-            <PaneReveal open={!live} variants={foldLineReveal} className={GUTTER_VISIBLE}>
+            <PaneReveal open={lined} variants={foldLineReveal} className={GUTTER_VISIBLE}>
                 <FoldLine
                     fold={fold}
                     open={open}
@@ -780,6 +788,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     fold={item.fold}
                     live={!!item.live}
                     finishing={mounted.current && item === lastTurn}
+                    following={ctx?.following}
                     unfold={!!unfold}
                     compact={isCompact}
                     stopKey={"f" + (base + item.startIndex)}

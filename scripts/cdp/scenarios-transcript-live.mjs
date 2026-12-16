@@ -2,12 +2,28 @@
 // (docs/superpowers/plans/2026-11-16-transcript-card-facts.md, Task 7). The real wsh and Go Jira client against the
 // fake Jira (jira-fixtures.mjs), Open in Jira with openExternal stubbed, Open note and Open agent through the real
 // router, and the brainstorm judge card from what the real poller read off disk for a live session's
-// session:brainstorm. A real Jira site is checked only when ARC_LIVE_JIRA_KEY names a ticket on it.
+// session:brainstorm. A real Jira site is checked only when ARC_LIVE_JIRA_KEY names a ticket on it. A working agent's
+// live turn ending while the reader is up its Rendered transcript keeps their place (W3-9): a roster row over a real tab
+// with no controller, whose transcript the step writes and appends to, and whose state it flips to idle.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentPage, closeTabs, makeTab } from "./agent-page-fixtures.mjs";
+import {
+    agentPage,
+    assistantText,
+    closeTabs,
+    focusAgent,
+    makeTab,
+    pinDefaultView,
+    restoreDefaultView,
+    restoreRoster,
+    setRoster,
+    toolResult,
+    toolUse,
+    userText,
+    writeTranscript,
+} from "./agent-page-fixtures.mjs";
 import { connectFakeJira, startFakeJira } from "./jira-fixtures.mjs";
 import { runWsh, vaultRemote, vaultRoot } from "./notes-wsh.mjs";
 import { APP_MOD, skipStep } from "./scenarios-shared.mjs";
@@ -393,6 +409,180 @@ async function stoppedStep(h) {
     };
 }
 
+// W3-9: a live turn ending while the reader is up its transcript. Finished turns before it make the view scroll; its
+// Bash calls are the steps the reader walks to with k and opens with Enter
+const HOLD_FILLER_TURNS = 14;
+const HOLD_STEPS = ["List the fold's callers", "Read the fold rules", "Count the cursor stops", "Check the turn's end"];
+// the step the reader opens: two above the newest
+const HOLD_OPENED = HOLD_STEPS[1];
+const HOLD_OUTPUT_LINES = 30;
+const HOLD_REPLY = "The fold rules hold the reader's place.";
+const KEY_GAP_MS = 120;
+// the transcript tails its file and the roster's state reaches the view within this
+const HOLD_WAIT_MS = 10_000;
+// the scroll may move by a rounding pixel
+const SCROLL_SLACK = 2;
+const SURF = `document.querySelector("[data-cockpit-surface-wrap]")`;
+const HOLD_KEY = { k: { key: "k", code: "KeyK" }, enter: { key: "Enter", code: "Enter" }, end: { key: "End", code: "End" } };
+
+function holdTranscript(dir, name) {
+    const t0 = Date.now() - 60 * 60 * S;
+    const iso = (ms) => new Date(ms).toISOString();
+    const filler = Array.from({ length: HOLD_FILLER_TURNS }, (_, i) => [
+        userText(`Question ${i + 1}: what folds at step ${i + 1}?`, { ts: iso(t0 + i * 60 * S) }),
+        assistantText(`Step ${i + 1} folds nothing: it is prose only.`, { ts: iso(t0 + i * 60 * S + 10 * S) }),
+    ]).flat();
+    const tLive = Date.now() - 60 * S;
+    const output = Array.from({ length: HOLD_OUTPUT_LINES }, (_, i) => `narrationtimeline.tsx:${i + 1}: fold rule ${i + 1}`).join("\n");
+    const calls = HOLD_STEPS.flatMap((description, i) => {
+        const id = `toolu_hold_${i}`;
+        // not a test run: the Rendered view opens a test card's body by itself
+        return [
+            toolUse(id, "Bash", { command: `rg -n fold frontend/app/view/agents --max-count ${i + 1}`, description }, { ts: iso(tLive + (2 + 2 * i) * S) }),
+            toolResult(id, output, { ts: iso(tLive + (3 + 2 * i) * S) }),
+        ];
+    });
+    return writeTranscript(dir, name, [
+        ...filler,
+        userText("Walk the fold rules while the turn runs.", { ts: iso(tLive) }),
+        assistantText("Reading the fold's callers and rules.", { ts: iso(tLive + S) }),
+        ...calls,
+    ]);
+}
+
+// the Agent surface's transcript: the drawn cursor and the stored key, the opened step's head and its top against the
+// scroller, the scroll offset and whether it sits at the end, and the turn's fold line
+const HOLD_PROBE = (agentId, title) => `
+    const C = await mod("app/view/agents/transcriptcursorstore.ts");
+    const sc = [...(${SURF}?.querySelectorAll("[data-rendered-scroll]") ?? [])].find((e) => e.checkVisibility()) ?? null;
+    if (sc == null) return { scroller: false };
+    const box = sc.getBoundingClientRect();
+    const step = [...sc.querySelectorAll("[data-step]")].find((e) => e.textContent.includes(${JSON.stringify(title)}));
+    const stop = step?.closest("[data-transcript-stop]") ?? null;
+    const head = stop?.querySelector("[data-step-head]") ?? null;
+    const fold = sc.querySelector("[data-turn-fold] [data-fold]");
+    return {
+        scroller: true,
+        stop: stop?.dataset.transcriptStop ?? null,
+        shown: step != null && step.checkVisibility(),
+        expanded: head?.getAttribute("aria-expanded") ?? null,
+        rowTop: step == null ? null : Math.round(step.getBoundingClientRect().top - box.top),
+        cursor: sc.querySelector("[data-transcript-cursor]")?.dataset.transcriptStop ?? null,
+        key: globalStore.get(C.transcriptCursorAtom(${JSON.stringify(agentId)})),
+        scrollTop: Math.round(sc.scrollTop),
+        atEnd: sc.scrollHeight - sc.clientHeight - sc.scrollTop <= ${SCROLL_SLACK},
+        live: sc.querySelector("[data-turn-live]") != null,
+        fold: fold == null ? null : fold.getAttribute("aria-expanded"),
+        reply: sc.textContent.includes(${JSON.stringify(HOLD_REPLY)}),
+    };`;
+
+// waits for test(probe), run in the page from its source
+const holdUntil = (h, agentId, test) =>
+    agentPage(
+        h,
+        `const read = async () => { ${HOLD_PROBE(agentId, HOLD_OPENED)} };
+        const test = ${test};
+        let last = await read();
+        const end = Date.now() + ${HOLD_WAIT_MS};
+        while (!(last.scroller && test(last)) && Date.now() < end) {
+            await nap(50);
+            last = await read();
+        }
+        return { ok: last.scroller && test(last), ...last };`
+    );
+
+// keys on the surface wrapper, focused first, so the transcript holds the keyboard. Dispatched from page JS: CDP key
+// events need page focus the WebView often lacks
+const holdPress = (h, keys) =>
+    agentPage(
+        h,
+        `const el = ${SURF};
+        if (el == null) return false;
+        for (const k of ${JSON.stringify(keys)}) {
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...k }));
+            await nap(${KEY_GAP_MS});
+        }
+        return true;`
+    );
+
+async function turnEndSteps(h, ctx, steps) {
+    const names = [
+        "7a. a live turn ends while the reader is up it: the step they walked to with k and opened with Enter stays open, the cursor stays on it, and neither the scroll nor the step's row moves",
+        "7b. End follows again: the finished turn folds into its Worked for line",
+    ];
+    try {
+        // the fixture feed the earlier steps showed is a modal, which mutes the transcript's keys
+        await clearTranscript(h);
+        const label = `verify-live-hold-${ctx.stamp}`;
+        const path = holdTranscript(ctx.project, label);
+        const tab = await makeTab(h, ctx, { label, blockMeta: { view: "term", controller: null } });
+        const row = {
+            id: tab.tabId,
+            name: label,
+            project: "fx-hold",
+            task: "a finished turn keeps the reader's place",
+            agent: "claude",
+            model: "claude-opus-5-5",
+            blockId: tab.blockId,
+            transcriptPath: path,
+        };
+        await pinDefaultView(h, "rendered");
+        await setRoster(h, [{ ...row, state: "working", activeMs: 60_000 }]);
+        await focusAgent(h, tab.tabId);
+        // a page without OS focus fires no focus events, and the cursor hides on them while a field is focused
+        await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+        ctx.focusEmulated = true;
+        const drawn = await holdUntil(h, tab.tabId, (p) => p.live && p.stop != null && p.expanded === "false");
+        // k up to the step, one press per stop, from the newest
+        let at = drawn;
+        for (let i = 0; i < 8 && at.cursor !== at.stop; i++) {
+            await holdPress(h, [HOLD_KEY.k]);
+            at = await holdUntil(h, tab.tabId, (p) => p.cursor != null);
+        }
+        await holdPress(h, [HOLD_KEY.enter]);
+        const before = await holdUntil(h, tab.tabId, (p) => p.expanded === "true" && p.cursor === p.stop && p.key === p.stop);
+        await settle(h, MOTION_MS);
+        const held = await holdUntil(h, tab.tabId, () => true);
+        await h.shot("cdp-shots/transcript-live-hold-before.png");
+
+        appendFileSync(path, assistantText(HOLD_REPLY, { ts: new Date().toISOString() }) + "\n");
+        await setRoster(h, [{ ...row, state: "idle", idleSince: Date.now() }]);
+        const ended = await holdUntil(h, tab.tabId, (p) => !p.live && p.reply);
+        await settle(h, MOTION_MS);
+        const after = await holdUntil(h, tab.tabId, () => true);
+        await h.shot("cdp-shots/transcript-live-hold-ended.png");
+        steps.push({
+            step: names[0],
+            ok:
+                drawn.ok &&
+                before.ok &&
+                ended.ok &&
+                after.shown &&
+                after.expanded === "true" &&
+                after.fold === null &&
+                after.cursor === held.stop &&
+                after.key === held.stop &&
+                Math.abs(after.scrollTop - held.scrollTop) <= SCROLL_SLACK &&
+                Math.abs(after.rowTop - held.rowTop) <= SCROLL_SLACK,
+            detail: show({ drawn, before, held, ended: { ok: ended.ok, live: ended.live, fold: ended.fold }, after }),
+        });
+
+        await holdPress(h, [HOLD_KEY.end]);
+        const folded = await holdUntil(h, tab.tabId, (p) => p.fold === "false" && !p.shown && p.key == null && p.atEnd);
+        await h.shot("cdp-shots/transcript-live-hold-folded.png");
+        steps.push({ step: names[1], ok: folded.ok, detail: show(folded) });
+    } catch (e) {
+        // each step the throw cut short is one FAIL
+        for (const step of names) {
+            if (!steps.some((s) => s.step === step)) steps.push({ step, ok: false, detail: `threw: ${e?.message ?? e}` });
+        }
+    } finally {
+        await restoreRoster(h);
+        await agentPage(h, `const model = agentsModel(); globalStore.set(model.focusIdAtom, undefined); globalStore.set(model.surfaceAtom, "cockpit"); return true;`);
+    }
+}
+
 export const transcriptLive = {
     name: "transcript-live",
     surface: "cockpit",
@@ -431,6 +621,7 @@ export const transcriptLive = {
         await noteStep(h, ctx, steps);
         await agentStep(h, ctx, steps);
         await judgeStep(h, ctx, steps);
+        await turnEndSteps(h, ctx, steps);
         steps.push(ctx.liveJira);
         return steps;
     },
@@ -445,6 +636,11 @@ export const transcriptLive = {
         };
         await step("put JiraShowCommand back", () => h.ev(refuseJiraShow(false)));
         await step("put openExternal back", () => h.ev(restoreOpenExternal));
+        if (ctx.focusEmulated) {
+            await step("turn focus emulation off", () => h.cdp("Emulation.setFocusEmulationEnabled", { enabled: false }));
+        }
+        await step("restore the roster", () => restoreRoster(h));
+        await step("restore the default view", () => restoreDefaultView(h));
         await step("close the peek", () => h.ev(closePeekExpr));
         await step("clear the transcript", () => clearTranscript(h));
         await step("close the session's tab", () => closeTabs(h, ctx));

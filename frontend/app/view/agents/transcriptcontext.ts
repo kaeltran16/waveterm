@@ -26,6 +26,9 @@ export interface TranscriptContext {
     conductorOf?: { effortId: string; title: string };
     // the entries do not reach the transcript's start, so the oldest prompt among them is not the session's first
     startMissing?: boolean;
+    // the reader follows the newest (the Rendered view's stick-to-bottom); false holds a turn that ends open until they
+    // follow again. Only the Rendered view sets it, so other hosts fold a turn as it ends
+    following?: boolean;
 }
 
 export function transcriptContextFor(input: {

@@ -38,6 +38,13 @@ export function foldSettledAtMount(turn: { live: boolean; finishing: boolean }):
     return !turn.finishing && !turn.live;
 }
 
+// Whether a turn that is not settled settles now. A finished turn holds open while the reader is up the transcript
+// (the cursor walked up, a step opened, scrolled by hand), so what they read neither closes nor moves under them; it
+// settles once they follow again. A host that passes no reader state settles it as soon as it ends.
+export function foldSettles(turn: { live: boolean; following?: boolean }): boolean {
+    return !turn.live && turn.following !== false;
+}
+
 // Whether a turn's work draws open: a find is active (unfold), the turn is live (even once settled, since an interrupted
 // turn can fold for a moment before its interruption lands), it has not settled, or the reader toggled it open.
 export function foldOpen(turn: { unfold: boolean; live: boolean; settled: boolean; toggled: boolean }): boolean {
