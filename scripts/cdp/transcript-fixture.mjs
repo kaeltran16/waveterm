@@ -3,6 +3,7 @@
 // cache and run events and hands the timeline a TranscriptContext holding the live cockpit model.
 
 import { fileURLToPath } from "node:url";
+import { APP_MOD } from "./scenarios-shared.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -80,6 +81,7 @@ export async function waitSeam(h) {
 }
 
 export async function clearTranscript(h) {
+    await h.ev(`window.__narrationFeedLive?.stop()`);
     await h.ev(`window.__narrationFeedFixture?.clear()`);
     // the modal's key is stable, so a show during the exit motion would revive the old feed
     for (let i = 0; i < CLEAR_POLLS && (await h.ev(`${rootExpr} != null`)); i++) await sleep(CLEAR_POLL_MS);
@@ -93,6 +95,44 @@ export async function showTranscript(h, { entries, width, ...opts }) {
     for (let i = 0; i < SHOW_POLLS && !(await h.ev(`${rootExpr} != null`)); i++) await sleep(SHOW_POLL_MS);
     await settle(h, SETTLE_MS);
 }
+
+// a transcript file streamed into the fixture modal as a live host gets it: the app's own stream (livetranscript.ts)
+// tails the file through wavesrv, trims it past its retention cap and stamps each entries array with the trim's
+// offset, and each publish replaces the modal's entries in place, so the timeline re-renders rather than remounting.
+// clearTranscript ends the stream. opts as showTranscript's.
+export async function showLiveTranscript(h, { id, path, width, ...opts }) {
+    await clearTranscript(h);
+    await h.ev(`(async () => {
+        ${APP_MOD}
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { modalsModel } = await mod("app/store/modalmodel.ts");
+        const L = await mod("app/view/agents/livetranscript.ts");
+        const A = await mod("app/view/agents/livetranscriptatoms.ts");
+        const id = ${JSON.stringify(id)};
+        const entriesAtom = A.entriesAtomFor(id);
+        window.__narrationFeedFixture.show(globalStore.get(entriesAtom), ${width}, ${JSON.stringify(opts)});
+        const feed = () => {
+            const entries = globalStore.get(entriesAtom);
+            globalStore.set(modalsModel.modalsAtom, globalStore.get(modalsModel.modalsAtom).map((m) =>
+                m.displayName === "NarrationFeedFixtureModal" ? { ...m, props: { ...m.props, entries } } : m));
+        };
+        const unsub = globalStore.sub(entriesAtom, feed);
+        window.__narrationFeedLive = {
+            base: () => A.entryBase(globalStore.get(entriesAtom)),
+            stop: () => {
+                unsub();
+                L.stopTranscriptStream(id);
+                delete window.__narrationFeedLive;
+            },
+        };
+        L.startTranscriptStream(id, ${JSON.stringify(path)}, "claude");
+    })()`);
+    for (let i = 0; i < SHOW_POLLS && !(await h.ev(`${rootExpr} != null`)); i++) await sleep(SHOW_POLL_MS);
+    await settle(h, SETTLE_MS);
+}
+
+// how many entries the live stream's head trims have dropped (entryBase); null with no live stream
+export const liveEntryBase = (h) => h.ev(`window.__narrationFeedLive?.base() ?? null`);
 
 // a finished turn's work sits behind its "Worked for" line: open every closed one, and let the reveal settle. Returns
 // how many it opened.
