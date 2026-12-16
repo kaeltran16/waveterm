@@ -10,7 +10,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type PrimitiveAtom, type WritableAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { contextLevel } from "./agentrailmodel";
-import { hasAnswerableAsk, type AgentVM } from "./agentsviewmodel";
+import { hasAnswerableAsk, turnOpen, type AgentVM } from "./agentsviewmodel";
 import {
     brainstormPhase,
     confirmableGuesses,
@@ -181,7 +181,7 @@ export function composerBox(
     const docked = askDocked(agent);
     const askAnswer = docked && !bash;
     const askBlocks = docked && bash;
-    const working = agent.state === "working";
+    const working = turnOpen(agent);
     const kind = working ? "working" : hasTranscript ? "idle" : "new";
     const route = bash || askAnswer ? null : brainstorm;
     const target = askAnswer ? askTarget(agent, askQi) : null;

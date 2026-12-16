@@ -743,8 +743,7 @@ export function runProgress(dag: TaskGroup | undefined): { done: number; skipped
 }
 
 // leadStandingBy reports a lead sitting at its prompt while its run's plan executes: between wakes it only waits
-// for the engine, and the roster's folding of waiting into working would read that as busy. An asking lead waits
-// on you, not the engine.
+// for the engine. An asking lead waits on you, not the engine.
 export function leadStandingBy(
     agent: Pick<AgentVM, "atPrompt"> & Partial<Pick<AgentVM, "state">>,
     run: RunInfo

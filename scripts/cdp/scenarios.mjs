@@ -254,6 +254,8 @@ import { HUB_PANE_SCENARIOS } from "./scenarios-hub-pane.mjs";
 import { HUB_TIMELINE_SCENARIOS } from "./scenarios-hub-timeline.mjs";
 import { HUB_PLAN_SCENARIOS } from "./scenarios-hub-plan.mjs";
 import { STOPPED_AGENTS_SCENARIOS } from "./scenarios-stopped-agents.mjs";
+import { NEEDS_YOU_SCENARIOS } from "./scenarios-needs-you.mjs";
+import { STATUS_WORDS_SCENARIOS } from "./scenarios-status-words.mjs";
 
 
 export const SCENARIOS = [
@@ -491,4 +493,6 @@ export const SCENARIOS = [
     ...HUB_TIMELINE_SCENARIOS,
     ...HUB_PLAN_SCENARIOS,
     ...STOPPED_AGENTS_SCENARIOS,
+    ...NEEDS_YOU_SCENARIOS,
+    ...STATUS_WORDS_SCENARIOS,
 ];

@@ -3100,8 +3100,7 @@ export default function (_kit) {
                     ctx.askRaised = true;
                     // the live roster takes a session's terminal only with a cwd, which every launched agent's block has
                     await h.rpc("setmeta", { oref: aOref, meta: { "cmd:cwd": "~" } });
-                    // claude's permission notification for the question dialog leaves waiting as the retained state, which
-                    // alone reads as working
+                    // claude's permission notification for the question dialog leaves waiting as the retained state
                     await publishStatus(h, ctx, ctx.aBlock, { state: "waiting", model: MODEL_ID, transcriptpath: ctx.aPath }, 1);
                     await h.reload();
                     const TREE = `document.querySelector('[data-agent-tree] [data-tree-agent="${ctx.aId}"]')`;

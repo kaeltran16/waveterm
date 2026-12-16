@@ -23,7 +23,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { openAgentDiff, openRunDiff } from "./agentdiffnav";
 import type { AgentsViewModel } from "./agents";
 import { formatAgo, type AgentVM } from "./agentsviewmodel";
-import { attentionAtom } from "./attentionstore";
 import { runAtom } from "./channelsstore";
 import { ChildAskEntry } from "./childaskcard";
 import { ASK_OWNER_USER, childAskKey } from "./childaskmodel";
@@ -137,7 +136,7 @@ function answerAsk(model: AgentsViewModel, asker: AgentVM): void {
 export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     const now = useAtomValue(model.nowAtom);
     const runWait = useAtomValue(runWaitAtom(run.runId));
-    const waitItem = useAtomValue(attentionAtom).find((i) => i.key === runWait?.key);
+    const waitItem = runWait?.item;
     // a stopped agent has a card of its own, which the run draws before the list names it; while Arc restarts a lead
     // nothing here waits on you
     const stopWaits = waitItem?.kind === "run-stopped";
@@ -159,12 +158,11 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     const review = planReviewRow(run.dag, events, now);
     const final = finalRow(run.dag, events, now);
     const rowIds = [review ? "planreview" : "", ...rows.map((r) => r.id), final ? "final" : ""].filter(Boolean);
-    const anchor = wait != null ? waitAnchor(waitItem, wait, rowIds) : null;
+    const anchor = wait != null ? waitAnchor(wait, rowIds) : null;
     // the wait's card under the row it sits at; every slot stays mounted, so a handled wait folds away (moment 6b)
     const waitAt = (at: string) => (
         <WaitSlot
             wait={anchor === at ? wait : null}
-            item={waitItem}
             now={now}
             padded={at !== "top"}
             onAnswer={asker != null ? () => answerAsk(model, asker) : undefined}
@@ -393,13 +391,11 @@ function TaskRow({
 // and flashes once when it becomes yours (moment 14), its minutes roll (12), and it folds away once handled (6b).
 function WaitSlot({
     wait,
-    item,
     now,
     padded,
     onAnswer,
 }: {
     wait: RunWait | null;
-    item: AttentionItem | undefined;
     now: number;
     padded: boolean;
     onAnswer?: () => void;
@@ -409,7 +405,7 @@ function WaitSlot({
         <PaneReveal open={wait != null}>
             {shown != null ? (
                 <div className={padded ? "pb-[12px] pl-[38px] pr-[14px] pt-[2px]" : "pb-[10px]"}>
-                    <WaitCard wait={shown} since={item?.waitingsince} now={now} onAnswer={onAnswer} />
+                    <WaitCard wait={shown} now={now} onAnswer={onAnswer} />
                 </div>
             ) : null}
         </PaneReveal>
@@ -482,26 +478,15 @@ function WaitNote({ wait, mine }: { wait: RunWait; mine: boolean }) {
     );
 }
 
-function WaitCard({
-    wait,
-    since,
-    now,
-    onAnswer,
-}: {
-    wait: RunWait;
-    since: number | undefined;
-    now: number;
-    onAnswer?: () => void;
-}) {
-    // one the lead has is listed as yours, but there is nothing for you to do yet
-    const mine = wait.owner === "you" && !wait.leadHas;
+function WaitCard({ wait, now, onAnswer }: { wait: RunWait; now: number; onAnswer?: () => void }) {
+    const mine = wait.owner === "you";
     const flash = useChangeFlash(mine);
     return (
         <RunCard
             data-workspace-run-wait={wait.owner}
             mine={mine}
             head={wait.short}
-            since={since}
+            since={wait.since}
             now={now}
             flash={flash}
         >

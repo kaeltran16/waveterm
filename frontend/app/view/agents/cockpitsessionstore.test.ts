@@ -20,6 +20,7 @@ import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { popupBubble } from "./attentionpopup";
 import { attentionAtom } from "./attentionstore";
+import { brainstormsAtom, type BrainstormState } from "./brainstormstore";
 import {
     cockpitRunsAtom,
     cockpitViewAtomFor,
@@ -27,14 +28,19 @@ import {
     escalationStateAtom,
     fetchChannelRuns,
     hubRunCountsAtomFor,
-    outwardAttentionAtomFor,
+    needsYouAtomFor,
+    promptedAtom,
     refreshCockpitRuns,
     runWaitAtom,
+    standingsAtomFor,
     stepCockpit,
+    tileWaitsAtomFor,
     undismissSession,
 } from "./cockpitsessionstore";
 import { devMockEffortsAtom } from "./devmock";
 import { NO_LINEAGE, runInfoOf, type Lineage } from "./runlineage";
+import { getAgentStatusAtom } from "./session-models/agentstatusstore";
+import type { AgentStanding } from "./statuswords";
 
 const TRANSCRIPT = "C:\\t\\det.jsonl";
 const run = (id: string, over: Partial<Run> = {}): Run =>
@@ -51,12 +57,12 @@ const item = (over: Partial<AttentionItem>): AttentionItem =>
         ...over,
     }) as AttentionItem;
 
-function fakeModel(agents: AgentVM[]) {
+function fakeModel(agents: AgentVM[], base: AgentVM[] = []) {
     const agentsAtom = atom(agents) as PrimitiveAtom<AgentVM[]>;
     const lineageAtom = atom(NO_LINEAGE) as PrimitiveAtom<Lineage>;
     const model = {
         agentsAtom,
-        baseRosterAtom: atom<AgentVM[]>([]),
+        baseRosterAtom: atom<AgentVM[]>(base),
         lineageAtom,
         structuralNowAtom: atom(Date.now()),
     } as unknown as AgentsViewModel;
@@ -94,9 +100,10 @@ afterEach(() => {
     globalStore.set(escalationStateAtom, {});
     globalStore.set(devMockEffortsAtom, null);
     globalStore.set(cockpitRunsAtom, { byChannel: {}, fetchedAt: {}, loadedAt: null });
+    globalStore.set(brainstormsAtom, {});
 });
 
-describe("the outward attention list", () => {
+describe("the needs-you list", () => {
     it("holds a run wait only once it is yours, with the reason, and keeps it yours", () => {
         const { model, setAgents } = fakeModel([det("working")]);
         loaded({ c1: [run("r1", { origintranscript: TRANSCRIPT })] });
@@ -104,7 +111,7 @@ describe("the outward attention list", () => {
         const other = item({ key: "worker-orphan:t1", kind: "worker-orphan" });
         globalStore.set(attentionAtom, [wait, other]);
         stepCockpit(model);
-        const outward = outwardAttentionAtomFor(model);
+        const outward = needsYouAtomFor(model);
 
         const before = globalStore.get(outward);
         expect(before.map((i) => i.key)).toEqual([other.key]);
@@ -128,8 +135,83 @@ describe("the outward attention list", () => {
         const { model } = fakeModel([det("idle")]);
         globalStore.set(attentionAtom, [item({ key: "w", runid: "r1" })]);
         stepCockpit(model);
-        expect(globalStore.get(outwardAttentionAtomFor(model))).toEqual([]);
+        expect(globalStore.get(needsYouAtomFor(model))).toEqual([]);
         expect(globalStore.get(runWaitAtom("r1"))).toBeNull();
+    });
+
+    it("in a conducted run, holds each agent's prompt at once and never what the lead has", () => {
+        const { model } = fakeModel([det("working")]);
+        loaded({ c1: [run("r1", { origintranscript: TRANSCRIPT }), run("r2", { origintranscript: TRANSCRIPT })] });
+        const prompts = ["agent-permission", "agent-trust", "agent-dialog"].map((kind) =>
+            item({ kind, key: `${kind}:block:b-${kind}`, runid: "r1", channelid: "c1", oref: `tab:${kind}` })
+        );
+        const leads = item({ key: "dag-blocked:d2", runid: "r2", channelid: "c1", leadhas: true });
+        globalStore.set(attentionAtom, [leads, ...prompts]);
+        stepCockpit(model);
+        // it came from no conductor, so it says no reason
+        expect(globalStore.get(needsYouAtomFor(model))).toEqual(prompts);
+        expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "you", item: prompts[0] });
+        expect(globalStore.get(runWaitAtom("r2"))).toMatchObject({ owner: "lead", item: leads });
+        expect(globalStore.get(hubRunCountsAtomFor(model)).waits).toBe(1);
+    });
+
+    it("starts a conductor's five minutes when a block leaves the lead, not before", () => {
+        const { model } = fakeModel([det("idle")]);
+        loaded({ c1: [run("r1", { origintranscript: TRANSCRIPT })] });
+        const block = item({ key: "dag-blocked:d1", runid: "r1", channelid: "c1" });
+        globalStore.set(attentionAtom, [{ ...block, leadhas: true }]);
+        stepCockpit(model);
+        expect(globalStore.get(escalationStateAtom)).toEqual({});
+    });
+
+    const block = "b-prompt";
+    const asker = det("idle", { blockId: block, atPrompt: true });
+    const brainstorm = {
+        topic: "chat-ux",
+        file: { title: "Chat", parts: [], question: { n: 2, text: "Which side?" } },
+    } as unknown as BrainstormState;
+    it.each<[string, Partial<AttentionItem> | null, string]>([
+        ["nothing else", null, "brainstorm"],
+        ["its own question", { kind: "ask", key: `ask:block:${block}`, askoref: `block:${block}` }, "ask"],
+        ["a permission request", { kind: "agent-permission", key: `permission:block:${block}` }, "agent-permission"],
+        ["a dialog", { kind: "agent-dialog", key: `dialog:block:${block}` }, "agent-dialog"],
+    ])("gives an agent whose brainstorm asks one item, beside %s", (_, over, want) => {
+        const { model } = fakeModel([asker], [asker]);
+        globalStore.set(brainstormsAtom, { det: brainstorm });
+        globalStore.set(attentionAtom, over ? [item({ oref: "tab:det", ...over })] : []);
+        const list = globalStore.get(needsYouAtomFor(model));
+        expect(list.map((i) => i.kind)).toEqual([want]);
+        expect(globalStore.get(tileWaitsAtomFor(model))).toEqual({ det: list });
+    });
+
+    it("drops an agent's prompt once the agent reports past it, before the next poll does", () => {
+        const { model } = fakeModel([det("working", { blockId: "b-past" })]);
+        const dialog = item({ kind: "agent-dialog", key: "dialog:block:b-past", oref: "tab:det", waitingsince: 100 });
+        globalStore.set(attentionAtom, [dialog]);
+        expect(globalStore.get(needsYouAtomFor(model))).toEqual([dialog]);
+        expect([...globalStore.get(promptedAtom)]).toEqual([["det", 100]]);
+        const oref = "block:b-past";
+        globalStore.set(getAgentStatusAtom(oref), { oref, state: "working", ts: 200 } as AgentStatusData);
+        expect(globalStore.get(needsYouAtomFor(model))).toEqual([]);
+        expect(globalStore.get(promptedAtom).size).toBe(0);
+    });
+});
+
+describe("tileWaitsAtomFor", () => {
+    it("gives a session its own items, and neither its run's nor another agent's", () => {
+        const own = det("asking", { blockId: "b-own" });
+        const helper = det("asking", { id: "helper", blockId: "b-helper", parentTabId: "det" });
+        const { model } = fakeModel([own, helper]);
+        loaded({ c1: [run("r1")] });
+        const ask = item({ kind: "ask", key: "ask:block:b-own", askoref: "block:b-own" });
+        globalStore.set(attentionAtom, [
+            item({ key: "dag-blocked:d1", runid: "r1", channelid: "c1" }),
+            ask,
+            item({ kind: "agent-permission", key: "permission:block:b-helper", oref: "tab:helper" }),
+        ]);
+        stepCockpit(model);
+        expect(globalStore.get(needsYouAtomFor(model))).toHaveLength(3);
+        expect(globalStore.get(tileWaitsAtomFor(model))).toEqual({ det: [ask] });
     });
 });
 
@@ -203,7 +285,9 @@ describe("refreshCockpitRuns", () => {
         stepCockpit(model);
         const readers: Atom<unknown>[] = [
             cockpitViewAtomFor(model),
-            outwardAttentionAtomFor(model),
+            needsYouAtomFor(model),
+            standingsAtomFor(model),
+            tileWaitsAtomFor(model),
             hubRunCountsAtomFor(model),
         ];
         const before = readers.map((a) => globalStore.get(a));
@@ -364,6 +448,38 @@ describe("a run lead's tile", () => {
         const { model, setLineage } = fakeModel([{ ...lead, state }]);
         setLineage(lineage(store({ status: "done", autonomous: false, land: { state: "held" } as RunLand })));
         expect(globalStore.get(cockpitViewAtomFor(model)).sessions.map((s) => s.agent.id)).toEqual(want);
+    });
+
+    it.each<[string, Partial<Run>, Partial<TaskGroup> | undefined, AgentStanding]>([
+        ["planning on its own", { autonomous: true }, undefined, "idle"],
+        ["planning, for you to approve", { autonomous: false }, undefined, "your-turn"],
+        ["with a plan at work", { autonomous: true, dagoref: DAG }, { autonomous: true }, "watching"],
+        ["with a plan not loaded yet", { autonomous: false, dagoref: DAG }, undefined, "watching"],
+        ["of a run that is over", { status: "done", dagoref: DAG }, { status: "done" }, "idle"],
+    ])("a lead at its prompt stands, %s, as its run says, and its worker idle", (_, over, dag, want) => {
+        // seen at work first, so the tile is not quiet
+        const { model, setAgents, setLineage } = fakeModel([lead, worker]);
+        setLineage(lineage(store(over), dag));
+        stepCockpit(model);
+        setAgents([lead, worker].map((a) => ({ ...a, state: "idle", idleSince: Date.now() })));
+        stepCockpit(model);
+        expect(globalStore.get(standingsAtomFor(model))).toEqual({ lead: want, worker: "idle" });
+    });
+});
+
+describe("standingsAtomFor", () => {
+    it("says your turn of a session until it is dismissed, and never of an agent it started", () => {
+        const helper = (state: AgentVM["state"]) => det(state, { id: "helper", parentTabId: "det" });
+        const { model, setAgents } = fakeModel([det("working"), helper("working")]);
+        stepCockpit(model);
+        const standings = standingsAtomFor(model);
+        expect(globalStore.get(standings)).toEqual({ det: "working", helper: "working" });
+        setAgents([det("idle"), helper("idle")]);
+        stepCockpit(model);
+        expect(globalStore.get(standings)).toEqual({ det: "your-turn", helper: "idle" });
+        setAgents([det("idle"), helper("asking")]);
+        dismissSession("det");
+        expect(globalStore.get(standings)).toEqual({ det: "idle", helper: "asking" });
     });
 });
 

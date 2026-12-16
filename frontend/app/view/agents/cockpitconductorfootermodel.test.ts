@@ -32,6 +32,7 @@ const run = (id: string, over: Partial<Run> = {}): Run =>
 const yours = (runId: string): RunWait => ({
     runId,
     key: `k-${runId}`,
+    item: { kind: "dag-blocked", key: `k-${runId}` } as AttentionItem,
     short: "Final failed",
     label: "The final stage failed",
     owner: "you",

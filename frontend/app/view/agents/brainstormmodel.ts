@@ -5,7 +5,7 @@
 // brainstorm.json. The agent writes the file; Arc only reads it and types one line back.
 
 import type { NewRunPrefill } from "@/app/view/jarvis/newrun";
-import type { AgentVM } from "./agentsviewmodel";
+import { turnOpen, type AgentVM } from "./agentsviewmodel";
 import { canvasDir, canvasProjectDir, join } from "./canvasmodel";
 
 export const BRAINSTORM_POLL_MS = 3000;
@@ -554,15 +554,19 @@ const PENDING_JUDGED = "Taking in the judge’s result.";
 
 // the agent has taken a line delivered at `at` once its turn ends after it, or its file changed while it is not at
 // work. A write mid-turn settles nothing: a line sent before that turn ends would join it, not start the next
-function lineTaken(at: number, written: boolean, agent: Pick<AgentVM, "state" | "idleSince"> | undefined): boolean {
+function lineTaken(
+    at: number,
+    written: boolean,
+    agent: Pick<AgentVM, "state" | "idleSince" | "midTurn"> | undefined
+): boolean {
     const turnEnded = agent?.state === "idle" && agent.idleSince != null && agent.idleSince > at;
-    return turnEnded || (written && agent?.state !== "working");
+    return turnEnded || (written && (agent == null || !turnOpen(agent)));
 }
 
 export function settleSent(
     sent: SentLine | null,
     modifiedMs: number | null,
-    agent: Pick<AgentVM, "state" | "idleSince"> | undefined
+    agent: Pick<AgentVM, "state" | "idleSince" | "midTurn"> | undefined
 ): SentLine | null {
     if (sent == null) {
         return null;
@@ -663,10 +667,10 @@ export function builderCheckView(
 export function terminalAnswer(
     f: BrainstormFile,
     modifiedMs: number | null,
-    agent: Pick<AgentVM, "state" | "brainstormJudge"> | undefined,
+    agent: Pick<AgentVM, "state" | "brainstormJudge" | "midTurn"> | undefined,
     turnStartMs: number | undefined
 ): SentLine | null {
-    if (f.question == null || agent?.state !== "working" || modifiedMs == null || turnStartMs == null) {
+    if (f.question == null || agent == null || !turnOpen(agent) || modifiedMs == null || turnStartMs == null) {
         return null;
     }
     if (turnStartMs <= modifiedMs) {

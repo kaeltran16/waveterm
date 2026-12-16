@@ -646,11 +646,11 @@ export const cockpitThumbs = {
             const P = await mod("app/view/agents/attentionpopup.ts");
             const model = agentsModel();
             const key = ${JSON.stringify(KEY.rf)};
-            const before = globalStore.get(C.outwardAttentionAtomFor(model));
+            const before = globalStore.get(C.needsYouAtomFor(model));
             const track = globalStore.get(C.escalationStateAtom)[key];
             if (track == null) return { error: "the wait has no escalation track" };
             globalStore.set(C.escalationStateAtom, (prev) => ({ ...prev, [key]: { ...prev[key], watchedMs: M.WAIT_TIMER_MS } }));
-            const after = globalStore.get(C.outwardAttentionAtomFor(model));
+            const after = globalStore.get(C.needsYouAtomFor(model));
             const bubble = P.popupBubble(before, after, false);
             return { beforeHas: before.some((i) => i.key === key), afterHas: after.some((i) => i.key === key), bubble };`
         );

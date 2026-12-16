@@ -9,7 +9,7 @@ import * as WOS from "@/app/store/wos";
 import { useAtomValue } from "jotai";
 import { useEffect, useMemo } from "react";
 import type { AgentsViewModel } from "./agents";
-import type { AgentEntry, AgentVM } from "./agentsviewmodel";
+import { turnOpen, type AgentEntry, type AgentVM } from "./agentsviewmodel";
 import { arrivals, dismissed, EMPTY_MEMORY, offers, remember, type AutoOpenMemory } from "./autoopenmodel";
 import { brainstormAtom, brainstormWaitOf } from "./brainstormstore";
 import { canvasStateAtom } from "./canvasstore";
@@ -50,7 +50,7 @@ export function useAutoOpen(model: AgentsViewModel, agent: AgentVM, entries: Age
     const conductor = conducted != null;
     const autonomy = conducted?.autonomy?.state;
     const wait = brainstormWaitOf(bs, agent, autonomy)?.key ?? null;
-    const working = agent.state === "working";
+    const working = turnOpen(agent);
     const offered = useMemo(
         () =>
             offers({

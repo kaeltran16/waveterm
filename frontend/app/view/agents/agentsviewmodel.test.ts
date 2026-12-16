@@ -47,6 +47,7 @@ import {
     toggleSelection,
     usageLevel,
     withAsk,
+    withPrompt,
     withRunDone,
     withStartError,
     type AgentActionEntry,
@@ -315,21 +316,6 @@ describe("agentVMFromInput", () => {
         });
     });
 
-    it("maps a waiting row to working, not asking (asking comes only from agent:ask via withAsk)", () => {
-        const input: LiveAgentInput = {
-            id: "tab-2",
-            name: "loom",
-            status: "waiting",
-            model: "claude-opus-4-8",
-            ts: NOW - 240_000,
-        };
-        const vm = agentVMFromInput(input, NOW);
-        expect(vm.state).toBe("working");
-        expect(vm.activeMs).toBe(240_000);
-        expect(vm.blockedMs).toBeUndefined();
-        expect(vm.model).toBe("opus");
-    });
-
     it("carries the agent identity through to the vm (drives projector selection)", () => {
         const vm = agentVMFromInput({ id: "tab-c", name: "siem", status: "working", agent: "codex", ts: NOW }, NOW);
         expect(vm.agent).toBe("codex");
@@ -374,11 +360,10 @@ describe("agentVMFromInput", () => {
 });
 
 describe("agentVMFromInput status mapping", () => {
-    it("maps backend 'waiting' (a Notification nudge) to working, not asking", () => {
+    it("maps 'waiting' (a prompt open in the agent's terminal) to asking, its turn still open", () => {
         const vm = agentVMFromInput({ id: "t1", name: "a", status: "waiting", ts: 1000 }, 5000);
-        expect(vm.state).toBe("working");
-        expect(vm.activeMs).toBe(4000);
-        expect(vm.blockedMs).toBeUndefined();
+        expect(vm).toMatchObject({ state: "asking", blockedMs: 4000, midTurn: true });
+        expect(vm.activeMs).toBeUndefined();
     });
     it("maps backend 'asking' (a pending AskUserQuestion) straight to asking, with blockedMs (not idleSince)", () => {
         const vm = agentVMFromInput({ id: "t1", name: "a", status: "asking", ts: 1000 }, 5000);
@@ -390,6 +375,35 @@ describe("agentVMFromInput status mapping", () => {
     it("maps 'working' to working and 'idle' to idle", () => {
         expect(agentVMFromInput({ id: "t", name: "a", status: "working", ts: 1000 }, 2000).state).toBe("working");
         expect(agentVMFromInput({ id: "t", name: "a", status: "idle", ts: 1000 }, 2000).state).toBe("idle");
+    });
+});
+
+describe("withPrompt", () => {
+    const NOW = 1_000_000;
+    const agent = (over: Partial<AgentVM>): AgentVM => ({ id: "t", name: "a", task: "", state: "working", ...over });
+
+    it.each<[string, AgentVM, number | null, Partial<AgentVM>]>([
+        ["no prompt open", agent({ activeMs: 9 }), null, { state: "working" }],
+        [
+            "one open in a turn",
+            agent({ activeMs: 9 }),
+            NOW - 3000,
+            { state: "asking", blockedMs: 3000, activeMs: undefined, midTurn: true },
+        ],
+        [
+            "one a background agent raised past the turn's end",
+            agent({ state: "idle", idleSince: 5 }),
+            NOW - 3000,
+            { state: "asking", blockedMs: 3000, idleSince: undefined },
+        ],
+        [
+            "one beside a question, which keeps its own age",
+            agent({ state: "asking", blockedMs: 7 }),
+            NOW - 3000,
+            { state: "asking", blockedMs: 7 },
+        ],
+    ])("%s", (_, a, since, want) => {
+        expect(withPrompt(a, since, NOW)).toEqual({ ...a, ...want });
     });
 });
 

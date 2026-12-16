@@ -7,6 +7,7 @@
 import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
 import { runLineFace, runStage, runWorkers, stoppedTitle, type RunWait } from "./cockpitsessionmodel";
 import { plural } from "./cockpitsurfacemodel";
+import { runProgress } from "./runlineage";
 import { runStopped } from "./runstopped";
 import { taskRows, taskRunMs } from "./workspaceruntabmodel";
 
@@ -38,15 +39,14 @@ export interface LeadLine {
 const NAMED = { wide: 2, narrow: 1 };
 
 function leadCount(dag: TaskGroup, narrow: boolean): LeadCount {
-    const total = dag.tasks.length;
-    const merged = dag.tasks.filter((t) => t.merged).length;
-    if (merged === total) {
+    const { done, total } = runProgress(dag);
+    if (done === total) {
         return { before: "", n: total, after: narrow ? `/${total}` : ` of ${total} tasks` };
     }
     const workers = plural(runWorkers(dag), "worker");
     return narrow
-        ? { before: "", n: merged + 1, after: `/${total} · ${workers}` }
-        : { before: "Task ", n: merged + 1, after: ` of ${total} · ${workers}` };
+        ? { before: "", n: done + 1, after: `/${total} · ${workers}` }
+        : { before: "Task ", n: done + 1, after: ` of ${total} · ${workers}` };
 }
 
 // with no task running, the final stage's own words while it works, else whether anything is left
@@ -55,7 +55,11 @@ function idleText(lead: LeadLineInput, dag: TaskGroup, now: number): string {
     if (final != null && final.state !== "passed" && final.state !== "unverified") {
         return runStage(lead.run, lead.digest, now);
     }
-    return dag.tasks.every((t) => t.merged) ? "All tasks merged" : "No task running";
+    const { done, total } = runProgress(dag);
+    if (done < total) {
+        return "No task running";
+    }
+    return dag.tasks.every((t) => t.merged) ? "All tasks merged" : "All tasks done";
 }
 
 function runningText(dag: TaskGroup, narrow: boolean): string | null {

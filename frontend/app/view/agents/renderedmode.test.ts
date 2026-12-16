@@ -215,8 +215,11 @@ describe("composerBox", () => {
         expect(boxButton(idle, false)).toBe("send");
         expect(boxButton(idle, true)).toBe("send");
     });
-    it("while working, an empty box offers Stop and a filled one Send (steer)", () => {
-        const box = composerBox(agent({ state: "working" }), true);
+    it.each<[string, Partial<AgentVM>]>([
+        ["working", { state: "working" }],
+        ["at a permission prompt inside a turn", { state: "asking", midTurn: true }],
+    ])("while %s, an empty box offers Stop and a filled one Send (steer)", (_, over) => {
+        const box = composerBox(agent(over), true);
         expect(box).toMatchObject({ kind: "working", askBlocks: false, live: true });
         expect(box.placeholder).not.toBe(composerBox(agent(), true).placeholder);
         expect(boxButton(box, false)).toBe("stop");

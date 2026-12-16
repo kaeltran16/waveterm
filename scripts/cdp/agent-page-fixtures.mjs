@@ -200,6 +200,29 @@ export async function makeTab(h, ctx, { label, blockMeta = { view: "term" }, tab
     return { tabId, blockId };
 }
 
+// an agent:status as a hook publishes it: retained, so the live roster lists the agent, with a ts later than every
+// earlier one, or the server drops it as stale
+export async function publishStatus(h, ctx, blockId, fields) {
+    const ts = Math.max(Date.now(), (ctx.lastTs ?? 0) + 1);
+    ctx.lastTs = ts;
+    const oref = `block:${blockId}`;
+    await h.rpc("eventpublish", {
+        event: "agent:status",
+        scopes: [oref],
+        persist: 1,
+        data: { oref, agent: "claude", ts, ...fields },
+    });
+    return ts;
+}
+
+// A claude agent the live roster lists, working: a real tab whose block has no controller, so nothing runs in it and
+// the server's own list says nothing of it. The live roster takes a terminal only with a cwd.
+export async function makeLiveAgent(h, ctx, label, tabMeta = {}) {
+    const agent = await makeTab(h, ctx, { label, blockMeta: { view: "term", controller: null, "cmd:cwd": "~" }, tabMeta });
+    await publishStatus(h, ctx, agent.blockId, { state: "working", hook: "UserPromptSubmit" });
+    return agent;
+}
+
 // best-effort, so one failed close does not strand the rest
 export async function closeTabs(h, ctx) {
     const ids = ctx.tabIds ?? [];

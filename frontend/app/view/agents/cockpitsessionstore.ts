@@ -3,8 +3,9 @@
 //
 // The shell's side of the Cockpit's sessions, kept by the always-mounted AttentionPoller so it holds while the
 // Cockpit is unmounted: every channel's runs, each run wait's escalation, the in-memory dismissals and the zoomed
-// session. The rule itself is cockpitsessionmodel.ts; the popup and the taskbar flash read outwardAttentionAtomFor,
-// so a run's wait reaches them only once it is the user's.
+// session. The rule itself is cockpitsessionmodel.ts. A surface reads what needs you from needsYouAtomFor, where a
+// run's wait is only once it is the user's, and an agent's standing from standingsAtomFor; the server's raw list
+// (attentionAtom) is read here alone.
 
 import { isEngineChild } from "@/app/cockpit/palette-data";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -22,14 +23,20 @@ import { asksUser, brainstormAttention } from "./brainstormmodel";
 import { brainstormsAtom, brainstormWaitOf } from "./brainstormstore";
 import { knownRunVersions, mergeRunChanges } from "./channelruns";
 import {
+    agentStandings,
     cockpitView,
     conductorRead,
     escalationReason,
+    isAgentPrompt,
     isCockpitSession,
     isLiveRun,
+    itemAgentId,
+    itemOwner,
     keepUnchangedSessions,
     leadHasTile,
     observeSessions,
+    promptBlock,
+    promptOver,
     runWaitOf,
     sessionState,
     stepEscalation,
@@ -42,9 +49,13 @@ import {
     type WaitTrack,
 } from "./cockpitsessionmodel";
 import { conductorsAtom } from "./conductorstore";
+import { openPermissionAtom } from "./liveagents";
 import { leadAgentOf, runAgentOf } from "./runlineage";
+import { isTerminal } from "./runmodel";
 import { runStopped } from "./runstopped";
+import { getAgentStatusAtom } from "./session-models/agentstatusstore";
 import { shellTasksByIdAtom } from "./shelltasksstore";
+import type { AgentStanding } from "./statuswords";
 import { subagentsByIdAtom } from "./subagentsstore";
 
 // Runs by channel, every run the server sent (engine children too, so a refresh sends only changed rows). fetchedAt is
@@ -125,6 +136,34 @@ function perModel<T>(build: (model: AgentsViewModel) => Atom<T>): (model: Agents
     };
 }
 
+// the server's items, without an agent's prompt the agent has reported past: the next poll drops it, and until then the
+// list and the roster would hold an agent that moved on
+const serverItemsAtom: Atom<AttentionItem[]> = steady(
+    atom((get) =>
+        get(attentionAtom).filter((item) => {
+            const block = promptBlock(item);
+            return (
+                block == null ||
+                !promptOver(item, get(getAgentStatusAtom(block)), get(openPermissionAtom(block)) != null)
+            );
+        })
+    )
+);
+
+// each agent an item says is at a prompt of its own, by tab id, with when the prompt opened. The roster reads it
+// (agents.tsx), so it says what the list says
+export const promptedAtom: Atom<ReadonlyMap<string, number>> = atom(
+    (get) =>
+        new Map(
+            get(serverItemsAtom).flatMap((item) => {
+                const id = isAgentPrompt(item) ? itemAgentId(item, []) : undefined;
+                return id != null ? [[id, item.waitingsince] as const] : [];
+            })
+        )
+);
+
+const runAtomOf = (id: string) => WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id));
+
 // every live session in roster order, dismissed ones included: a dismissed conductor still sees its runs. The lead of
 // a run that can bring you a decision is one, and so is a quick run's worker once it stopped; no other agent of a run is
 export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
@@ -135,7 +174,7 @@ export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
             const subs = get(subagentsByIdAtom);
             const conductors = get(conductorsAtom);
             const agents = get(model.agentsAtom);
-            const runOf = (id: string) => get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id)));
+            const runOf = (id: string) => get(runAtomOf(id));
             const ledBy = (a: AgentVM): Run | undefined => {
                 const role = lineage.roles[a.id];
                 if (role == null && a.runId && runAgentOf(lineage, agents, a.runId) === a) {
@@ -182,7 +221,7 @@ export const waitEntriesAtomFor = perModel<WaitEntry[]>((model) =>
             const sessions = get(sessionsAtomFor(model));
             const { byId } = get(runIndexAtom);
             const { fetchedAt, loadedAt } = get(cockpitRunsAtom);
-            return get(attentionAtom)
+            return get(serverItemsAtom)
                 .filter(isRunWait)
                 .map((item) => {
                     const run = byId.get(item.runid);
@@ -194,26 +233,25 @@ export const waitEntriesAtomFor = perModel<WaitEntry[]>((model) =>
     )
 );
 
-// each run wait with its verdict; wait is null while pending
-const waitsAtomFor = perModel<{ item: AttentionItem; wait: RunWait | null }[]>((model) =>
+// the run waits that are decided; a pending one is in none of the lists
+const waitsAtomFor = perModel<RunWait[]>((model) =>
     steady(
         atom((get) => {
             const tracks = get(escalationStateAtom);
-            return get(waitEntriesAtomFor(model)).map((e) => ({
-                item: e.item,
-                wait: runWaitOf(e.item, e.runId, e.run, tracks[e.item.key], e.read),
-            }));
+            return get(waitEntriesAtomFor(model))
+                .map((e) => runWaitOf(e.item, e.runId, e.run, tracks[e.item.key], e.read))
+                .filter((w) => w != null);
         })
     )
 );
 
-// each run's most urgent open wait: one that is yours before one the conductor has, then the server's rank
+// each run's most urgent open wait: one that is yours before one its lead or conductor has, then the server's rank
 const runWaitsAtomFor = perModel<Record<string, RunWait>>((model) =>
     atom((get) => {
         const byRun: Record<string, RunWait> = {};
-        for (const { wait } of get(waitsAtomFor(model))) {
-            const held = wait != null ? byRun[wait.runId] : null;
-            if (wait != null && (held == null || (held.owner !== "you" && wait.owner === "you"))) {
+        for (const wait of get(waitsAtomFor(model))) {
+            const held = byRun[wait.runId];
+            if (held == null || (held.owner !== "you" && wait.owner === "you")) {
                 byRun[wait.runId] = wait;
             }
         }
@@ -239,14 +277,41 @@ export const cockpitViewAtomFor = perModel<CockpitView>((model) =>
     )
 );
 
-// the header's Hub link: live loaded runs, and loaded runs with a wait that is yours (never one its conductor has)
+// the agents with no tile, each with the state its own report and background work give it. A lead at its prompt is woken
+// by its run's plan only until the run ends
+const othersAtomFor = perModel<Pick<SessionRow, "agent" | "state">[]>((model) =>
+    atom((get) => {
+        const tiled = new Set(get(sessionsAtomFor(model)).map((s) => s.agent.id));
+        const lineage = get(model.lineageAtom);
+        const agents = get(model.agentsAtom);
+        const tasks = get(shellTasksByIdAtom);
+        const subs = get(subagentsByIdAtom);
+        return agents
+            .filter((a) => !tiled.has(a.id))
+            .map((agent) => {
+                const role = lineage.roles[agent.id];
+                const leads = role?.kind === "lead" && leadAgentOf(lineage, agents, role.runId) === agent;
+                const run = leads ? get(runAtomOf(role.runId)) : undefined;
+                const lead = run != null && !isTerminal(run.status) ? run : undefined;
+                return { agent, state: sessionState(agent, tasks[agent.id] ?? [], subs[agent.id] ?? [], { lead }) };
+            });
+    })
+);
+
+// every roster agent's standing by id, the one word every surface reads (STANDING_WORDS in statuswords.ts)
+export const standingsAtomFor = perModel<Record<string, AgentStanding>>((model) =>
+    steady(atom((get) => agentStandings(get(cockpitViewAtomFor(model)), get(othersAtomFor(model)))))
+);
+
+// the header's Hub link: live loaded runs, and loaded runs with a wait that is yours (never one its lead or conductor
+// has)
 export const hubRunCountsAtomFor = perModel<{ live: number; waits: number }>((model) =>
     steady(
         atom((get) => {
             const { runs, byId } = get(runIndexAtom);
             const waiting = new Set<string>();
-            for (const { wait } of get(waitsAtomFor(model))) {
-                if (wait?.owner === "you" && byId.has(wait.runId)) {
+            for (const wait of get(waitsAtomFor(model))) {
+                if (wait.owner === "you" && byId.has(wait.runId)) {
                     waiting.add(wait.runId);
                 }
             }
@@ -269,42 +334,73 @@ export function runWaitAtom(runId: string): Atom<RunWait | null> {
     return a;
 }
 
-// the un-overlaid roster: the overlay already reads an asking brainstorm as "asking", which asksUser would refuse
-const brainstormItemsAtomFor = perModel<AttentionItem[]>((model) =>
+interface AgentItem {
+    agentId: string;
+    item: AttentionItem;
+}
+
+// The un-overlaid roster: the overlay already reads an asking brainstorm as "asking", which asksUser would refuse. An
+// agent has one item, and its own question or prompt comes first.
+const brainstormItemsAtomFor = perModel<AgentItem[]>((model) =>
     atom((get) => {
         const brainstorms = get(brainstormsAtom);
         const conductors = get(conductorsAtom);
-        const items: AttentionItem[] = [];
-        for (const agent of get(model.baseRosterAtom)) {
+        const roster = get(model.baseRosterAtom);
+        const asked = new Set(get(serverItemsAtom).map((i) => itemAgentId(i, roster)));
+        const items: AgentItem[] = [];
+        for (const agent of roster) {
             const b = brainstorms[agent.id];
             const wait = brainstormWaitOf(b, agent, conductors[agent.id]?.autonomy?.state);
-            if (wait != null && asksUser(wait, agent)) {
-                items.push(brainstormAttention({ agentId: agent.id, agentName: agent.name, topic: b.topic }, wait));
+            if (wait != null && asksUser(wait, agent) && !asked.has(agent.id)) {
+                const item = brainstormAttention({ agentId: agent.id, agentName: agent.name, topic: b.topic }, wait);
+                items.push({ agentId: agent.id, item });
             }
         }
         return items;
     })
 );
 
-// Server items first, so their rank wins, then brainstorms. A run's wait is in it only once it is the user's, so it
-// enters the list, and pops and flashes, exactly once: when it escalates.
-export const outwardAttentionAtomFor = perModel<OutwardItem[]>((model) =>
+// What needs you, the one list every surface reads: server items first, so their rank wins, then brainstorms. A run's
+// wait is in it only once it is the user's, so it enters the list, and pops and flashes, exactly once: when it
+// escalates.
+export const needsYouAtomFor = perModel<OutwardItem[]>((model) =>
     steady(
         atom((get) => {
-            const yours = new Map<string, RunWait>();
-            for (const { item, wait } of get(waitsAtomFor(model))) {
-                if (wait?.owner === "you") {
-                    yours.set(item.key, wait);
-                }
-            }
-            const server = get(attentionAtom).flatMap((i): OutwardItem[] => {
+            const yours = new Map(
+                get(waitsAtomFor(model))
+                    .filter((w) => w.owner === "you")
+                    .map((w) => [w.key, w])
+            );
+            const server = get(serverItemsAtom).flatMap((i): OutwardItem[] => {
                 if (!isRunWait(i)) {
                     return [i];
                 }
                 const wait = yours.get(i.key);
-                return wait ? [{ ...i, escalated: escalationReason(wait) }] : [];
+                if (wait == null) {
+                    return [];
+                }
+                return [wait.why != null ? { ...i, escalated: escalationReason(wait) } : i];
             });
-            return [...server, ...get(brainstormItemsAtomFor(model))];
+            return [...server, ...get(brainstormItemsAtomFor(model)).map((b) => b.item)];
+        })
+    )
+);
+
+// what needs you at each session, by tab id: the items about the session itself
+export const tileWaitsAtomFor = perModel<Record<string, OutwardItem[]>>((model) =>
+    steady(
+        atom((get) => {
+            const sessions = get(sessionsAtomFor(model)).map((s) => s.agent);
+            const ids = new Set(sessions.map((a) => a.id));
+            const brainstorms = new Map(get(brainstormItemsAtomFor(model)).map((b) => [b.item.key, b.agentId]));
+            const waits: Record<string, OutwardItem[]> = {};
+            for (const item of get(needsYouAtomFor(model))) {
+                const id = brainstorms.get(item.key) ?? itemAgentId(item, sessions);
+                if (id != null && ids.has(id)) {
+                    (waits[id] ??= []).push(item);
+                }
+            }
+            return waits;
         })
     )
 );
@@ -399,8 +495,9 @@ export async function refreshCockpitRuns(): Promise<void> {
     globalStore.set(cockpitRunsAtom, (prev) => ({ ...applyFetches(prev, fetches), loadedAt: startedAt }));
 }
 
-// One step of the shell: sessions observed (quiet ones dismissed), every open run wait's escalation advanced, and the
-// channel of each wait whose run is not loaded fetched at once, so the wait is decided after that fetch.
+// One step of the shell: sessions observed (quiet ones dismissed), the escalation of every open run wait the conductor
+// could have advanced, and the channel of each such wait whose run is not loaded fetched at once, so the wait is decided
+// after that fetch.
 export function stepCockpit(model: AgentsViewModel, now: number = Date.now()): void {
     if (globalStore.get(steppedModelAtom) !== model) {
         globalStore.set(steppedModelAtom, model);
@@ -413,7 +510,7 @@ export function stepCockpit(model: AgentsViewModel, now: number = Date.now()): v
             now
         )
     );
-    const entries = globalStore.get(waitEntriesAtomFor(model));
+    const entries = globalStore.get(waitEntriesAtomFor(model)).filter((e) => itemOwner(e.item) == null);
     const tracks = stepEscalation(
         globalStore.get(escalationStateAtom),
         Object.fromEntries(entries.map((e) => [e.item.key, e.read])),

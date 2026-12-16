@@ -159,6 +159,7 @@ describe("hubTimeline: runs", () => {
         const wait: RunWait = {
             runId: "r1",
             key: "k",
+            item: { kind: "ask", key: "k" } as AttentionItem,
             short: "Plan review",
             label: "Plan review waits",
             owner: "you",

@@ -40,6 +40,7 @@ const read = (r: Run, over: Partial<OverviewRunRead> = {}): OverviewRunRead => (
 const yours = (runId: string, over: Partial<RunWait> = {}): RunWait => ({
     runId,
     key: `k-${runId}`,
+    item: { kind: "ask", key: `k-${runId}` } as AttentionItem,
     short: "Plan to approve",
     label: "Plan review: keep it in the band?",
     owner: "you",

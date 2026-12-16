@@ -8,8 +8,8 @@
 //
 // It also carries the list out of the app: the in-app badges are invisible while another window has
 // focus, so a new item flashes the taskbar button until Arc is focused again, and shows as a bubble in
-// the desktop popup window, whose click it answers. What goes out is the outward list: a run's wait is
-// held back while its conductor has it, so it pops once, when it becomes the user's. The same tick
+// the desktop popup window, whose click it answers. What goes out is the needs-you list: a run's wait is
+// held back while its lead or conductor has it, so it pops once, when it becomes the user's. The same tick
 // refreshes the Cockpit's runs and steps each wait's escalation (cockpitsessionstore.ts).
 
 import { globalStore } from "@/app/store/jotaiStore";
@@ -30,7 +30,7 @@ import {
 import { popupTarget } from "./attentionpopuptarget";
 import { loadAttention, taskbarSignal } from "./attentionstore";
 import {
-    outwardAttentionAtomFor,
+    needsYouAtomFor,
     refreshCockpitRuns,
     sessionsAtomFor,
     stepCockpit,
@@ -61,14 +61,13 @@ export function AttentionPoller({ model }: { model: AgentsViewModel }) {
     const sessions = useAtomValue(sessionsAtomFor(model));
     const waits = useAtomValue(waitEntriesAtomFor(model));
     useEffect(() => stepCockpit(model), [model, sessions, waits]);
-    // the in-app lists stay the server's alone
-    const outward = useAtomValue(outwardAttentionAtomFor(model));
+    const needsYou = useAtomValue(needsYouAtomFor(model));
     const seen = useRef<AttentionItem[]>([]);
     useEffect(() => {
         const focused = document.hasFocus();
-        const signal = taskbarSignal(seen.current, outward, focused);
-        const bubble = popupBubble(seen.current, outward, focused);
-        seen.current = outward;
+        const signal = taskbarSignal(seen.current, needsYou, focused);
+        const bubble = popupBubble(seen.current, needsYou, focused);
+        seen.current = needsYou;
         if (signal != null) {
             const request = signal === "flash" ? UserAttentionType.Informational : null;
             fireAndForget(() => getCurrentWindow().requestUserAttention(request));
@@ -76,7 +75,7 @@ export function AttentionPoller({ model }: { model: AgentsViewModel }) {
         if (bubble != null) {
             fireAndForget(() => emitTo(POPUP_WINDOW_LABEL, POPUP_SHOW_EVENT, bubble));
         }
-    }, [outward]);
+    }, [needsYou]);
     useEffect(() => {
         const hide = () => fireAndForget(() => emitTo(POPUP_WINDOW_LABEL, POPUP_HIDE_EVENT));
         window.addEventListener("focus", hide);
@@ -86,7 +85,7 @@ export function AttentionPoller({ model }: { model: AgentsViewModel }) {
         const unlisten = listen<{ key: string }>(POPUP_OPEN_EVENT, (event) => {
             // apart from the open, so a refused window call still lands the click
             fireAndForget(bringForward);
-            const item = globalStore.get(outwardAttentionAtomFor(model)).find((i) => i.key === event.payload.key);
+            const item = globalStore.get(needsYouAtomFor(model)).find((i) => i.key === event.payload.key);
             const target = item != null ? popupTarget(item, globalStore.get(model.agentsAtom)) : null;
             if (target != null) {
                 fireAndForget(() => openTarget(model, target));

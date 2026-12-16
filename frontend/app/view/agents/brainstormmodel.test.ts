@@ -471,6 +471,7 @@ describe("settleSent", () => {
 
     it("holds through a write mid-turn, until that turn ends", () => {
         expect(settleSent(sent, 600, { state: "working" })).toBe(sent);
+        expect(settleSent(sent, 600, { state: "asking", midTurn: true })).toBe(sent);
         expect(settleSent(sent, 600, { state: "idle", idleSince: 1500 })).toBeNull();
     });
 

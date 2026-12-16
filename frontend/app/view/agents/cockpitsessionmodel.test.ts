@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEntry, AgentVM } from "./agentsviewmodel";
 import {
+    agentStandings,
     askSummary,
     cockpitView,
     conductorRead,
@@ -13,6 +14,8 @@ import {
     keepUnchangedSessions,
     observeSessions,
     previewRuns,
+    promptOver,
+    runLineFace,
     runStage,
     runWaitOf,
     sessionState,
@@ -28,6 +31,7 @@ import {
 } from "./cockpitsessionmodel";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import type { ShellTask } from "./shelltasks";
+import type { AgentStanding } from "./statuswords";
 
 const MIN = 60_000;
 // one second, in the escalation walk's minutes
@@ -191,6 +195,7 @@ describe("cockpitView", () => {
         ["paused, a run waiting on you", bound("paused", "watching"), [live], waitOn("r1", "you"), "watching"],
         ["a lead whose run goes on", led("watching"), [live], {}, "watching"],
         ["a lead whose run needs you", led("watching"), [live], waitOn("r1", "you"), "turn"],
+        ["a lead that has its run's block", led("watching"), [live], waitOn("r1", "lead"), "watching"],
         ["a lead in its own turn while its run needs you", led("working"), [live], waitOn("r1", "you"), "working"],
         ["a lead with an open question", led("asks"), [live], waitOn("r1", "you"), "asks"],
         ["a stopped lead whose run needs you", led("turn", leadDown(false)), [], waitOn("r1", "you"), "turn"],
@@ -539,10 +544,108 @@ describe("a run's wait", () => {
             "the lead has it, under a watching conductor",
             { leadhas: true },
             watching,
-            "det has it: it is Watching. This comes to you in 5 min if it doesn't act.",
+            "The lead has it. It comes to you if the lead asks or stops.",
+        ],
+        [
+            "an agent's own prompt, under a watching conductor",
+            { kind: "agent-permission" },
+            watching,
+            "Waits on you: only you can answer this prompt.",
         ],
     ])("notes whose it is: %s", (_, over, read, want) => {
         expect(waitNote(wait(item(over), run({ id: "r1" }), read))).toBe(want);
+    });
+
+    it.each<[string, Partial<AttentionItem>, RunWait["owner"], string]>([
+        ["an ask", { kind: "ask" }, "conductor", "Asks · conductor has it"],
+        ["a permission prompt", { kind: "agent-permission" }, "you", "Asks · waits on you"],
+        ["a trust prompt", { kind: "agent-trust" }, "you", "Asks · waits on you"],
+        ["a dialog", { kind: "agent-dialog" }, "you", "Asks · waits on you"],
+        ["a block its lead has", { leadhas: true }, "lead", "Blocked · lead has it"],
+        [
+            "a failed final stage its lead has",
+            { leadhas: true, text: "The final stage failed" },
+            "lead",
+            "Final failed · lead has it",
+        ],
+        ["a block its lead cannot act on", {}, "conductor", "Blocked · conductor has it"],
+    ])("in a conducted run, whose it is and what the run's line says: %s", (_, over, owner, text) => {
+        const r = run({ id: "r1" });
+        const it_ = item(over);
+        const w = wait(it_, r, watching);
+        expect(w).toMatchObject({ owner, item: it_ });
+        expect(runLineFace(r, "", w)).toEqual({ text, tone: owner === "you" ? "yours" : "conductor" });
+    });
+
+    it.each<[string, Partial<AttentionItem>]>([
+        ["a permission prompt", { kind: "agent-permission" }],
+        ["a block its lead has", { leadhas: true }],
+    ])("does not wait for its run to load: %s", (_, over) => {
+        expect(runWaitOf(item(over), "r1", undefined, undefined, { kind: "unknown", checkedAt: null })).not.toBeNull();
+    });
+});
+
+describe("promptOver", () => {
+    const prompt = { kind: "agent-dialog", key: "dialog:block:b", waitingsince: 100 } as AttentionItem;
+    it.each<[string, { state: string; ts: number } | null, boolean, boolean]>([
+        ["no report since the prompt opened", { state: "waiting", ts: 100 }, false, false],
+        ["no report at all", null, false, false],
+        ["back at work since", { state: "working", ts: 101 }, false, true],
+        ["its turn over since", { state: "idle", ts: 101 }, false, true],
+        ["still at a prompt since", { state: "waiting", ts: 101 }, false, false],
+        ["a tool beside it ended, its request still open", { state: "working", ts: 101 }, true, false],
+    ])("%s", (_, report, open, want) => {
+        expect(promptOver(prompt, report as AgentStatusData | null, open)).toBe(want);
+    });
+});
+
+describe("agentStandings", () => {
+    const quiet = { dismissedAt: NOW, prompted: true, state: "idle" as const };
+    const standing = (row: SessionRow, dismissed: boolean) =>
+        agentStandings(
+            cockpitView({
+                sessions: [row],
+                runs: [],
+                sights: { a: dismissed ? quiet : { ...quiet, dismissedAt: null } },
+                loaded: true,
+                now: NOW,
+            }),
+            []
+        ).a;
+
+    it.each<[string, SessionRow, boolean, AgentStanding]>([
+        ["asking", { agent: agent({ state: "asking" }), state: "asks" }, false, "asking"],
+        ["at its prompt", { agent: agent({}), state: "turn" }, false, "your-turn"],
+        ["at its prompt, dismissed", { agent: agent({}), state: "turn" }, true, "idle"],
+        ["with a job running", { agent: agent({}), state: "watching" }, false, "watching"],
+        ["with a job running, dismissed", { agent: agent({}), state: "watching" }, true, "idle"],
+        ["in a turn", { agent: agent({ state: "working" }), state: "working" }, false, "working"],
+        ["in a turn, dismissed", { agent: agent({ state: "working" }), state: "working" }, true, "working"],
+        ["asking, dismissed", { agent: agent({ state: "asking" }), state: "asks" }, true, "asking"],
+        [
+            "a conductor whose agents work",
+            { agent: agent({}), state: "watching", initiative: initiative("auto"), helpers: 1 },
+            false,
+            "working",
+        ],
+        [
+            "a conductor at its check-in",
+            { agent: agent({}), state: "watching", initiative: initiative("checkin") },
+            false,
+            "asking",
+        ],
+    ])("a session %s", (_, row, dismissed, want) => {
+        expect(standing(row, dismissed)).toBe(want);
+    });
+
+    it.each<[SessionState, AgentStanding]>([
+        ["asks", "asking"],
+        ["turn", "idle"],
+        ["watching", "watching"],
+        ["working", "working"],
+    ])("an agent with no tile, %s", (state, want) => {
+        const view = cockpitView({ sessions: [], runs: [], sights: {}, loaded: true, now: NOW });
+        expect(agentStandings(view, [{ agent: agent({ id: "w" }), state }])).toEqual({ w: want });
     });
 });
 

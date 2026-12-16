@@ -51,6 +51,20 @@ describe("leadLine", () => {
         ["two running: no more", input({ dag: plan(1, 2, 1) }), false, "Task r1, Task r2", "Task 2 of 4 · 2 workers"],
         ["one worker", input({ dag: plan(1, 1, 1) }), false, "Task r1", "Task 2 of 3 · 1 worker"],
         ["every task merged", input({ dag: plan(12, 0, 0) }), false, "All tasks merged", "12 of 12 tasks"],
+        [
+            "a skipped task counts as settled",
+            input({ dag: dagOf([task("m1", "done", { merged: true }), task("s1", "skipped"), task("r1", "running")]) }),
+            false,
+            "Task r1",
+            "Task 3 of 3 · 1 worker",
+        ],
+        [
+            "the rest merged, one skipped",
+            input({ dag: dagOf([task("m1", "done", { merged: true }), task("s1", "skipped")]) }),
+            false,
+            "All tasks done",
+            "2 of 2 tasks",
+        ],
         ["every task merged, narrow", input({ dag: plan(12, 0, 0) }), true, "All tasks merged", "12/12"],
         [
             "nothing running before the end",
@@ -75,7 +89,7 @@ describe("leadLine", () => {
         ],
         [
             "a wait the lead holds",
-            input({ dag: plan(3, 7, 2), wait: { ...yours, owner: "conductor" } }),
+            input({ dag: plan(3, 7, 2), wait: { ...yours, owner: "lead" } }),
             false,
             "Task r1, Task r2, 5 more",
             "Task 4 of 12 · 7 workers",

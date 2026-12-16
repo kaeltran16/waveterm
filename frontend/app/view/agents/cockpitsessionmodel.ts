@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Pure decisions behind the Cockpit's sessions: which roster agents are sessions, the state each is in and its tile
-// shows, the runs a conductor lists, and whether a run's wait is still its conductor's or has come to the user. The
-// shell store (cockpitsessionstore.ts) feeds these from the roster, the runs it loads and the attention list.
+// shows, each agent's standing, the runs a conductor lists, and whose each wait is: the user's, the lead's or the
+// conductor's. The shell store (cockpitsessionstore.ts) feeds these from the roster, the runs it loads and the server's
+// attention list.
 
 import { runAutonomous } from "@/app/view/jarvis/runsettings";
 import { keepUnchanged } from "@/util/util";
-import { hasAnswerableAsk, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
+import { hasAnswerableAsk, turnOpen, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
 import { plural } from "./cockpitsurfacemodel";
 import { DOC_REVIEW_COPY, parseDocReview } from "./docreview";
 import { finalStageHold } from "./finalstage";
@@ -18,25 +19,68 @@ import { isTerminal } from "./runmodel";
 import { runStopped, type StoppedAgent } from "./runstopped";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import { isStandingBy, type ShellTask } from "./shelltasks";
+import { ownedWord, type AgentStanding, type WaitOwner } from "./statuswords";
 import { layoutTranscript, stepRows, type LayoutItem } from "./transcriptlayout";
 
 export type SessionState = "asks" | "turn" | "watching" | "working";
-export type WaitOwner = "you" | "conductor";
 export type WaitWhy = "turn" | "timer" | "exit" | "none";
 
 export interface RunWait {
     runId: string;
     key: string;
+    // the server's item it is read from
+    item: AttentionItem;
     short: string;
     label: string;
     owner: WaitOwner;
+    // why it came to you from its conductor; null for one that is not yours or was yours from the start
     why: WaitWhy | null;
     minutesLeft: number | null;
     conductorName: string | null;
     // when the wait opened: its attention item's waitingsince
     since: number;
-    // the run's lead is on it
-    leadHas?: boolean;
+}
+
+// an agent at a prompt of its own in its terminal (pkg/jarvis/attentionagent.go): only the user can press a key there
+const AGENT_PROMPT_KINDS = new Set(["agent-permission", "agent-trust", "agent-dialog"]);
+const TAB_PREFIX = "tab:";
+const BLOCK_PREFIX = "block:";
+
+export function isAgentPrompt(item: AttentionItem): boolean {
+    return AGENT_PROMPT_KINDS.has(item.kind);
+}
+
+// the block oref an agent's prompt is keyed by ("permission:block:<id>")
+export function promptBlock(item: AttentionItem): string | null {
+    const at = item.key.indexOf(`:${BLOCK_PREFIX}`);
+    return isAgentPrompt(item) && at >= 0 ? item.key.slice(at + 1) : null;
+}
+
+// The agent has reported past its prompt, which the server's list drops only at the next poll. A report that it waits,
+// or one that came while its permission request is still open (a tool beside it ended), is not past it.
+export function promptOver(
+    item: AttentionItem,
+    report: Pick<AgentStatusData, "state" | "ts"> | null,
+    requestOpen: boolean
+): boolean {
+    const moved = report?.state === "working" || report?.state === "idle";
+    return moved && !requestOpen && (report.ts ?? 0) > item.waitingsince;
+}
+
+// the agent whose own question or prompt an item is
+export function itemAgentId(item: AttentionItem, agents: Pick<AgentVM, "id" | "blockId">[]): string | undefined {
+    if (item.oref?.startsWith(TAB_PREFIX)) {
+        return item.oref.slice(TAB_PREFIX.length);
+    }
+    return item.askoref ? agents.find((a) => BLOCK_PREFIX + a.blockId === item.askoref)?.id : undefined;
+}
+
+// who has a wait from its item alone, whatever the run's conductor does; null leaves it to the conductor's clock
+export function itemOwner(item: AttentionItem): WaitOwner | null {
+    if (isAgentPrompt(item)) {
+        return "you";
+    }
+    return item.leadhas ? "lead" : null;
 }
 
 // a session as the wait rules read it
@@ -101,8 +145,8 @@ function arcWakes({ initiative, lead }: Pick<SessionRow, "initiative" | "lead">)
     return (auto != null && auto !== "kickoff" && auto !== "done") || !!lead?.dagoref;
 }
 
-export const inTurn = (agent: Pick<AgentVM, "state" | "booting">): boolean =>
-    agent.state === "working" || !!agent.booting;
+export const inTurn = (agent: Pick<AgentVM, "state" | "booting" | "midTurn">): boolean =>
+    turnOpen(agent) || !!agent.booting;
 
 export function sessionState(
     agent: AgentVM,
@@ -320,6 +364,34 @@ export function cockpitView(input: CockpitViewInput): CockpitView {
     };
 }
 
+const STANDINGS: Record<SessionState, AgentStanding> = {
+    asks: "asking",
+    turn: "your-turn",
+    watching: "watching",
+    working: "working",
+};
+
+// dismissed, a session reads idle at its prompt; what it asks is still yours, and its own turn still runs
+function dismissedStanding({ agent, state }: CockpitSession): AgentStanding {
+    if (state === "asks") {
+        return "asking";
+    }
+    return inTurn(agent) ? "working" : "idle";
+}
+
+// Every roster agent's standing, by id: a session's is its tile's state. others are the agents with no tile, a run's
+// members and those another agent started, whose prompt is never your turn.
+export function agentStandings(
+    view: CockpitView,
+    others: Pick<SessionRow, "agent" | "state">[]
+): Record<string, AgentStanding> {
+    return Object.fromEntries([
+        ...view.sessions.map((s) => [s.agent.id, STANDINGS[s.state]]),
+        ...view.idle.map((s) => [s.agent.id, dismissedStanding(s)]),
+        ...others.map(({ agent, state }) => [agent.id, state === "turn" ? "idle" : STANDINGS[state]]),
+    ]);
+}
+
 // next, keeping each of prev's session objects whose content is unchanged, so a change to one agent re-renders that
 // agent's tile alone
 export function keepUnchangedSessions(prev: CockpitView | undefined, next: CockpitView): CockpitView {
@@ -449,6 +521,9 @@ export function stoppedTitle({ word, returning }: StoppedAgent): string {
 }
 
 export function waitShort(item: AttentionItem, run: Run | undefined): string {
+    if (isAgentPrompt(item)) {
+        return "Asks";
+    }
     // before the run's status, which a lead can stop in any of
     if (item.kind === "run-stopped") {
         const stopped = runStopped(run);
@@ -482,13 +557,15 @@ export function runWaitOf(
     track: WaitTrack | undefined,
     read: ConductorRead
 ): RunWait | null {
-    const v = waitVerdict(track, read);
+    const fixed = itemOwner(item);
+    const v = fixed != null ? { owner: fixed, why: null, minutesLeft: null } : waitVerdict(track, read);
     if (v == null) {
         return null;
     }
     return {
         runId,
         key: item.key,
+        item,
         short: waitShort(item, run),
         label: waitLabel(item),
         owner: v.owner,
@@ -496,11 +573,10 @@ export function runWaitOf(
         minutesLeft: v.minutesLeft,
         conductorName: read.kind === "live" ? read.name : (track?.conductorName ?? null),
         since: item.waitingsince,
-        leadHas: item.leadhas,
     };
 }
 
-// the popup's second line: why the wait came to you
+// the popup's second line: why the wait came to you from its conductor (why is set)
 export function escalationReason(wait: RunWait): string {
     const name = wait.conductorName;
     switch (wait.why) {
@@ -525,8 +601,11 @@ export function waitNote(wait: RunWait): string {
     if (wait.owner === "conductor") {
         return `${name} has it while it works. No timer runs while it is Working.`;
     }
-    if (wait.leadHas) {
+    if (wait.owner === "lead") {
         return "The lead has it. It comes to you if the lead asks or stops.";
+    }
+    if (isAgentPrompt(wait.item)) {
+        return "Waits on you: only you can answer this prompt.";
     }
     switch (wait.why) {
         case "timer":
@@ -590,14 +669,12 @@ export function runStage(run: Run, digest: DagStatusDigest | undefined, now: num
     return "Running";
 }
 
+// conductor: a wait its conductor or its lead has
 export type RunLineTone = "yours" | "conductor" | "live" | "failed" | "done";
 
 export function runLineFace(run: Run, stage: string, wait: RunWait | null): { text: string; tone: RunLineTone } {
-    if (wait?.owner === "you") {
-        return { text: `${wait.short} · waits on you`, tone: "yours" };
-    }
-    if (wait?.owner === "conductor") {
-        return { text: `${wait.short} · conductor has it`, tone: "conductor" };
+    if (wait != null) {
+        return { text: ownedWord(wait.short, wait.owner), tone: wait.owner === "you" ? "yours" : "conductor" };
     }
     if (run.status === "failed") {
         return { text: stage, tone: "failed" };
