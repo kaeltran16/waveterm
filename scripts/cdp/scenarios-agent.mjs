@@ -853,30 +853,37 @@ async function treeGateToneSteps(h, ctx) {
     return steps;
 }
 
-// step 9b's shot waits, at most TREE_SETTLE_WAIT_MS, for two samples of the tree rows this far apart to match
-const TREE_SETTLE_GAP_MS = 150;
-const TREE_SETTLE_WAIT_MS = 3000;
+// motion moves a row from js, so no animation lists it, and its eased start can move less than the sample's rounding:
+// the rows have to hold for more than a frame or two
+const TREE_SETTLE_FRAMES = 10;
+const TREE_SETTLE_WAIT_MS = 8000;
 // subpixel rounding can make adjacent rows share a fraction of a pixel
 const ROW_OVERLAP_TOLERANCE_PX = 1;
 
-// page code: settleTreeRows() waits, at most TREE_SETTLE_WAIT_MS, for the tree's rows to stop moving and returns
-// whether they did with the last sample of them
+// page code: settleTreeRows() waits for TREE_SETTLE_FRAMES consecutive animation frames with the tree's rows unchanged
+// and no animation running in it, and returns whether it got them within TREE_SETTLE_WAIT_MS with the last sample
 const SETTLE_TREE_ROWS = `
     const treeRows = () =>
         [...(document.querySelector("[data-agent-tree] .overflow-y-auto")?.children ?? [])].map((r) => {
             const b = r.getBoundingClientRect();
             return { row: flat(r).slice(0, 24), top: Math.round(b.top * 10) / 10, bottom: Math.round(b.bottom * 10) / 10 };
         });
+    const treeAnimating = () =>
+        (document.querySelector("[data-agent-tree]")?.getAnimations({ subtree: true }) ?? []).some(
+            (a) => a.playState === "running"
+        );
     const settleTreeRows = async () => {
+        // a timer of its own: a page that paints no frame never calls back, and the wait still has to end
+        const deadline = nap(${TREE_SETTLE_WAIT_MS}).then(() => false);
+        const frame = () => Promise.race([deadline, new Promise((r) => requestAnimationFrame(() => r(true)))]);
         let prev = treeRows();
-        let settled = false;
-        for (const t0 = Date.now(); !settled && Date.now() - t0 < ${TREE_SETTLE_WAIT_MS}; ) {
-            await nap(${TREE_SETTLE_GAP_MS});
+        let held = 0;
+        while (held < ${TREE_SETTLE_FRAMES} && (await frame())) {
             const cur = treeRows();
-            settled = JSON.stringify(cur) === JSON.stringify(prev);
+            held = !treeAnimating() && JSON.stringify(cur) === JSON.stringify(prev) ? held + 1 : 0;
             prev = cur;
         }
-        return { settled, rows: prev };
+        return { settled: held >= ${TREE_SETTLE_FRAMES}, rows: prev };
     };`;
 
 // every pair of tree rows ({ row, top, bottom }, as settleTreeRows samples them) that overlap past the tolerance
