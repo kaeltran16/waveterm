@@ -236,6 +236,10 @@ const setEffort = (h, ctx, e) => store(h, ctx, `${SET_EFFORT(e)} return true;`);
 
 const patchAgent = (h, ctx, patch) =>
     agentPage(h, `window.__cockpitRosterFixture?.patch(${JSON.stringify(ctx.agentId)}, ${JSON.stringify(patch)}); return true;`);
+// the conductor ending its turn on the file's question, as Stop reports it: idle. The brainstorm reads it as asking; an
+// agent whose own status says asking is at a prompt of its own (AskUserQuestion, a permission), whose item outranks the
+// brainstorm's, so its tab would not wait on the kickoff
+const turnEnded = (h, ctx) => patchAgent(h, ctx, { state: "idle", idleSince: Date.now() });
 
 // the kickoff (or the read-only tab) as drawn
 const READ = `(() => {
@@ -408,7 +412,7 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
     });
 
     await step("kickoff-tab landing (S2): Lands on asked, each option with its detail and its + and − reasons, no box for your own words", async () => {
-        await patchAgent(h, ctx, { state: "asking" });
+        await turnEnded(h, ctx);
         write(LANDING);
         const r = await waitRead(h, (r) => r.asked === "landing");
         await polishNap(SETTLE_MS);
@@ -569,7 +573,7 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
 
     await step("kickoff-tab narrow (S5): at the 360px pane the labels stack over their text, the head reads Held to, the footer wraps, nothing clipped", async () => {
         await setEffort(h, ctx, effort(now, pending(CHUNKS), kickoff(now, ctx.agentId)));
-        await patchAgent(h, ctx, { state: "asking" });
+        await turnEnded(h, ctx);
         write(ASKING);
         await store(h, ctx, `globalStore.set(W.workspaceWidthAtom, ${NARROW_PX}); return true;`);
         await waitRead(h, (r) => r.asked === "failedif");
@@ -748,7 +752,7 @@ export const kickoffTab = {
                 ctx,
                 `return { atom: globalStore.get(W.workspaceWidthAtom), stored: localStorage.getItem(${JSON.stringify(WIDTH_KEY)}) };`
             );
-            await patchAgent(h, ctx, { state: "asking" });
+            await turnEnded(h, ctx);
             await store(
                 h,
                 ctx,
