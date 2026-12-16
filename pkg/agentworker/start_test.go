@@ -70,16 +70,7 @@ func (p startParent) tabIds(t *testing.T) []string {
 	return ws.TabIds
 }
 
-// isolateHome keeps a claude start's folder-trust write out of the real ~/.claude.json.
-func isolateHome(t *testing.T) {
-	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-}
-
 func TestStartOpensARunningWorkerUnderItsParent(t *testing.T) {
-	isolateHome(t)
 	isolateGate(t)
 	started := stubStart(t, nil)
 	dir := t.TempDir()
@@ -168,7 +159,6 @@ func TestStartTakesTheParentsModelWhereItsStatusDoesNotNameIt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			isolateHome(t)
 			isolateGate(t)
 			stubStart(t, nil)
 			dir := t.TempDir()
@@ -217,8 +207,8 @@ func TestStartInANewWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if want := gitinfo.WorktreePath(repo, "feat-x"); rtn.Cwd != want {
-		t.Fatalf("cwd %q, want the new worktree %q", rtn.Cwd, want)
+	if root := wavebase.ScratchDir(wavebase.ScratchWorktrees); !wavebase.PathInside(root, rtn.Cwd) || filepath.Base(rtn.Cwd) != "feat-x" {
+		t.Fatalf("cwd %q, want the new worktree feat-x under %q", rtn.Cwd, root)
 	}
 	branch, err := gitinfo.CurrentBranch(ctx, rtn.Cwd)
 	if err != nil || branch != "feat-x" {
@@ -334,12 +324,11 @@ func TestStartThatFailsLeavesNothingBehind(t *testing.T) {
 			if err := os.WriteFile(blocker, nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("CLAUDE_CONFIG_DIR", blocker)
+			t.Cleanup(jarvis.UseClaudeConfigForTest(filepath.Join(blocker, ".claude.json")))
 		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			isolateHome(t)
 			isolateGate(t)
 			stubStart(t, c.startErr)
 			if c.setup != nil {
@@ -390,7 +379,6 @@ func TestStartUnderAConductorTellsItsInitiative(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			isolateHome(t)
 			isolateGate(t)
 			stubStart(t, nil)
 			type heard struct{ initiative, tabId, sessionId, name string }
@@ -436,7 +424,6 @@ func TestStartUnderAConductorTellsItsInitiative(t *testing.T) {
 }
 
 func TestStartSessionOpensAnUnparentedSessionWithPermissionsSkipped(t *testing.T) {
-	isolateHome(t)
 	isolateGate(t)
 	started := stubStart(t, nil)
 	ws, err := wcore.CreateWorkspace(context.Background(), "", "", "", false, false)

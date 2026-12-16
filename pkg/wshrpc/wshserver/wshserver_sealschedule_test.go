@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/jarvisstate"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -173,5 +176,35 @@ func TestResealingASealedWorkerSchedulesNothing(t *testing.T) {
 	sealDoneRunEvidence(channelId, run.ID)
 	if len(*dags) != 0 {
 		t.Fatalf("scheduled dags = %v, want none", *dags)
+	}
+}
+
+// the open run tab backfills the seal as the run ends; the run must keep its chunk as an unwatched run does, or the
+// chunk loses its landed-run link and the initiative report its run (W2-63)
+func TestSealRunEvidenceCommandKeepsTheRunOnItsChunk(t *testing.T) {
+	ctx := context.Background()
+	e := &waveobj.Effort{Title: "t", Status: "active", Chunks: []waveobj.EffortChunk{{Label: "build it", Status: "active"}}}
+	if err := effortstore.Create(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	cleanupEffort(t, e.OID)
+	channelId, run := sealedDoneRun(t, func(r *waveobj.Run) {
+		r.EffortRef = &waveobj.RunEffortRef{EffortOID: e.OID, ChunkLabel: "build it"}
+	})
+	if err := jarvisstate.AttachRunToChunk(ctx, e.OID, "build it", "run:"+run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&WshServer{}).SealRunEvidenceCommand(ctx, wshrpc.CommandSealRunEvidenceData{ChannelId: channelId, RunId: run.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if sealed, err := wstore.GetRun(ctx, channelId, run.ID); err != nil || sealed.Evidence == nil {
+		t.Fatalf("the run was not sealed, so the test proves nothing: %v", err)
+	}
+	got, err := effortstore.Get(ctx, e.OID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs := got.Chunks[0].WorkRefs; len(refs) != 1 || refs[0].ORef != "run:"+run.ID {
+		t.Fatalf("the chunk's workrefs are %+v, want the sealed run's", refs)
 	}
 }

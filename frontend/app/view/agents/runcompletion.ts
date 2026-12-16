@@ -28,6 +28,18 @@ export function fmtDuration(ms: number): string {
     return `${s}s`;
 }
 
+const MINUTE_MS = 60_000;
+const HOUR_MINUTES = 60;
+
+// a countdown: minutes rounded up, so it reaches "<1m" only in its last minute; from an hour on, in fmtDuration's grain
+export function formatLeft(ms: number): string {
+    if (ms < MINUTE_MS) {
+        return "<1m left";
+    }
+    const min = Math.ceil(ms / MINUTE_MS);
+    return min < HOUR_MINUTES ? `${min}m left` : `${fmtDuration(min * MINUTE_MS)} left`;
+}
+
 export function fmtBytes(n: number): string {
     if (n < 1024) {
         return `${n} B`;

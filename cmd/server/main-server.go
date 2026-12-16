@@ -62,13 +62,13 @@ const TempAttachmentSweepInterval = 4 * time.Hour
 
 const (
 	usageKeepStartDelay = time.Minute
-	// shorter than Claude Code's 30-day purge by far, and with the parse cache warm a pass rereads only changed files
+	// shorter than Claude Code's 30-day purge by far, and a pass reads only the sessions written since the last one
 	usageKeepInterval = 24 * time.Hour
 )
 
 // usageKeepLoop keeps every transcript's usage all-time, shortly after start and then daily, so a session counts
 // on Usage after its transcript is purged even when Usage is not opened before then. It waits a little so the
-// all-time read does not compete with startup.
+// read of the sessions written since the last keep does not compete with startup.
 func usageKeepLoop() {
 	defer func() {
 		panichandler.PanicHandler("usageKeepLoop", recover())
@@ -80,11 +80,7 @@ func usageKeepLoop() {
 	}
 	time.Sleep(usageKeepStartDelay)
 	for {
-		buckets, metas, err := usagestats.ScanUsage(0)
-		if err == nil {
-			err = usagestats.Keep(context.Background(), buckets, metas)
-		}
-		if err != nil {
+		if err := usagestats.KeepChanged(context.Background()); err != nil {
 			log.Printf("usage keep: %v", err)
 		}
 		time.Sleep(usageKeepInterval)
@@ -352,6 +348,14 @@ func main() {
 	}
 	go func() {
 		defer func() {
+			panichandler.PanicHandler("PruneClaudeProjects", recover())
+		}()
+		if err := jarvis.PruneClaudeProjects(); err != nil {
+			log.Printf("error pruning the claude config: %v\n", err)
+		}
+	}()
+	go func() {
+		defer func() {
 			panichandler.PanicHandler("InitCustomShellStartupFiles", recover())
 		}()
 		err := shellutil.InitCustomShellStartupFiles()
@@ -436,12 +440,20 @@ func main() {
 	blocklogger.InitBlockLogger()
 	blockcontroller.InitBlockController()
 	agentworker.StartIdleSweep(context.Background()) // a snapshot app's workers in its scratch dir stop the same way
+	// an isolated dev app (a Final stage's, a second one, a snapshot) throws its store away: keeping usage in it, or
+	// reading every transcript of the window before any surface asks, is GBs of reads for nothing. A list or search
+	// still starts the warm-up when it needs one (agentsessions.Indexed)
+	isolated := wavebase.NoGlobalInstall()
 	if !snapshot {
 		memhygiene.StartSweep(context.Background())
+	}
+	if !snapshot && !isolated {
 		go usageKeepLoop()
 	}
 	go wshserver.WarmRouteCatalog() // the first picker to open finds the model catalog listed instead of waiting on the CLIs
-	agentsessions.StartWarmup()     // the session list and search find every transcript of the window read
+	if !isolated {
+		agentsessions.StartWarmup() // the session list and search find every transcript of the window read
+	}
 	err = wcore.InitBadgeStore()
 	if err != nil {
 		log.Printf("error initializing badge store: %v\n", err)

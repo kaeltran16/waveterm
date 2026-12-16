@@ -102,6 +102,9 @@ type promptBlock struct {
 	HasStream    bool
 	WorkerTab    string // the block's tab, when it is a worker an agent started
 	ConductorTab string // the block's tab, when it is an initiative's conductor
+	// how far its claude is into its start (jarvis.ClaudeStart_*), and the folder its trust prompt asks about
+	Start    string
+	TrustDir string
 }
 
 // readPromptBlock reads a block's promptBlock facts. A var so tests need no store or controller.
@@ -136,7 +139,40 @@ func loadPromptBlock(ctx context.Context, blockId string) (promptBlock, error) {
 	if tab != nil && tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "") != "" {
 		pb.ConductorTab = parent.OID
 	}
+	pb.Start, pb.TrustDir, err = jarvis.ClaudeStartOf(ctx, tab, blockId, pb.HasStream, time.Now().UnixMilli())
+	if err != nil {
+		return promptBlock{}, fmt.Errorf("reading how far block %s's claude is into its start: %w", blockId, err)
+	}
 	return pb, nil
+}
+
+// claudeStartHold is how long a message waits for a starting claude to come up before it is typed anyway, inside the
+// 5 s rpc budget: a claude that reports nothing may be idle at a prompt nobody has typed into. Vars so tests need not wait.
+var (
+	claudeStartHold = 3 * time.Second
+	claudeStartPoll = 200 * time.Millisecond
+)
+
+// awaitClaudeUp holds a message for a block whose claude is still starting, which loses text typed before its prompt is
+// up, and refuses one at its folder-trust prompt, where the text would answer the prompt and Claude exit.
+func awaitClaudeUp(ctx context.Context, blockId string) error {
+	pb, err := readPromptBlock(ctx, blockId)
+	deadline := time.Now().Add(claudeStartHold)
+	for err == nil && pb.Start == jarvis.ClaudeStart_Starting && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for block %s's claude to start: %w: nothing was sent", blockId, ctx.Err())
+		case <-time.After(claudeStartPoll):
+		}
+		pb, err = readPromptBlock(ctx, blockId)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: nothing was sent", err)
+	}
+	if pb.Start == jarvis.ClaudeStart_Trust {
+		return fmt.Errorf("EC-TRUST: Claude asks whether you trust this folder (%s): answer it in its terminal, then send again: nothing was sent", pb.TrustDir)
+	}
+	return nil
 }
 
 func readAgentRosterFacts(ctx context.Context) (*agentRosterFacts, error) {
@@ -490,6 +526,9 @@ func sentFromParent(target *agentRow, senderTabId string) bool {
 func sendToAgent(ctx context.Context, target *agentRow, senderTabId, msg string) error {
 	fromParent := sentFromParent(target, senderTabId)
 	if target.State != wshrpc.AgentsState_Stopped {
+		if err := awaitClaudeUp(ctx, target.blockId); err != nil {
+			return err
+		}
 		if fromParent {
 			if err := setNoticeOwed(ctx, target.blockId, true); err != nil {
 				return fmt.Errorf("recording the notice worker %s owes: %w: nothing was sent", target.TabId, err)
@@ -587,6 +626,9 @@ func (ws *WshServer) AgentPromptCommand(ctx context.Context, data wshrpc.Command
 		pb.ShellRunning = true
 	}
 	if err := unreachablePrompt(pb, data.BlockId); err != nil {
+		return err
+	}
+	if err := awaitClaudeUp(ctx, data.BlockId); err != nil {
 		return err
 	}
 	if data.Person {

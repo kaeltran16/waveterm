@@ -7,21 +7,20 @@
 // `is-linked <dir>` exits 0 when dir is such a link, so `npm:install` leaves a junctioned node_modules alone:
 // npm install there replaces the link with a full install of the worktree's own.
 // A worktree whose package-lock.json differs from the main checkout's (a run that adds a dependency) links a shared
-// install of its lock instead, made once per lock under NM_CACHE: an install per tree cost ~100 s each, and the
-// main checkout's node_modules is the live dev app's, so a branch's lock is never installed there.
+// install of its lock instead, made once per lock under arc-work\node-modules: an install per tree cost ~100 s each,
+// and the main checkout's node_modules is the live dev app's, so a branch's lock is never installed there.
 // Usage: node scripts/worktree-junctions.mjs prepare|cleanup [worktree-path] | is-linked <dir>
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { LEGACY, SCRATCH, legacyScratchDir, scratchDir } from "./scratchroot.mjs";
 
 const SHARE_DIRS = ["node_modules", "src-tauri/target", "dist/bin"];
 const NODE_MODULES = "node_modules";
 const LOCK = "package-lock.json";
 const INSTALL_FILES = ["package.json", LOCK];
-const NM_CACHE = join(process.env.LOCALAPPDATA || join(homedir(), ".cache"), "arc-node-modules");
 const DEFAULT_INSTALL = "npm ci --no-audit --no-fund";
 const CACHE_KEY_LEN = 16;
 const USED_MARK = ".used";
@@ -81,6 +80,7 @@ function usedAt(entry) {
 }
 
 function pruneCache(cacheRoot, keep) {
+    if (!existsSync(cacheRoot)) return;
     const now = Date.now();
     for (const name of readdirSync(cacheRoot)) {
         if (name === keep) continue;
@@ -117,7 +117,7 @@ function installEntry(wtPath, entry, install) {
 
 // the node_modules a worktree links: the main checkout's while their locks match, else the shared install of the
 // worktree's lock, made on first use
-function nodeModulesTarget(wtPath, main, { cacheRoot, install }) {
+function nodeModulesTarget(wtPath, main, { cacheRoot, legacyCacheRoot, install }) {
     const key = lockKey(wtPath);
     if (key === null || key === lockKey(main)) return join(main, NODE_MODULES);
     const entry = join(cacheRoot, key);
@@ -125,10 +125,12 @@ function nodeModulesTarget(wtPath, main, { cacheRoot, install }) {
     if (!existsSync(join(entry, NODE_MODULES))) installEntry(wtPath, entry, install);
     writeFileSync(join(entry, USED_MARK), "");
     pruneCache(cacheRoot, key);
+    // nothing is installed there any more, so none of its entries is kept
+    pruneCache(legacyCacheRoot, null);
     return join(entry, NODE_MODULES);
 }
 
-export function prepare(cwd, { cacheRoot = NM_CACHE, install = DEFAULT_INSTALL } = {}) {
+export function prepare(cwd, { cacheRoot = scratchDir(SCRATCH.nodeModules), legacyCacheRoot = legacyScratchDir(LEGACY.nodeModules), install = DEFAULT_INSTALL } = {}) {
     // resolve to the git toplevel so running from a subdir (e.g. frontend/) still junctions at the worktree root
     const wtPath = git(["rev-parse", "--show-toplevel"], cwd);
     const main = mainCheckout(wtPath);
@@ -147,7 +149,7 @@ export function prepare(cwd, { cacheRoot = NM_CACHE, install = DEFAULT_INSTALL }
             console.log(`${rel}: already a junction -> ${realOrNull(wtDir) ?? "?"}`);
             continue;
         }
-        const target = rel === NODE_MODULES ? nodeModulesTarget(wtPath, main, { cacheRoot, install }) : join(main, rel);
+        const target = rel === NODE_MODULES ? nodeModulesTarget(wtPath, main, { cacheRoot, legacyCacheRoot, install }) : join(main, rel);
         if (linked) {
             const current = realOrNull(wtDir);
             if (current !== null && current === realOrNull(target)) {

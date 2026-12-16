@@ -86,8 +86,14 @@ func (ws *WshServer) GitGrepCommand(ctx context.Context, data wshrpc.CommandGitG
 		Exclude:       data.Exclude,
 	}
 	grep := gitinfo.Grep
-	if data.AllowPlain && !gitinfo.IsWorkTree(ctx, data.Cwd) {
-		grep = gitinfo.ScanGrep
+	if data.AllowPlain {
+		inside, err := gitinfo.IsWorkTree(ctx, data.Cwd)
+		if err != nil {
+			return nil, err
+		}
+		if !inside {
+			grep = gitinfo.ScanGrep
+		}
 	}
 	res, err := grep(ctx, data.Cwd, data.Query, opts)
 	if err != nil {

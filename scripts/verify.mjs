@@ -7,10 +7,10 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { scratchTempDir } from "./scratchroot.mjs";
 
 // a change to one of these can move any test's outcome
 const FRONTEND_CONFIG = new Set(["package.json", "package-lock.json", "vitest.config.ts", "tsconfig.json"]);
@@ -293,7 +293,7 @@ async function goTestPlain(pkgs, env, flaky) {
 }
 
 async function goTestSharded(pkgs, env, flaky) {
-    const tmp = mkdtempSync(join(tmpdir(), "arc-verify-"));
+    const tmp = mkdtempSync(join(scratchTempDir(), "verify-"));
     try {
         console.log(`verify: testing ${pkgs.map((p) => p.importPath).join(" ")} at once, at most ${MAX_TEST_PROCESSES} test processes`);
         return await testSharded(pkgs, MAX_TEST_PROCESSES, shardProcs(tmp, env), (s) => process.stdout.write(s), flaky);

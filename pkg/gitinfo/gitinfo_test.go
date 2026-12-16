@@ -3,14 +3,19 @@ package gitinfo
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 func git(t *testing.T, dir string, args ...string) {
@@ -594,14 +599,108 @@ func TestGetChangesExpandsUntrackedDir(t *testing.T) {
 	}
 }
 
-func TestGetChangesNotARepo(t *testing.T) {
+// repoCheckReads is every read whose first git call asks whether cwd is a repository, each saying
+// whether it took cwd for one.
+var repoCheckReads = []struct {
+	name string
+	read func(ctx context.Context, cwd string) (isRepo bool, err error)
+}{
+	{"GetChanges", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := GetChanges(ctx, cwd, "")
+		return r != nil && r.IsRepo, err
+	}},
+	{"GetPatch", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := GetPatch(ctx, cwd, "", "", "", false)
+		return r != nil && (r.IsRepo || r.Patch != ""), err
+	}},
+	{"GetRangeChanges", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := GetRangeChanges(ctx, cwd, "HEAD~1", "HEAD")
+		return r != nil && r.IsRepo, err
+	}},
+	{"GetCommitsChanges", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := GetCommitsChanges(ctx, cwd, "HEAD~1", "HEAD", func(string) bool { return true })
+		return r != nil && r.IsRepo, err
+	}},
+	{"CommitChanges", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := CommitChanges(ctx, cwd, "HEAD")
+		return r != nil && r.IsRepo, err
+	}},
+	{"CompareChanges", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := CompareChanges(ctx, cwd, "main", "feature", false)
+		return r != nil && r.IsRepo, err
+	}},
+	{"HistoryLog", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := HistoryLog(ctx, cwd, HistoryOpts{})
+		return r != nil && r.IsRepo, err
+	}},
+	{"FileAtRef", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := FileAtRef(ctx, cwd, "HEAD", "a.txt", 0)
+		return r != nil && r.IsRepo, err
+	}},
+	{"FileInWorktree", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := FileInWorktree(ctx, cwd, "a.txt", 0)
+		return r != nil && r.IsRepo, err
+	}},
+	{"ListFiles", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := ListFiles(ctx, cwd)
+		return r != nil && (r.IsRepo || len(r.Paths) > 0), err
+	}},
+	{"ListBranches", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := ListBranches(ctx, cwd, false)
+		return len(r) > 0, err
+	}},
+	// outside a repository the list is empty but not nil
+	{"ListWorktrees", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := ListWorktrees(ctx, cwd)
+		return r == nil || len(r) > 0, err
+	}},
+	// the launcher needs a repository, so outside one is an error of its own
+	{"CreateWorktree", func(ctx context.Context, cwd string) (bool, error) {
+		_, err := CreateWorktree(ctx, cwd, "feat/x")
+		if err != nil && strings.HasPrefix(err.Error(), "not a git repository") {
+			return false, nil
+		}
+		return err == nil, err
+	}},
+	{"Blame", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := Blame(ctx, cwd, "a.txt")
+		return r != nil && r.IsRepo, err
+	}},
+	{"IsWorkTree", IsWorkTree},
+	{"Fetch", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := Fetch(ctx, cwd, "origin")
+		return r != nil && r.IsRepo, err
+	}},
+	{"Push", func(ctx context.Context, cwd string) (bool, error) {
+		r, err := Push(ctx, cwd)
+		return r != nil && (r.IsRepo || r.Failure != nil), err
+	}},
+}
+
+func TestReadsOutsideARepoAreNotARepo(t *testing.T) {
 	t.Parallel()
-	ch, err := GetChanges(context.Background(), t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range repoCheckReads {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			isRepo, err := tc.read(context.Background(), t.TempDir())
+			if err != nil || isRepo {
+				t.Fatalf("isRepo = %v, err = %v; want not a repository and no error", isRepo, err)
+			}
+		})
 	}
-	if ch.IsRepo {
-		t.Fatal("expected IsRepo false outside a repo")
+}
+
+// a git killed at its deadline exits 1 on Windows, which reads like git's own "not a repository"
+func TestReadsTimedOutRepoCheckIsAnError(t *testing.T) {
+	const check = "git rev-parse --is-inside-work-tree"
+	for _, tc := range repoCheckReads {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			cutShortAtHang(t, "--is-inside-work-tree", func(ctx context.Context) { _, err = tc.read(ctx, t.TempDir()) })
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), check) || !strings.Contains(err.Error(), "timed out") {
+				t.Fatalf("err = %v, want a timeout naming %s", err, check)
+			}
+		})
 	}
 }
 
@@ -669,10 +768,82 @@ func TestGetChangesSubdir(t *testing.T) {
 
 func TestWorktreePath(t *testing.T) {
 	t.Parallel()
-	got := WorktreePath("/home/u/code/payments-api", "feat/new-agent")
-	want := filepath.ToSlash(filepath.Join("/home/u/code", "payments-api-worktrees", "feat-new-agent"))
-	if filepath.ToSlash(got) != want {
-		t.Fatalf("WorktreePath = %q, want %q", filepath.ToSlash(got), want)
+	code := t.TempDir()
+	repo := filepath.Join(code, "payments-api")
+	got := WorktreePath(repo, "feat/new-agent")
+
+	repoDir := filepath.Dir(got)
+	if parent := filepath.Dir(repoDir); parent != filepath.Join(testScratchRoot, "worktrees") {
+		t.Errorf("WorktreePath = %q, want it under %q", got, filepath.Join(testScratchRoot, "worktrees"))
+	}
+	if !regexp.MustCompile(`^payments-api-[0-9a-f]{8}$`).MatchString(filepath.Base(repoDir)) {
+		t.Errorf("repo folder %q, want payments-api-<8 hex>", filepath.Base(repoDir))
+	}
+	if leaf := filepath.Base(got); leaf != "feat-new-agent" {
+		t.Errorf("branch folder %q, want feat-new-agent", leaf)
+	}
+	if other := WorktreePath(filepath.Join(code, "fork", "payments-api"), "feat/new-agent"); other == got {
+		t.Errorf("two repos named payments-api share the worktree %q", got)
+	}
+	unclean := code + string(filepath.Separator) + "x" + string(filepath.Separator) + ".." +
+		string(filepath.Separator) + "payments-api" + string(filepath.Separator)
+	if again := WorktreePath(unclean, "feat/new-agent"); again != got {
+		t.Errorf("WorktreePath(%q) = %q, want %q", unclean, again, got)
+	}
+	// windows names one folder in either case
+	if runtime.GOOS == "windows" {
+		if upper := WorktreePath(strings.ToUpper(repo), "feat/new-agent"); !strings.EqualFold(upper, got) {
+			t.Errorf("the upper-cased repo path got %q, want %q", upper, got)
+		}
+	}
+}
+
+// not parallel: it swaps the scratch root, the data dir and the environment
+func TestWorktreePathStaysBesideTheRepo(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) (repo string)
+	}{
+		{"with no scratch root", func(t *testing.T) string {
+			t.Cleanup(wavebase.UseScratchRootForTest(""))
+			return filepath.Join(t.TempDir(), "payments-api")
+		}},
+		{"in a snapshot app, inside its scratch dir", func(t *testing.T) string {
+			old := wavebase.DataHome_VarCache
+			wavebase.DataHome_VarCache = filepath.Join(t.TempDir(), "snap", "data")
+			t.Cleanup(func() { wavebase.DataHome_VarCache = old })
+			t.Setenv(wavebase.ArcSnapshotVarName, "1")
+			return filepath.Join(wavebase.SnapshotScratchDir(), "payments-api")
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := c.setup(t)
+			want := filepath.Join(filepath.Dir(repo), "payments-api-worktrees", "feat-new-agent")
+			if got := WorktreePath(repo, "feat/new-agent"); got != want {
+				t.Errorf("WorktreePath = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestAWorktreeLeftBesideTheRepoIsStillUsed(t *testing.T) {
+	t.Parallel()
+	dir := repoWithChange(t)
+	ctx := context.Background()
+	sibling := filepath.Join(filepath.Dir(dir), filepath.Base(dir)+"-worktrees", "feat-old")
+	t.Cleanup(func() { os.RemoveAll(filepath.Dir(sibling)) })
+	git(t, dir, "worktree", "add", sibling, "-b", "feat/old")
+
+	wt, err := CreateWorktree(ctx, dir, "feat/old")
+	if err != nil || wt != sibling {
+		t.Fatalf("CreateWorktree = %q, %v, want the existing %q", wt, err, sibling)
+	}
+	if err := RemoveWorktree(ctx, dir, "feat/old"); err != nil {
+		t.Fatalf("RemoveWorktree: %v", err)
+	}
+	if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+		t.Errorf("worktree dir still there (stat err %v)", err)
 	}
 }
 
@@ -686,7 +857,7 @@ func TestCreateWorktreeNewBranch(t *testing.T) {
 	if _, err := os.Stat(wt); err != nil {
 		t.Fatalf("worktree dir not created: %v", err)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(wt), "-worktrees/feat-new-agent") {
+	if !wavebase.PathInside(filepath.Join(testScratchRoot, "worktrees"), wt) {
 		t.Fatalf("unexpected worktree path: %s", wt)
 	}
 	// idempotent: a second call reuses the existing worktree dir
@@ -720,13 +891,6 @@ func TestRemoveWorktreeDropsTheTreeAndItsBranch(t *testing.T) {
 	}
 	if wts, err := ListWorktrees(ctx, dir); err != nil || len(wts) != 1 {
 		t.Errorf("worktrees %+v (%v), want only the main checkout", wts, err)
-	}
-}
-
-func TestCreateWorktreeNotARepo(t *testing.T) {
-	t.Parallel()
-	if _, err := CreateWorktree(context.Background(), t.TempDir(), "feat/x"); err == nil {
-		t.Fatal("expected error outside a git repo")
 	}
 }
 
@@ -855,17 +1019,6 @@ func TestListWorktreesSkipsAWorktreeWhoseDirectoryIsGone(t *testing.T) {
 	}
 }
 
-func TestListWorktreesNotARepo(t *testing.T) {
-	t.Parallel()
-	got, err := ListWorktrees(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatalf("expected nil error for non-repo, got %v", err)
-	}
-	if got == nil || len(got) != 0 {
-		t.Fatalf("expected an empty, non-nil slice, got %#v", got)
-	}
-}
-
 // a run started from a linked worktree works there, so a project registered at a subfolder of the main
 // checkout maps onto the same subfolder of the worktree
 func TestProjectInCheckout(t *testing.T) {
@@ -946,17 +1099,6 @@ func TestListBranchesMultiple(t *testing.T) {
 		if !names[want] {
 			t.Fatalf("missing branch %q in %+v", want, branches)
 		}
-	}
-}
-
-func TestListBranchesNotARepo(t *testing.T) {
-	t.Parallel()
-	branches, err := ListBranches(context.Background(), t.TempDir(), false)
-	if err != nil {
-		t.Fatalf("expected nil error for non-repo, got %v", err)
-	}
-	if len(branches) != 0 {
-		t.Fatalf("expected no branches, got %+v", branches)
 	}
 }
 
@@ -1253,17 +1395,6 @@ func TestHistoryLogFiltersByAuthorAndPath(t *testing.T) {
 	}
 }
 
-func TestHistoryLogNotARepo(t *testing.T) {
-	t.Parallel()
-	h, err := HistoryLog(context.Background(), t.TempDir(), HistoryOpts{})
-	if err != nil {
-		t.Fatalf("HistoryLog on non-repo returned error %v, want IsRepo=false", err)
-	}
-	if h.IsRepo {
-		t.Error("IsRepo = true for a directory with no .git")
-	}
-}
-
 // repoDiverged builds root -> shared, then main gains one commit and feature gains two, so the two
 // branches have genuinely divergent commits and a merge base that is neither tip.
 func repoDiverged(t *testing.T) string {
@@ -1498,17 +1629,6 @@ func TestCommitChangesFromSubdirKeepsFilesOutsideIt(t *testing.T) {
 	}
 }
 
-func TestCommitChangesNotARepo(t *testing.T) {
-	t.Parallel()
-	ch, err := CommitChanges(context.Background(), t.TempDir(), "HEAD")
-	if err != nil {
-		t.Fatalf("CommitChanges: %v", err)
-	}
-	if ch.IsRepo {
-		t.Error("IsRepo = true, want false outside a repository")
-	}
-}
-
 // The three-dot anchor is the whole point of CompareChanges: main's own m1.txt must not appear.
 // Under the two-dot form it would appear as a deletion, which is the regression this guards.
 func TestCompareChangesUsesMergeBaseAnchor(t *testing.T) {
@@ -1546,17 +1666,6 @@ func TestCompareChangesEmptyWhenRefsAgree(t *testing.T) {
 	}
 	if strings.TrimSpace(ch.StatusZ) != "" || strings.TrimSpace(ch.Numstat) != "" {
 		t.Errorf("want an empty change set, got statusz=%q numstat=%q", ch.StatusZ, ch.Numstat)
-	}
-}
-
-func TestCompareChangesNotARepo(t *testing.T) {
-	t.Parallel()
-	ch, err := CompareChanges(context.Background(), t.TempDir(), "main", "feature", false)
-	if err != nil {
-		t.Fatalf("CompareChanges on a non-repo should not error: %v", err)
-	}
-	if ch.IsRepo {
-		t.Fatal("IsRepo = true for a non-repo dir")
 	}
 }
 
@@ -1766,20 +1875,6 @@ func TestListFilesIncludesTrackedAndUntrackedButNotIgnored(t *testing.T) {
 	want := []string{".gitignore", "a.go", "has space.go", "sub/b.go", "untracked.go"}
 	if strings.Join(fl.Paths, "|") != strings.Join(want, "|") {
 		t.Fatalf("Paths = %v, want %v", fl.Paths, want)
-	}
-}
-
-func TestListFilesNonRepoReportsIsRepoFalse(t *testing.T) {
-	t.Parallel()
-	fl, err := ListFiles(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatalf("non-repo must not error: %v", err)
-	}
-	if fl.IsRepo {
-		t.Fatalf("IsRepo = true, want false")
-	}
-	if len(fl.Paths) != 0 {
-		t.Fatalf("Paths = %v, want empty", fl.Paths)
 	}
 }
 
@@ -2189,20 +2284,6 @@ func TestFileAtRefTooLargeSkipsTheRead(t *testing.T) {
 	}
 }
 
-func TestFileAtRefNotARepo(t *testing.T) {
-	t.Parallel()
-	got, err := FileAtRef(context.Background(), t.TempDir(), "HEAD", "a.txt", 0)
-	if err != nil {
-		t.Fatalf("a non-repo directory must not error: %v", err)
-	}
-	if got.IsRepo {
-		t.Errorf("IsRepo = true, want false")
-	}
-	if got.Root != "" || got.Prefix != "" {
-		t.Errorf("Root/Prefix = %q/%q, want both empty outside a repo", got.Root, got.Prefix)
-	}
-}
-
 // Fetching from a real remote is not hermetic, so what is tested is the failure shape: a fetch that
 // cannot run must come back as data carrying git's own words, not as an RPC error.
 func TestFetchFailureCarriesStderr(t *testing.T) {
@@ -2226,17 +2307,6 @@ func TestFetchFailureCarriesStderr(t *testing.T) {
 	}
 	if !strings.Contains(got.Failure.Command, "fetch") {
 		t.Errorf("command = %q, want the fetch invocation", got.Failure.Command)
-	}
-}
-
-func TestFetchNotARepo(t *testing.T) {
-	t.Parallel()
-	got, err := Fetch(context.Background(), t.TempDir(), "origin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.IsRepo {
-		t.Errorf("got %+v, want IsRepo false", got)
 	}
 }
 

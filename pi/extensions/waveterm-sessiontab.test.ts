@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -30,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
     vi.useRealTimers();
     delete process.env.WAVETERM_BLOCKID;
+    rmSync(process.env.PI_CODING_AGENT_DIR!, { recursive: true, force: true });
     delete process.env.PI_CODING_AGENT_DIR;
 });
 

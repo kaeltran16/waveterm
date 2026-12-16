@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -139,7 +140,7 @@ func flakyItem(test, where string) string {
 // runVerifyCommand runs a Verify command with verifyFlakyEnv naming a fresh file, and returns what a pass reported
 // flaky. A file it cannot make runs the command without one: the report is worth less than the Verify.
 func runVerifyCommand(ctx context.Context, dir, command string, env []string, progress planProgress) (string, []string, error) {
-	f, err := os.CreateTemp("", "arc-verify-flaky-*.txt")
+	f, err := os.CreateTemp(wavebase.ScratchTempDir(), "verify-flaky-*.txt")
 	if err != nil {
 		log.Printf("creating the flaky report file for Verify in %s: %v", dir, err)
 		out, verr := runPlanCommand(ctx, dir, command, env, VerifyTimeout, progress)
@@ -227,7 +228,7 @@ func changedFilesEnv(ctx context.Context, dir, since, to, name string) []string 
 		log.Printf("listing the paths changed since %s in %s: %v", since, dir, err)
 		return unscopedEnv
 	}
-	path := filepath.Join(os.TempDir(), "arc-verify", name+".txt")
+	path := filepath.Join(wavebase.ScratchTempDir(), "verify", name+".txt")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		log.Printf("writing the changed-path list %s: %v", path, err)
 		return unscopedEnv

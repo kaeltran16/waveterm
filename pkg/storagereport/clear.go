@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
@@ -93,7 +94,14 @@ func removeItem(ctx context.Context, fresh wshrpc.StorageItem) error {
 // branch; a folder no project owns is deleted on its own.
 func removeTree(ctx context.Context, fresh wshrpc.StorageItem) error {
 	if fresh.ProjectPath == "" {
-		return clearErr(orchestrate.RemoveDirExclusive(fresh.Path))
+		if err := orchestrate.RemoveDirExclusive(fresh.Path); err != nil {
+			return clearErr(err)
+		}
+		// the engine path below prunes in its own removal
+		if err := jarvis.PruneClaudeProjects(); err != nil {
+			log.Printf("storage: pruning claude config: %v", err)
+		}
+		return nil
 	}
 	key := treeKey(fresh)
 	if key == "" {

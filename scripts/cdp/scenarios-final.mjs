@@ -1,7 +1,8 @@
 // Final stage scenarios: Final's screenshots, rerun and stage.
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { SCRATCH, scratchDir } from "../scratchroot.mjs";
 import { pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
@@ -45,17 +46,6 @@ import {
     fstSame,
     fstGitInit,
 } from "./scenarios-runs.mjs";
-
-// the root engine trees live under, as pkg/orchestrate/worktreeroot.go resolves it from os.UserCacheDir
-function arcWorktreeRoot() {
-    const cache =
-        process.platform === "win32"
-            ? process.env.LOCALAPPDATA
-            : process.platform === "darwin"
-              ? join(homedir(), "Library", "Caches")
-              : process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
-    return join(cache, "arc-wt");
-}
 
 // --- final-shots: the Final check row, dock button and viewer (.superpowers/design/final-shots) ------------
 // A deferred run's dag is rewritten through object.UpdateObject with a Final command, a failed round 1 kept in
@@ -1130,9 +1120,9 @@ export const finalStageScenario = {
             }
         );
         if (ctx.arrangeError != null) return steps;
-        const wtRoot = arcWorktreeRoot();
+        const wtRoot = scratchDir(SCRATCH.runTrees);
         rec(
-            "0b. the run's landing tree is under the user cache dir's arc-wt root, named by its run id's first 8 chars (or the whole id), not in the temp dir",
+            "0b. the run's landing tree is under the scratch root's run-tree folder, named by its run id's first 8 chars (or the whole id), not in the temp dir",
             () =>
                 !!ctx.landPath &&
                 existsSync(ctx.landPath) &&

@@ -5,13 +5,15 @@
 // the server (EffortGetCommand), not from the cache the write fills. The conductor's initiative of step added is a
 // full Effort seeded into effortDetailAtom: it is read-only, so nothing writes it. Both open as Hub's tab, on Plan.
 //
-// Steps: plan (board HubPlan), edit, structure, added, open-row, menu.
+// Steps: plan (board HubPlan), edit, structure, added, open-row, menu, low-menu.
 
 import { agentPage } from "./agent-page-fixtures.mjs";
 
 const NAME = "hub-plan";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
 const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
+// short enough that the plan's last row sits where a menu dropping down would leave the window
+const SHORT_VIEWPORT = { ...VIEWPORT, height: 600 };
 const HUB_PANE = "hub";
 const WAIT_MS = 10_000;
 // longer than a row's slide, a notes reveal and a menu's pop
@@ -462,6 +464,39 @@ export const HUB_PLAN_SCENARIOS = [
                     r.shown && r.saved && r.drawn && r.details && r.field &&
                     r.confirmed && r.confirm.startsWith("Delete this initiative") && r.cancelled && r.kept;
                 return [ok, r];
+            });
+
+            await step("low-menu: the status menu of the plan's last row, at the foot of a short window, opens upward: every status in it inside the window and none under the footer", async () => {
+                await h.cdp("Emulation.setDeviceMetricsOverride", SHORT_VIEWPORT);
+                try {
+                    await settle(h);
+                    const r = await page(
+                        h,
+                        `const last = rows().filter((x) => x.querySelector("[data-hub-plan-status]")).at(-1);
+                        last?.scrollIntoView({ block: "end" });
+                        await nap(300);
+                        const button = last?.querySelector("[data-hub-plan-status]");
+                        button?.click();
+                        const opened = await until(() => document.querySelector("[data-jarvis-tracker-menu]") != null, 3000);
+                        await nap(${SETTLE_MS});
+                        const menu = document.querySelector("[data-jarvis-tracker-menu]");
+                        const items = [...(menu?.querySelectorAll("button") ?? [])].slice(0, 6).map((b) => {
+                            const box = b.getBoundingClientRect();
+                            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+                            return { label: flat(b), inside: box.top >= 0 && box.bottom <= innerHeight, onTop: hit != null && menu.contains(hit) };
+                        });
+                        const buttonBottom = Math.round(button?.getBoundingClientRect().bottom ?? 0);
+                        button?.click();
+                        await until(() => document.querySelector("[data-jarvis-tracker-menu]") == null, 3000);
+                        return { opened, items, buttonBottom, height: innerHeight };`
+                    );
+                    await h.shot(SHOT(7, "low-menu"));
+                    // the button near the foot proves the window had no room below for the menu
+                    const ok = r.opened && r.height - r.buttonBottom < 250 && r.items.length === 6 && r.items.every((i) => i.inside && i.onTop);
+                    return [ok, r];
+                } finally {
+                    await h.cdp("Emulation.setDeviceMetricsOverride", VIEWPORT);
+                }
             });
 
             return steps;

@@ -575,7 +575,8 @@ func TestParseFilesReparsesOnlyChangedFiles(t *testing.T) {
 	}
 	inputs := func() []int {
 		var out []int
-		for _, r := range parseFiles([]scanFile{{path: path, kind: scanClaude}}) {
+		records, _ := parseFiles([]scanFile{{path: path, kind: scanClaude}})
+		for _, r := range records {
 			out = append(out, r.Input)
 		}
 		return out

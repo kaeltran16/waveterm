@@ -131,12 +131,8 @@ func waitingAgent(ctx context.Context, tab *waveobj.Tab, oref string, startTs in
 		return &AttentionAgent{BlockORef: oref, Kind: AttentionAgentPermission, Since: requests[i].Ts, Permission: &requests[i], Cwd: cwd}, nil
 	}
 	if status.State == "" || status.Ts < startTs {
-		// Claude runs no hook until its folder is trusted
-		if tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "") != claudeHarness {
-			return nil, nil
-		}
-		cwd, err := blockFolder(ctx, blockId)
-		if err != nil || cwd == "" || trusts(cwd) {
+		cwd, err := trustPromptFolder(ctx, tab, blockId, trusts)
+		if err != nil || cwd == "" {
 			return nil, err
 		}
 		return &AttentionAgent{BlockORef: oref, Kind: AttentionAgentTrust, Since: startTs, Cwd: cwd}, nil
@@ -150,6 +146,54 @@ func waitingAgent(ctx context.Context, tab *waveobj.Tab, oref string, startTs in
 		return nil, nil
 	}
 	return &AttentionAgent{BlockORef: oref, Kind: AttentionAgentDialog, Since: status.Ts}, nil
+}
+
+// trustPromptFolder is the folder the claude in tab's first block asks the person to trust, "" for none. The caller has
+// read no report from its process: Claude runs no hook until its folder is trusted.
+func trustPromptFolder(ctx context.Context, tab *waveobj.Tab, blockId string, trusts func(string) bool) (string, error) {
+	if tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "") != claudeHarness {
+		return "", nil
+	}
+	cwd, err := blockFolder(ctx, blockId)
+	if err != nil || cwd == "" || trusts(cwd) {
+		return "", err
+	}
+	return cwd, nil
+}
+
+// How far a claude is into its start, for a sender about to type into it (ClaudeStartOf).
+const (
+	ClaudeStart_Up       = ""
+	ClaudeStart_Starting = "starting"
+	ClaudeStart_Trust    = "trust"
+)
+
+// ClaudeStartWindowMs is how long after its process starts a claude that has reported nothing still reads as starting.
+// Its prompt is up within seconds; past this, silence is a claude idle at a prompt nobody has typed into yet.
+const ClaudeStartWindowMs = 15_000
+
+// ClaudeStartOf reads how far the claude in tab's first block, blockId, is into its start: at the folder-trust prompt,
+// where typed text answers that prompt (Claude exits on its default) and dir names the folder; still starting, where
+// typed text can arrive before its prompt is up and be lost; or up. Anything but a running claude reads up, and so does
+// one whose mod holds its stream or that reported since its process started.
+func ClaudeStartOf(ctx context.Context, tab *waveobj.Tab, blockId string, streamHeld bool, now int64) (state, dir string, err error) {
+	rs := controllerStatusFn(blockId)
+	if tab == nil || streamHeld || rs == nil || rs.ShellProcStatus != blockcontroller.Status_Running {
+		return ClaudeStart_Up, "", nil
+	}
+	if status := LatestAgentStatus(blockId, tab.OID); status.State != "" && status.Ts >= rs.ShellProcStartTs {
+		return ClaudeStart_Up, "", nil
+	}
+	if dir, err = trustPromptFolder(ctx, tab, blockId, claudeTrustNow()); err != nil {
+		return ClaudeStart_Up, "", err
+	}
+	if dir != "" {
+		return ClaudeStart_Trust, dir, nil
+	}
+	if tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "") == claudeHarness && now-rs.ShellProcStartTs < ClaudeStartWindowMs {
+		return ClaudeStart_Starting, "", nil
+	}
+	return ClaudeStart_Up, "", nil
 }
 
 // claudeTrustNow answers whether Claude trusts a folder, reading its config at the first call only. A config that

@@ -295,6 +295,9 @@ describe("effortFacts", () => {
             stage: "",
             tone: "deferred",
         });
+        expect(effortFacts(effort({ chunks: [chunk("M1", "deferred"), chunk("B", "pending")] }), []).next?.label).toBe(
+            "B"
+        );
     });
 
     it("lists the children still in play with their progress, a paused one parked", () => {

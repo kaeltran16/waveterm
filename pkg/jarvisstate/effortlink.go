@@ -27,19 +27,6 @@ func AttachRunToChunk(ctx context.Context, effortOID, chunkRef, runORef string) 
 	})
 }
 
-// DetachRunFromChunk removes a run's workref from whichever chunk holds it (idempotent). Called at
-// evidence seal so a finished run stops claiming a chunk.
-func DetachRunFromChunk(ctx context.Context, effortOID, runORef string) error {
-	if _, err := effortstore.Get(ctx, effortOID); err != nil {
-		return err
-	}
-	return effortstore.Update(ctx, effortOID, func(e *waveobj.Effort) error {
-		return jarvis.ApplyEffortOps(e, []wshrpc.EffortOp{{
-			Op: "detachWork", ORef: runORef,
-		}}, "", time.Now().UnixMilli())
-	})
-}
-
 // RunFinishedPrefix opens the note a sealed run leaves on its chunk; NoteRunFinished keys idempotence on it.
 const RunFinishedPrefix = "Run finished"
 

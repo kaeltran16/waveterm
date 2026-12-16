@@ -296,20 +296,7 @@ func EffortSummaryOf(e *waveobj.Effort) wshrpc.EffortSummary {
 		}
 	}
 	s.Total = len(e.Chunks)
-	for _, c := range e.Chunks {
-		if c.Status == "active" {
-			s.ActiveChunk = c.Label
-			break
-		}
-	}
-	if s.ActiveChunk == "" {
-		for _, c := range e.Chunks {
-			if c.Status != "done" && c.Status != "skipped" {
-				s.ActiveChunk = c.Label
-				break
-			}
-		}
-	}
+	s.ActiveChunk = nextChunkLabel(e.Chunks)
 	s.LastNote = lastNoteOf(e)
 	if e.Autonomy != nil {
 		s.Autonomy = e.Autonomy.Clone()
@@ -396,4 +383,23 @@ func Efforts(es []*waveobj.Effort) []wshrpc.EffortSummary {
 		out = append(out, EffortSummaryOf(e))
 	}
 	return out
+}
+
+// nextChunkLabel is the chunk an initiative picks up next: the active one, else the first open one, a deferred one only
+// when nothing else is open. nextChunk in frontend/app/view/jarvis/effortmodel.ts applies the same rule.
+func nextChunkLabel(chunks []waveobj.EffortChunk) string {
+	open := func(c waveobj.EffortChunk) bool { return c.Status != "done" && c.Status != "skipped" }
+	picks := []func(waveobj.EffortChunk) bool{
+		func(c waveobj.EffortChunk) bool { return c.Status == "active" },
+		func(c waveobj.EffortChunk) bool { return open(c) && c.Status != "deferred" },
+		open,
+	}
+	for _, pick := range picks {
+		for _, c := range chunks {
+			if pick(c) {
+				return c.Label
+			}
+		}
+	}
+	return ""
 }

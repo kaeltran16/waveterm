@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,14 +56,14 @@ func countReads(t *testing.T) func() map[string]int {
 	t.Helper()
 	var mu sync.Mutex
 	reads := map[string]int{}
-	orig := readLines
-	readLines = func(path string) []string {
+	orig := readFrom
+	readFrom = func(path string, offset int64) ([]byte, error) {
 		mu.Lock()
 		reads[path]++
 		mu.Unlock()
-		return orig(path)
+		return orig(path, offset)
 	}
-	t.Cleanup(func() { readLines = orig })
+	t.Cleanup(func() { readFrom = orig })
 	return func() map[string]int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -227,26 +228,78 @@ func TestIndexedSecondPassReadsNothing(t *testing.T) {
 	}
 }
 
-func TestIndexedRereadsGrownTranscript(t *testing.T) {
-	dir := indexHome(t)
-	path := writeSession(t, dir, "live", "start the work", time.Hour)
-	q := ParseQuery("zebraword")
-	got, _ := Indexed(IndexWindowDays)
-	if ok, _, _, _ := q.Match(got[0], 20); ok {
-		t.Fatal("the word is not written yet")
-	}
+// appendTo appends text to the file at path.
+func appendTo(t *testing.T, path, text string) {
+	t.Helper()
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.WriteString("\n" + `{"type":"assistant","message":{"content":[{"type":"text","text":"found the zebraword"}]}}`)
-	f.Close()
+	_, err = f.WriteString(text)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// countBytes counts the transcript bytes read, by path, until the test ends.
+func countBytes(t *testing.T) map[string]int {
+	t.Helper()
+	read := map[string]int{}
+	orig := readFrom
+	readFrom = func(path string, offset int64) ([]byte, error) {
+		data, err := orig(path, offset)
+		read[filepath.Base(path)] += len(data)
+		return data, err
+	}
+	t.Cleanup(func() { readFrom = orig })
+	return read
+}
+
+// a live session's transcript grows between list calls: each call reads only what was appended, a line still
+// being written is taken once it ends, and its subagents' transcripts are read only when they changed
+func TestIndexedFoldsOnAGrownTranscript(t *testing.T) {
+	dir := indexHome(t)
+	path := writeSession(t, dir, "live", "start the work "+strings.Repeat("x", 2000), time.Minute)
+	sub := filepath.Join(dir, "live", "subagents")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	usage := func(id string, n int) string {
+		return fmt.Sprintf(`{"type":"assistant","message":{"id":"%s","usage":{"input_tokens":%d}}}`+"\n", id, n)
+	}
+	subPath := writeJSONL(t, sub, "agent-1.jsonl", usage("s1", 5))
+	q := ParseQuery("zebraword")
+	got, _ := Indexed(IndexWindowDays)
+	if ok, _, _, _ := q.Match(got[0], 20); ok || got[0].Info.TokensTotal != 5 {
+		t.Fatalf("before the append: zebraword matched = %v, tokens = %d", ok, got[0].Info.TokensTotal)
+	}
+	read := countBytes(t)
+	reply := "\n" + `{"type":"assistant","message":{"content":[{"type":"text","text":"found the zebraword"}]}}`
+	half := len(reply) / 2
+	appendTo(t, path, reply[:half])
+	if got, _ = Indexed(IndexWindowDays); got[0].Info.Task == "" {
+		t.Fatal("a line still being written must leave the session listed")
+	}
+	appendTo(t, path, reply[half:]+"\n")
+	appendTo(t, subPath, usage("s2", 7))
 	got, _ = Indexed(IndexWindowDays)
 	if ok, hits, _, _ := q.Match(got[0], 20); !ok || len(hits) != 1 || hits[0].Speaker != "agent" {
-		t.Fatalf("a grown transcript must be re-read: ok = %v, hits = %+v", ok, hits)
+		t.Fatalf("the appended reply must be found once: ok = %v, hits = %+v", ok, hits)
+	}
+	if got[0].Info.TokensTotal != 12 {
+		t.Errorf("tokens = %d, want the subagent's 5 + 7", got[0].Info.TokensTotal)
+	}
+	if n := read["live.jsonl"]; n >= 2000 {
+		t.Errorf("the grown transcript was read again whole: %d bytes over two calls", n)
+	}
+	appendTo(t, path, `{"type":"user","message":{"content":"next"}}`+"\n")
+	before := read["agent-1.jsonl"]
+	Indexed(IndexWindowDays)
+	if read["agent-1.jsonl"] != before {
+		t.Error("an unchanged subagent transcript was read again")
 	}
 }
 
@@ -277,14 +330,14 @@ func TestStartWarmupIsIdempotent(t *testing.T) {
 	dir := indexHome(t)
 	writeSessions(t, dir, 5)
 	reads := countReads(t)
-	counted := readLines
+	counted := readFrom
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	readLines = func(path string) []string {
+	readFrom = func(path string, offset int64) ([]byte, error) {
 		once.Do(func() { close(entered) })
 		<-release
-		return counted(path)
+		return counted(path, offset)
 	}
 	StartWarmup()
 	<-entered
@@ -379,16 +432,16 @@ func TestPinnedSessionPastTheWindowStaysCached(t *testing.T) {
 func TestIndexedRetriesATranscriptWhoseReadFailed(t *testing.T) {
 	dir := indexHome(t)
 	writeSession(t, dir, "locked", "read me later", time.Hour)
-	orig := readLines
+	orig := readFrom
 	failed := false
-	readLines = func(path string) []string {
+	readFrom = func(path string, offset int64) ([]byte, error) {
 		if !failed {
 			failed = true
-			return nil
+			return nil, &fs.PathError{Op: "read", Path: path, Err: fs.ErrPermission}
 		}
-		return orig(path)
+		return orig(path, offset)
 	}
-	t.Cleanup(func() { readLines = orig })
+	t.Cleanup(func() { readFrom = orig })
 	Indexed(IndexWindowDays)
 	if got, _ := Indexed(IndexWindowDays); len(got) != 1 || got[0].Info.ID != "locked" {
 		t.Fatalf("want the session once the read succeeds, got %+v", got)
@@ -419,5 +472,26 @@ func TestPiSessionWhoseOwnReadFailedIsNotCached(t *testing.T) {
 	readPiSession = orig
 	if e := parseCandidate(c); e.info == nil {
 		t.Fatal("want the session once the read succeeds")
+	}
+}
+
+func TestPiTranscriptIsReadOnce(t *testing.T) {
+	path := writeTranscript(t, []string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-09-17T06:00:00Z","cwd":"C:\repo"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-09-17T06:00:01Z","message":{"role":"user","content":"review the diff"}}`,
+	})
+	reads := countReads(t)
+	orig := readPiSession
+	piReads := 0
+	readPiSession = func(p string) (*pisession.File, error) {
+		piReads++
+		return orig(p)
+	}
+	t.Cleanup(func() { readPiSession = orig })
+	if e := parseCandidate(candidate{path: path, stem: "session", p: piProvider("")}); e.info == nil {
+		t.Fatal("want the pi session")
+	}
+	if n := total(reads()) + piReads; n != 1 {
+		t.Errorf("the pi transcript was read %d times, want once", n)
 	}
 }

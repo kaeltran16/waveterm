@@ -51,19 +51,18 @@ type PushResult struct {
 func Push(ctx context.Context, cwd string) (*PushResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
-	insideArgs := []string{"rev-parse", "--is-inside-work-tree"}
-	inside, err := run(ctx, cwd, insideArgs...)
-	if err != nil && gitFault(ctx, err) {
-		return nil, describeGitError(insideArgs, err)
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
 	}
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	if !inside {
 		return &PushResult{IsRepo: false}, nil
 	}
 	branchArgs := []string{"symbolic-ref", "--quiet", "--short", "HEAD"}
 	branch, err := run(ctx, cwd, branchArgs...)
 	if err != nil {
 		if gitFault(ctx, err) {
-			return nil, describeGitError(branchArgs, err)
+			return nil, faultError(ctx, branchArgs, err)
 		}
 		return &PushResult{IsRepo: true, Failure: &GitFailure{Command: "git push", ExitCode: -1, Stderr: detachedPushMessage}}, nil
 	}
@@ -71,7 +70,7 @@ func Push(ctx context.Context, cwd string) (*PushResult, error) {
 	upArgs := []string{"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"}
 	if _, err := run(ctx, cwd, upArgs...); err != nil {
 		if gitFault(ctx, err) {
-			return nil, describeGitError(upArgs, err)
+			return nil, faultError(ctx, upArgs, err)
 		}
 		args = []string{"push", "-u", publishRemote, strings.TrimSpace(branch)}
 	}
@@ -104,7 +103,7 @@ func RemoteStatus(ctx context.Context, cwd string) (*RemoteFacts, error) {
 	if err != nil {
 		// git exiting non-zero is "no upstream" (or detached), a normal state; a fault is an error
 		if gitFault(ctx, err) {
-			return nil, describeGitError(upArgs, err)
+			return nil, faultError(ctx, upArgs, err)
 		}
 		return facts, nil
 	}

@@ -6,9 +6,9 @@
 // exit 0 pass, 1 fail, 3 could not verify (the reason is the last stdout line), as a plan's Final line expects.
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scratchTempDir } from "./scratchroot.mjs";
 
 const EXIT_PASS = 0;
 const EXIT_FAIL = 1;
@@ -103,7 +103,7 @@ function main() {
         }
     }
 
-    const tmp = mkdtempSync(join(tmpdir(), "arc-mod-check-"));
+    const tmp = mkdtempSync(join(scratchTempDir(), "mod-check-"));
     try {
         const logPath = join(tmp, "wsh-calls.log");
         let stubExe;

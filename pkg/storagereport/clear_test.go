@@ -169,6 +169,47 @@ func TestClearTrackedTreeOfADoneRun(t *testing.T) {
 	wantMarkers(t, env.root, 1)
 }
 
+// a run in flight when the worktree root moved keeps its trees under the legacy root, so the scan lists both roots
+func TestClearTreesUnderBothRoots(t *testing.T) {
+	env := useScanEnv(t)
+	ctx := context.Background()
+	trees := map[string]string{} // project name -> tree
+	runs := map[string]string{}
+	for _, name := range []string{"current", "legacy"} {
+		repo := newRepo(t)
+		registerProject(t, name, repo)
+		run := storeRun(t, &waveobj.Run{ProjectPath: repo, Status: "done", BaseBranch: "main"})
+		restore := func() {}
+		if name == "legacy" {
+			// made by the engine as it was before the move
+			restore = orchestrate.UseWorktreeRootForTest(env.legacy)
+		}
+		wt, err := orchestrate.CreateRunWorktree(ctx, repo, run.OID+"-t-1", "")
+		restore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		trees[name], runs[name] = wt, run.OID
+	}
+	if !strings.HasPrefix(trees["legacy"], env.legacy) || !strings.HasPrefix(trees["current"], env.root) {
+		t.Fatalf("trees %v, want one under each root", trees)
+	}
+
+	items := scanItems(t)
+	for name, wt := range trees {
+		item := mustFind(t, items, wshrpc.StorageKind_RunTree, wt)
+		if item.ProjectName != name || item.RunId != runs[name] || !item.Tracked || !item.Clearable {
+			t.Fatalf("%s tree = %+v, want its run's project, tracked and clearable", name, item)
+		}
+	}
+	if _, err := clearItem(ctx, mustFind(t, items, wshrpc.StorageKind_RunTree, trees["legacy"]), false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if exists(trees["legacy"]) || !exists(trees["current"]) {
+		t.Fatalf("after clearing the legacy tree: legacy on disk %v, current on disk %v; want only the legacy one gone", exists(trees["legacy"]), exists(trees["current"]))
+	}
+}
+
 func TestClearSkipsARunThatResumed(t *testing.T) {
 	useScanEnv(t)
 	ctx := context.Background()
@@ -432,8 +473,8 @@ func leftOverRunTranscripts(t *testing.T, env scanEnv) (wshrpc.StorageItem, stri
 	session := uuid.NewString()
 	line := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"cwd":"/tree","requestId":"req_%s","message":{"id":"msg_%s","model":"claude-opus-4-8","usage":{"input_tokens":10,"output_tokens":7}}}`+"\n",
 		time.Now().Add(-16*day).UTC().Format(time.RFC3339), session, session)
-	writeFile(t, filepath.Join(claudeRunFolder(env, run.OID[:8]), session+".jsonl"), line)
-	writeFile(t, filepath.Join(claudeRunFolder(env, run.OID[:8]+"-t-1"), uuid.NewString()+".jsonl"), "{}\n")
+	writeFile(t, filepath.Join(claudeRunFolder(env, env.root, run.OID[:8]), session+".jsonl"), line)
+	writeFile(t, filepath.Join(claudeRunFolder(env, env.root, run.OID[:8]+"-t-1"), uuid.NewString()+".jsonl"), "{}\n")
 	mkdirs(t, env.root)
 	rows := runTranscriptRows(scanItems(t))
 	if len(rows) != 1 {
@@ -512,16 +553,24 @@ func TestClearRunTranscriptsRefusedInAnIsolatedApp(t *testing.T) {
 }
 
 func TestClearRunTranscriptsSkipsARunWithATreeAgain(t *testing.T) {
-	env := useScanEnv(t)
-	row, _ := leftOverRunTranscripts(t, env)
-	prefix := strings.TrimPrefix(row.Id, wshrpc.StorageKind_RunTranscripts+":")
-	mkdirs(t, filepath.Join(env.root, prefix+"-t-2"))
-	_, err := clearItem(context.Background(), row, false, "")
-	wantClearError(t, err, true, false, "tree")
-	for _, p := range row.Paths {
-		if !exists(p) {
-			t.Fatalf("%s was deleted though its run has a tree on disk", p)
-		}
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy root %v", legacy), func(t *testing.T) {
+			env := useScanEnv(t)
+			row, _ := leftOverRunTranscripts(t, env)
+			prefix := strings.TrimPrefix(row.Id, wshrpc.StorageKind_RunTranscripts+":")
+			root := env.root
+			if legacy {
+				root = env.legacy
+			}
+			mkdirs(t, filepath.Join(root, prefix+"-t-2"))
+			_, err := clearItem(context.Background(), row, false, "")
+			wantClearError(t, err, true, false, "tree")
+			for _, p := range row.Paths {
+				if !exists(p) {
+					t.Fatalf("%s was deleted though its run has a tree on disk", p)
+				}
+			}
+		})
 	}
 }
 

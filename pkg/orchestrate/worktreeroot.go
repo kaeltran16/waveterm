@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -24,10 +25,9 @@ import (
 // engine trees live under one short root outside the project: nested under <project>\.waveterm\worktrees\<run id>-t-N
 // a tree's deep paths passed 260 chars, past which Windows cannot start an .exe or resolve Node's #imports
 const (
-	worktreeRootName = "arc-wt"
-	runIDLen         = 36
-	runPrefixLen     = 8
-	runMarkerExt     = ".run"
+	runIDLen     = 36
+	runPrefixLen = 8
+	runMarkerExt = ".run"
 	// past this a folderless marker no store knows goes: a run in another store has made its first tree by then
 	unstoredMarkerAge = 24 * time.Hour
 )
@@ -36,45 +36,77 @@ const (
 // the one reading the marker between the other's create and write would take it for another run's
 var runMarkerMu sync.RWMutex
 
+// rootOverride is what tests set in place of the resolved roots; an unset root resolves through wavebase.
+type rootOverride struct {
+	rootSet, legacySet bool
+	root, legacy       string
+}
+
 var worktreeRootState struct {
-	once       sync.Once
-	mu         sync.Mutex
-	resolved   string
-	overridden bool
-	override   string
+	mu        sync.Mutex
+	set       rootOverride
+	noRootLog sync.Once
 }
 
-// worktreeRoot is the directory engine trees are created in; empty means the legacy in-project layout.
-func worktreeRoot() string {
+// worktreeRoots are the root new engine trees are created in (empty means the in-project layout) and the legacy
+// root trees made before the move are still read from (empty means none).
+func worktreeRoots() (root, legacy string) {
 	s := &worktreeRootState
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.overridden {
-		return s.override
-	}
-	s.once.Do(func() {
-		cache, err := os.UserCacheDir()
-		if err != nil {
-			log.Printf("no user cache dir, engine worktrees stay under each project's .waveterm/worktrees: %v", err)
-			return
+	set := s.set
+	s.mu.Unlock()
+	root, legacy = set.root, set.legacy
+	if !set.rootSet {
+		root = wavebase.ScratchDir(wavebase.ScratchRunTrees)
+		if root == "" {
+			s.noRootLog.Do(func() {
+				log.Printf("no user cache dir, engine worktrees stay under each project's .waveterm/worktrees")
+			})
 		}
-		s.resolved = filepath.Join(cache, worktreeRootName)
-	})
-	return s.resolved
+	}
+	if !set.legacySet {
+		legacy = wavebase.LegacyScratchDir(wavebase.LegacyRunTreeRoot)
+	}
+	return root, legacy
 }
 
-// UseWorktreeRootForTest points engine trees at dir (empty = the legacy layout) and returns the restore func.
-func UseWorktreeRootForTest(dir string) (restore func()) {
+func worktreeRoot() string {
+	root, _ := worktreeRoots()
+	return root
+}
+
+func legacyWorktreeRoot() string {
+	_, legacy := worktreeRoots()
+	return legacy
+}
+
+// overrideRoots applies change to the override and returns the func that puts back the one it found.
+func overrideRoots(change func(o *rootOverride)) (restore func()) {
 	s := &worktreeRootState
 	s.mu.Lock()
-	prevSet, prev := s.overridden, s.override
-	s.overridden, s.override = true, dir
+	prev := s.set
+	change(&s.set)
 	s.mu.Unlock()
 	return func() {
 		s.mu.Lock()
-		s.overridden, s.override = prevSet, prev
+		s.set = prev
 		s.mu.Unlock()
 	}
+}
+
+// UseWorktreeRootForTest points engine trees at dir (empty = the in-project layout) and turns the legacy root off,
+// so no test reads the real one. It returns the restore func.
+func UseWorktreeRootForTest(dir string) (restore func()) {
+	return overrideRoots(func(o *rootOverride) {
+		*o = rootOverride{rootSet: true, root: dir, legacySet: true}
+	})
+}
+
+// UseLegacyWorktreeRootForTest makes dir the legacy root (empty = none) and returns the restore func.
+func UseLegacyWorktreeRootForTest(dir string) (restore func()) {
+	return overrideRoots(func(o *rootOverride) {
+		o.legacySet, o.legacy = true, dir
+	})
 }
 
 // initiativeKeyPrefix keys an autonomous initiative's tree and branch, init-<oid8>: no run key starts with it, so the
@@ -105,16 +137,31 @@ func legacyWorktreeDir(projectPath, key string) string {
 	return filepath.Join(LegacyWorktreesDir(projectPath), key)
 }
 
-// worktreeDir is the engine tree for key. A legacy in-project tree wins, so a run in flight when the root moved
-// keeps its trees until it removes them. It only reads: creation goes through claimWorktreeDir.
+// existingLegacyTree is key's tree where a run in flight when the root moved made it: in the project, else under the
+// legacy root, named by that root's own marker. ok=false when neither is on disk.
+func existingLegacyTree(projectPath, key string) (string, bool) {
+	inProject := legacyWorktreeDir(projectPath, key)
+	if _, err := os.Stat(inProject); err == nil {
+		return inProject, true
+	}
+	if legacy := legacyWorktreeRoot(); legacy != "" {
+		dir := shortWorktreeDir(legacy, key)
+		if _, err := os.Stat(dir); err == nil {
+			return dir, true
+		}
+	}
+	return "", false
+}
+
+// worktreeDir is the engine tree for key. A legacy tree wins, so a run in flight when the root moved keeps its
+// trees until it removes them. It only reads: creation goes through claimWorktreeDir.
 func worktreeDir(projectPath, key string) string {
-	legacy := legacyWorktreeDir(projectPath, key)
+	if dir, ok := existingLegacyTree(projectPath, key); ok {
+		return dir
+	}
 	root := worktreeRoot()
 	if root == "" {
-		return legacy
-	}
-	if _, err := os.Stat(legacy); err == nil {
-		return legacy
+		return legacyWorktreeDir(projectPath, key)
 	}
 	return shortWorktreeDir(root, key)
 }
@@ -122,16 +169,15 @@ func worktreeDir(projectPath, key string) string {
 // claimWorktreeDir is worktreeDir for a tree about to be created: it creates the root and claims the key's run
 // prefix, so the path it returns is the one worktreeDir resolves from then on.
 func claimWorktreeDir(projectPath, key string) (string, error) {
-	legacy := legacyWorktreeDir(projectPath, key)
+	if dir, ok := existingLegacyTree(projectPath, key); ok {
+		return dir, nil
+	}
 	root := worktreeRoot()
 	if root == "" {
-		return legacy, nil
+		return legacyWorktreeDir(projectPath, key), nil
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", fmt.Errorf("creating the worktree root %s: %w", root, err)
-	}
-	if _, err := os.Stat(legacy); err == nil {
-		return legacy, nil
 	}
 	if runID, _, ok := splitRunKey(key); ok {
 		if err := claimRunPrefix(root, runID); err != nil {
@@ -202,17 +248,21 @@ func claimRunPrefix(root, runID string) error {
 	return nil
 }
 
-// SweepWorktreeRoot deletes what finished runs left under the worktree root. A land or cancel can fail to delete a
+// SweepWorktreeRoot deletes what finished runs left under each worktree root. A land or cancel can fail to delete a
 // tree a process still holds, on Windows most often the lead, whose session stays in its landing tree after it
 // completes; git has already unregistered that tree, so its folder has no .git and nothing in it is kept. Each
 // finished run's folder with no .git goes, then each finished run's marker with no folder left under its prefix.
 // A folder still held is logged and left for the next sweep. A marker whose run no store holds goes too once it has
 // no folder and is a day old: a dev app on a throwaway store (Final's) shares this root, and its store is deleted.
 func SweepWorktreeRoot(ctx context.Context) {
-	root := worktreeRoot()
-	if root == "" {
-		return
+	fate := runFates(ctx)
+	for _, root := range WorktreeRoots() {
+		sweepRoot(root, fate)
 	}
+}
+
+// sweepRoot is SweepWorktreeRoot for one root: each root's markers name its own folders.
+func sweepRoot(root string, fate func(runID string) runFate) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -220,7 +270,6 @@ func SweepWorktreeRoot(ctx context.Context) {
 		}
 		return
 	}
-	fate := runFates(ctx)
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue

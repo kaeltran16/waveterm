@@ -406,18 +406,18 @@ func walkCodexFiles(root string, cutoff time.Time) []scanFile {
 
 // parseFiles reads + parses each transcript concurrently (through parseCache, so an unchanged file
 // is not read again), bounded to NumCPU workers, and returns the concatenated records, each file's
-// cut to its scanFile cutoff and not deduped across files. The all-time corpus is GBs across thousands of files, and
+// cut to its scanFile cutoff and not deduped across files, and the paths it could not read. The all-time corpus is GBs across thousands of files, and
 // a single-threaded json.Unmarshal per line dominated load time; fanning the per-file parse across
 // cores is the bulk of the speedup. Result order is unspecified — callers dedupe + bucket, both
 // order-independent. Codex files are read whole (the model lives on a turn_context line, so they
 // can't be pre-filtered); Claude files skip lines that can't carry usage (readClaudeLines), and Pi
 // files are whole v3 sessions read via pisession with the entry timestamp as the window.
-func parseFiles(files []scanFile) []Record {
+func parseFiles(files []scanFile) ([]Record, []string) {
 	workers := runtime.NumCPU()
 	if workers < 1 {
 		workers = 1
 	}
-	results := make([][]Record, len(files))
+	results := make([]fileParse, len(files))
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	for i, f := range files {
@@ -426,21 +426,25 @@ func parseFiles(files []scanFile) []Record {
 		go func(i int, f scanFile) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			results[i] = cachedParse(f).records
+			results[i] = cachedParse(f)
 		}(i, f)
 	}
 	wg.Wait()
 	var records []Record
-	for i, recs := range results {
+	var unread []string
+	for i, p := range results {
+		if p.unread {
+			unread = append(unread, files[i].path)
+		}
 		cutoff := files[i].cutoff
-		for _, r := range recs {
+		for _, r := range p.records {
 			if cutoff.IsZero() || !r.TS.Before(cutoff) {
 				r.Session = files[i].session
 				records = append(records, r)
 			}
 		}
 	}
-	return records
+	return records, unread
 }
 
 // parseFile reads one transcript into its records, whatever their age: the window is applied by the
@@ -648,18 +652,32 @@ func scanRoots(claudeRoot, codexRoot, piRoot string, windowDays int) ([]Bucket, 
 		cutoff = time.Now().AddDate(0, 0, -windowDays-1)
 		since = windowStart(time.Now(), windowDays)
 	}
-	files := append(walkClaudeFiles(claudeRoot, cutoff), walkCodexFiles(codexRoot, cutoff)...)
-	files = append(files, walkPiFiles(piRoot, since)...)
+	files := walkRoots(claudeRoot, codexRoot, piRoot, cutoff, since)
 	// a transcript modified inside the window still holds every earlier turn of its session, so the
 	// modtime prune alone let a long-running session pull days from before the window into it
 	var records []Record
-	for _, r := range parseFiles(files) {
+	parsed, _ := parseFiles(files)
+	for _, r := range parsed {
 		if since.IsZero() || !r.TS.Before(since) {
 			records = append(records, r)
 		}
 	}
 	buckets := bucket(dedupe(records))
 	return buckets, sessionMetas(buckets, files)
+}
+
+// walkRoots is every transcript under the three roots: Claude and Codex files modified from cutoff on, Pi files
+// from since on (zero times walk all of them).
+func walkRoots(claudeRoot, codexRoot, piRoot string, cutoff, since time.Time) []scanFile {
+	files := append(walkClaudeFiles(claudeRoot, cutoff), walkCodexFiles(codexRoot, cutoff)...)
+	return append(files, walkPiFiles(piRoot, since)...)
+}
+
+// userRoots are the user's Claude, Codex and Pi transcript roots.
+func userRoots() (claudeRoot, codexRoot, piRoot string) {
+	home := wavebase.GetHomeDir()
+	return filepath.Join(home, ".claude", "projects"), filepath.Join(home, ".codex", "sessions"),
+		filepath.Join(home, ".pi", "agent", "sessions")
 }
 
 // windowStart is local midnight windowDays-1 days before now: the window is whole local days with
@@ -681,13 +699,8 @@ func WindowStartDay(windowDays int) string {
 // ScanUsage aggregates usage from the user's Claude, Codex, and Pi transcripts within
 // the last windowDays (0 = all-time), with one SessionMeta per (harness, session) that has a bucket.
 func ScanUsage(windowDays int) ([]Bucket, []SessionMeta, error) {
-	home := wavebase.GetHomeDir()
-	buckets, sessions := scanRoots(
-		filepath.Join(home, ".claude", "projects"),
-		filepath.Join(home, ".codex", "sessions"),
-		filepath.Join(home, ".pi", "agent", "sessions"),
-		windowDays,
-	)
+	claudeRoot, codexRoot, piRoot := userRoots()
+	buckets, sessions := scanRoots(claudeRoot, codexRoot, piRoot, windowDays)
 	return buckets, sessions, nil
 }
 
@@ -845,6 +858,6 @@ func WindowTokens(cutoffs []time.Time) ([]int, error) {
 		prune = earliest.AddDate(0, 0, -1)
 	}
 
-	records := parseFiles(walkClaudeFiles(claudeRoot, prune))
+	records, _ := parseFiles(walkClaudeFiles(claudeRoot, prune))
 	return sumRecordsSinceCutoffs(dedupe(records), cutoffs), nil
 }

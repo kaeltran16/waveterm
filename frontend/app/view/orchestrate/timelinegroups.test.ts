@@ -9,6 +9,7 @@ import {
     groupEvents,
     groupHasDetail,
     groupSnippet,
+    groupTime,
     needsDate,
     phaseOf,
     priority,
@@ -212,6 +213,31 @@ describe("stepLabel / glyphOf / stripTicks", () => {
         const evs = [ev(0, "task-spawned", "t-1"), ev(4, "task-done", "t-1"), ev(8, "dag-done")];
         const t = stripTicks(evs, axisEnd(evs, true, 30 * 24 * 60 * MIN));
         expect(t.map((x) => x.frac)).toEqual([0, 0.5, 1]);
+    });
+});
+
+describe("groupTime", () => {
+    const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo, d, h, mi).getTime();
+    it.each([
+        ["one time", at(2026, 11, 15, 14, 41), at(2026, 11, 15, 14, 41), false, "14:41"],
+        ["one dated time", at(2026, 11, 15, 14, 41), at(2026, 11, 15, 14, 41), true, "Dec 15 14:41"],
+        ["a range", at(2026, 11, 15, 14, 41), at(2026, 11, 15, 14, 42), false, "14:41–14:42"],
+        [
+            "a dated range in one day, its day once",
+            at(2026, 11, 15, 14, 41),
+            at(2026, 11, 15, 14, 42),
+            true,
+            "Dec 15 14:41–14:42",
+        ],
+        [
+            "a dated range over two days",
+            at(2026, 11, 15, 23, 58),
+            at(2026, 11, 16, 0, 3),
+            true,
+            "Dec 15 23:58–Dec 16 00:03",
+        ],
+    ])("reads %s", (_name, first, last, withDate, want) => {
+        expect(groupTime({ first, last }, withDate)).toBe(want);
     });
 });
 

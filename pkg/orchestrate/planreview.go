@@ -21,6 +21,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -619,7 +620,7 @@ func docDiff(ctx context.Context, oldText, newText, name string) (string, error)
 	if oldText == newText {
 		return "", nil
 	}
-	dir, err := os.MkdirTemp("", "arc-plandiff-")
+	dir, err := os.MkdirTemp(wavebase.ScratchTempDir(), "plandiff-")
 	if err != nil {
 		return "", err
 	}

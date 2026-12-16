@@ -130,7 +130,9 @@ func SealDoneRunEvidenceAsync(channelId, runId string) {
 // lead carries on complete. A lead's complete waits on it and reports the outcome; every other caller dispatches
 // it with sealAsync.
 func sealThenLand(channelId, runId string, force bool) (*waveobj.RunLand, error) {
-	sealDoneRunEvidence(channelId, runId)
+	if err := sealDoneRunEvidence(channelId, runId); err != nil {
+		log.Printf("AdvanceRun: sealing evidence for run %s deferred to backfill: %v", runId, err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), orchestrate.LandTimeout)
 	defer cancel()
 	// a held land is on the run with its reason and raises an attention item; `wsh runs land` retries it
@@ -144,20 +146,23 @@ func sealThenLand(channelId, runId string, force bool) (*waveobj.RunLand, error)
 // sealDoneRunEvidence seals a done run's immutable evidence snapshot (a git diff + transcript reads that can
 // take many seconds) detached from any RPC budget. Self-contained and idempotent: it re-loads the run, and
 // SealEvidence refuses to seal on a git failure/timeout — leaving the run unsealed for the backfill
-// (SealRunEvidenceCommand) to retry rather than freezing an empty file list into the immutable snapshot.
-func sealDoneRunEvidence(channelId, runId string) {
+// (SealRunEvidenceCommand) to retry rather than freezing an empty file list into the immutable snapshot. The run keeps
+// its chunk's workref: the chunk's landed-run link and the initiative report's run count read it.
+func sealDoneRunEvidence(channelId, runId string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), evidenceSealTimeout)
 	defer cancel()
 	run, err := wstore.GetRun(ctx, channelId, runId)
-	if err != nil || run.Status != jarvis.RunStatus_Done || run.Evidence != nil {
-		return
+	if err != nil {
+		return fmt.Errorf("loading run: %w", err)
+	}
+	if run.Status != jarvis.RunStatus_Done || run.Evidence != nil {
+		return nil
 	}
 	if serr := jarvis.SealEvidence(ctx, run); serr != nil {
-		log.Printf("AdvanceRun: sealing evidence for run %s deferred to backfill: %v", runId, serr)
-		return
+		return serr
 	}
 	if run.Evidence == nil {
-		return
+		return nil
 	}
 	ev, completedTs := run.Evidence, run.CompletedTs
 	if uerr := wstore.UpdateRun(ctx, channelId, runId, func(r *waveobj.Run) error {
@@ -167,8 +172,7 @@ func sealDoneRunEvidence(channelId, runId string) {
 		}
 		return nil
 	}); uerr != nil {
-		log.Printf("AdvanceRun: persisting evidence for run %s failed: %v", runId, uerr)
-		return
+		return fmt.Errorf("persisting evidence: %w", uerr)
 	}
 	if run.DagORef != "" && run.TaskId != "" && !run.Review {
 		// the task's reviewer waits on this evidence; without a poke it starts on the next watchdog tick
@@ -188,6 +192,7 @@ func sealDoneRunEvidence(channelId, runId string) {
 			"files": len(run.Evidence.Files), "addtotal": run.Evidence.AddTotal, "deltotal": run.Evidence.DelTotal,
 		})
 	}
+	return nil
 }
 
 // refuseBusyChunk refuses a run on a chunk another run is still working: two would build the chunk twice and land
@@ -1355,39 +1360,6 @@ func (ws *WshServer) SealRunEvidenceCommand(ctx context.Context, data wshrpc.Com
 	if data.ChannelId == "" || data.RunId == "" {
 		return fmt.Errorf("channelid and runid are required")
 	}
-	run, err := wstore.GetRun(ctx, data.ChannelId, data.RunId)
-	if err != nil {
-		return fmt.Errorf("loading run: %w", err)
-	}
-	if run.Status != jarvis.RunStatus_Done || run.Evidence != nil {
-		return nil // nothing to seal
-	}
-	// detach from the FE-call budget so a slow git diff isn't canceled into an empty snapshot; on a git
-	// failure/timeout SealEvidence returns an error and leaves Evidence nil, so this backfill can retry.
-	sealCtx, sealCancel := context.WithTimeout(context.WithoutCancel(ctx), evidenceSealTimeout)
-	serr := jarvis.SealEvidence(sealCtx, run)
-	sealCancel()
-	if serr != nil || run.Evidence == nil {
-		return serr
-	}
-	ev, completedTs := run.Evidence, run.CompletedTs
-	if uerr := wstore.UpdateRun(ctx, data.ChannelId, data.RunId, func(r *waveobj.Run) error {
-		if r.Evidence == nil {
-			r.Evidence = ev
-			r.CompletedTs = completedTs
-		}
-		return nil
-	}); uerr != nil {
-		return fmt.Errorf("persisting evidence: %w", uerr)
-	}
-	if run.EffortRef != nil {
-		// a sealed run no longer claims its chunk; the workref is advisory, so a failure here only
-		// leaves a stale marker, and the next seal attempt (idempotent backfill) re-runs the detach.
-		if derr := jarvisstate.DetachRunFromChunk(ctx, run.EffortRef.EffortOID, "run:"+run.ID); derr != nil {
-			log.Printf("SealRunEvidence: detaching effort workref failed (non-fatal): %v", derr)
-		}
-		noteFinishedRunOnChunk(ctx, run, "SealRunEvidence")
-	}
-	publishRunUpdate(data.ChannelId, data.RunId)
-	return nil
+	// the seal runs on its own budget, so a slow git diff is not cut into an empty snapshot by the FE call's
+	return sealDoneRunEvidence(data.ChannelId, data.RunId)
 }

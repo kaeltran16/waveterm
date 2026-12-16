@@ -634,10 +634,6 @@ export function workerAsk(digest: DagStatusDigest | undefined, taskId: string): 
     return undefined;
 }
 
-export function formatLeft(ms: number): string {
-    return ms < 60_000 ? "<1m left" : `${Math.floor(ms / 60_000)}m left`;
-}
-
 export interface WorkerLine {
     taskId: string;
     age: string;
