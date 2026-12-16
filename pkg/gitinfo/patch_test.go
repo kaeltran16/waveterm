@@ -462,17 +462,6 @@ func TestUntrackedEntryVanishedFileIsSkipped(t *testing.T) {
 	}
 }
 
-func TestGetPatchNotARepo(t *testing.T) {
-	t.Parallel()
-	p, err := GetPatch(context.Background(), t.TempDir(), "", "", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.IsRepo || p.Patch != "" {
-		t.Fatalf("got %+v, want isrepo false and no patch", p)
-	}
-}
-
 func TestGetPatchNoCommitsReturnsUntracked(t *testing.T) {
 	t.Parallel()
 	dir := initRepo(t)

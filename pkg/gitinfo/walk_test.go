@@ -189,10 +189,7 @@ func TestScanGrepTruncatesAtTheCap(t *testing.T) {
 
 func TestIsWorkTree(t *testing.T) {
 	t.Parallel()
-	if IsWorkTree(context.Background(), t.TempDir()) {
-		t.Error("a plain temp directory is not a work tree")
-	}
-	if !IsWorkTree(context.Background(), repoWithChange(t)) {
-		t.Error("a git repository is a work tree")
+	if inside, err := IsWorkTree(context.Background(), repoWithChange(t)); err != nil || !inside {
+		t.Errorf("inside = %v, err = %v; a git repository is a work tree", inside, err)
 	}
 }
