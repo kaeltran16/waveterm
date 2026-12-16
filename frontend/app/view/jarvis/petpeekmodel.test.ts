@@ -59,6 +59,29 @@ describe("queueRows — detail earns its line, it is not given one", () => {
         expect(queueRows([GATE, ESCALATION, ASK]).map((r) => r.kind)).toEqual(["gate", "escalation", "ask"]);
     });
 
+    // the server names a plain agent "agent"; the roster knows its name by the block in the item's key
+    const ROSTER = [{ id: "tab-1", name: "pi · scratch", blockId: "b1" } as unknown as AgentVM];
+    it.each([
+        ["an ask, by its agent's name", ASK, "pi · scratch"],
+        [
+            "an agent prompt, by its agent's name",
+            item({ kind: "agent-trust", key: "trust:block:b1", source: "agent" }),
+            "pi · scratch",
+        ],
+        [
+            "an agent prompt no roster agent matches, by its source",
+            item({ kind: "agent-dialog", key: "dialog:block:b9", source: "agent" }),
+            "agent",
+        ],
+        [
+            "a gate, by its source though its key ends in a block",
+            item({ kind: "gate", key: "gate:block:b1" }),
+            "a source",
+        ],
+    ])("titles %s", (_, it, want) => {
+        expect(queueRows([it], ROSTER)[0].source).toBe(want);
+    });
+
     it("still carries the source of every row, boilerplate or not", () => {
         expect(queueRows([GATE, ASK]).map((r) => r.source)).toEqual([
             "Ship autonomy ladder tier gating",

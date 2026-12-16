@@ -455,7 +455,9 @@ async function petRow(h, key, shot) {
 
 async function avatarStep(h, ctx, rec) {
     const agent = ctx.dialog;
-    const item = agentItem(ctx, "agent-trust", agent, { text: TRUST_TEXT, channelid: CHANNEL, runid: RUN });
+    // the server names a plain agent "agent"; the row reads its name from the roster
+    const item = agentItem(ctx, "agent-trust", agent, { text: TRUST_TEXT, channelid: CHANNEL, runid: RUN, source: "agent" });
+    const name = await agentPage(h, `return globalStore.get(agentsModel().agentsAtom).find((a) => a.id === ${JSON.stringify(agent.tabId)})?.name ?? null;`);
     await focusAgent(h, ctx.permission.tabId);
     await h.goto("usage");
     await listItems(h, [item]);
@@ -472,9 +474,12 @@ async function avatarStep(h, ctx, rec) {
     const hub = await hubInitiative(h);
     await listItems(h, []);
     rec(
-        "9. avatar: an agent's prompt lights its blocked-worker arc, and its panel's rows open the agent, though the prompt names a run, and the blocked chunk's initiative",
+        "9. avatar: an agent's prompt lights its blocked-worker arc, and its panel's rows name the agent and open it, though the prompt names a run, and the blocked chunk's initiative",
         asks &&
-            trust?.text.includes("Folder trust") &&
+            !!name &&
+            name !== "agent" &&
+            trust?.text.includes(name) &&
+            trust.text.includes("Folder trust") &&
             trust.text.includes(TRUST_TEXT) &&
             onTree &&
             focused === agent.tabId &&
@@ -482,7 +487,7 @@ async function avatarStep(h, ctx, rec) {
             chunk.text.includes(CHUNK) &&
             onHub &&
             hub.effort === ctx.effortId,
-        JSON.stringify({ sight, asks, posture, trust, onTree, focused, chunk, onHub, hub })
+        JSON.stringify({ sight, asks, posture, name, trust, onTree, focused, chunk, onHub, hub })
     );
 }
 
