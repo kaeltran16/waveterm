@@ -1223,8 +1223,10 @@ func (ws *WshServer) CancelRunCommand(ctx context.Context, data wshrpc.CommandCa
 		log.Printf("CancelRun: reload for worker stop failed: %v", gerr)
 	}
 	publishRunUpdate(data.ChannelId, data.RunId)
-	if run, err := wstore.GetRun(ctx, data.ChannelId, data.RunId); err == nil && run.DagORef != "" {
-		if dag, err := wstore.GetDag(ctx, run.DagORef); err == nil {
+	if run, err := wstore.GetRun(ctx, data.ChannelId, data.RunId); err == nil {
+		if run.DagORef == "" {
+			_, _ = orchestrate.MaybeCloseOrchestratorLead(ctx, run, nil)
+		} else if dag, err := wstore.GetDag(ctx, run.DagORef); err == nil {
 			_, _ = orchestrate.MaybeCloseOrchestratorLead(ctx, run, dag)
 		}
 	}

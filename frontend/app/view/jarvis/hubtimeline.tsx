@@ -257,7 +257,7 @@ function lineOf(e: Entry): { text: string; why?: string | null; tag: string; chu
         case "chunks-added":
             return { text: `Added ${plural(e.count, "chunk")}`, tag: "plan", chunk: e.chunk };
         case "done-line":
-            return { text: `Done line moved to ${e.done} of ${e.total}`, tag: "plan", chunk: e.chunk };
+            return { text: `${e.done} of ${e.total} chunks done`, tag: "plan", chunk: e.chunk };
         case "parked":
             return { text: `Parked: ${e.label}`, tag: "parked", chunk: e.chunk };
         case "checkin":

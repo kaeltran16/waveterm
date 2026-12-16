@@ -55,6 +55,8 @@ const STEP_INSET_PX = 32;
 // a center about 900px wide, and a wide one; the step then puts back the viewport it found
 const NARROW_VIEW = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
 const WIDE_VIEW = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
+// a small window: with the pane open the box's placeholder wraps to a second line, with it closed it fits on one
+const SMALL_VIEW = { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false };
 // the empty box: the placeholder line over its control row, about 92px
 const COMPOSER_IDLE_MIN_PX = 80;
 const COMPOSER_IDLE_MAX_PX = 110;
@@ -101,6 +103,8 @@ const ESC = "1b";
 const CTRL_C = "03";
 // past bindings.ts DOUBLE_CTRL_C_MS (500), so two presses this far apart are two first presses
 const CTRL_C_PAIR_GAP_MS = 700;
+// past headercontrols.tsx MODE_MOVE_MS (1500): a mode change whose screen never lands has toasted by then
+const MODE_MOVE_WAIT_MS = 2_000;
 
 const PROMPT = "Run the jarvis tests, show me the diff, and chart the timings.";
 const PROSE_BOLD = "the plan";
@@ -1695,15 +1699,21 @@ export default function (_kit) {
                     return [ok, { menu, ...seen }];
                 });
 
-                await step("rendered: permission mode change — choosing plan mode on P relabels at once and types Shift+Tab twice", async () => {
+                // P's probe draws claude's footer, so the control steps it default -> accept edits -> plan and lands
+                await step("rendered: permission mode change — choosing plan mode on P relabels at once, types Shift+Tab twice and raises no not-changed toast", async () => {
                     const from = probeLines(ctx).length;
                     const menu = await headerMenu(h, "data-composer-permission-mode", "plan mode");
                     const relabeled = await wait(`${BOX_MODE} === "Plan mode"`, 1000);
                     const label = await h.ev(BOX_MODE);
                     const keys = await waitProbe(ctx, from, [SHIFT_TAB, SHIFT_TAB]);
+                    // a screen that does not reach plan toasts once the control's move wait runs out
+                    const toasted = await wait(
+                        `[...document.querySelectorAll("[data-notification-toast]")].some((t) => (t.textContent ?? "").includes("Permission mode not changed"))`,
+                        MODE_MOVE_WAIT_MS
+                    );
                     await h.shot(SHOT(16, "permission-mode"));
                     const shiftTabs = keys.lines.filter((l) => l === SHIFT_TAB).length;
-                    return [menu.picked && relabeled && keys.ok && shiftTabs === 2, { menu, relabeled, label, keys: keys.lines }];
+                    return [menu.picked && relabeled && keys.ok && shiftTabs === 2 && !toasted, { menu, relabeled, label, keys: keys.lines, toasted }];
                 });
 
                 await step("rendered: esc — Esc in P's idle box returns the keyboard to the transcript and types nothing; in P's working box it types ESC into the pty and stays in the box", async () => {
@@ -1851,6 +1861,51 @@ export default function (_kit) {
                         COMPOSER_HINTS.every((t) => !seen.text.includes(t)) &&
                         !seen.hint;
                     return [ok, { ready, ...seen }];
+                });
+
+                await step("rendered: box height follows its width — at 1000x700, A's empty box drawn with the pane open wraps its placeholder to two lines; closing the pane, once the width settles, the box is one line high, as at 1600 wide", async () => {
+                    const TA = `${RV}?.querySelector("[data-rendered-composer] textarea")`;
+                    const A = JSON.stringify(ctx.aId);
+                    const read = `(() => { const ta = ${TA}; return ta ? { width: ta.clientWidth, height: ta.getBoundingClientRect().height } : null; })()`;
+                    const found = await h.ev(`({ width: innerWidth, height: innerHeight })`);
+                    // A's other tabs close for the step, so closing its Session tab closes the pane, and reopen after
+                    const others = await agentPage(
+                        h,
+                        `const W = await mod("app/view/agents/workspacestore.ts");
+                        const M = await mod("app/view/agents/workspacemodel.ts");
+                        const others = globalStore.get(W.workspaceAtom(${A})).tabs;
+                        for (const t of others) W.closeWorkspaceTab(${A}, M.tabKey(t));
+                        return others;`
+                    );
+                    try {
+                        await h.cdp("Emulation.setDeviceMetricsOverride", WIDE_VIEW);
+                        await wait(`window.innerWidth === ${WIDE_VIEW.width}`);
+                        const wide = await h.ev(read);
+                        await h.cdp("Emulation.setDeviceMetricsOverride", SMALL_VIEW);
+                        await wait(`window.innerWidth === ${SMALL_VIEW.width}`);
+                        const free = await h.ev(read);
+                        // the box remounts with the pane open, so its one measure is taken at the pane-open width
+                        await agentPage(h, `const W = await mod("app/view/agents/workspacestore.ts"); W.openWorkspaceTab(${A}, { kind: "session", section: "context" }); return true;`);
+                        await focus(ctx.pId);
+                        await focus(ctx.aId);
+                        const wrapped = await wait(`(() => { const ta = ${TA}; return !!ta && ta.clientWidth < ${free.width} && ta.getBoundingClientRect().height > ${wide.height}; })()`);
+                        const open = await h.ev(read);
+                        await agentPage(h, `const W = await mod("app/view/agents/workspacestore.ts"); W.closeWorkspaceTab(${A}, "session"); return true;`);
+                        const settled = await wait(`(() => { const ta = ${TA}; return !!ta && ta.clientWidth === ${free.width} && ta.getBoundingClientRect().height === ${wide.height}; })()`);
+                        const closed = await h.ev(read);
+                        await h.shot(SHOT(20, "box-after-pane"));
+                        return [wrapped && settled, { wide, free, open, closed, wrapped, settled }];
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const W = await mod("app/view/agents/workspacestore.ts");
+                            W.closeWorkspaceTab(${A}, "session");
+                            for (const t of ${JSON.stringify(others ?? [])}) W.openWorkspaceTab(${A}, t);
+                            return true;`
+                        );
+                        await h.cdp("Emulation.setDeviceMetricsOverride", { ...WIDE_VIEW, ...found });
+                        await wait(`window.innerWidth === ${found.width}`);
+                    }
                 });
 
                 await step("rendered: Composing — two attachments above the text, one failed with Retry; a ready one alone enables Send and draws the accent border", async () => {

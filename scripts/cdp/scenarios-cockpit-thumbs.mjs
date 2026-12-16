@@ -6,7 +6,8 @@
 // Seeding order matters (cockpitsessionstore.ts): the roster first, so no wait on a loaded run ever reads its
 // conductor as gone and latches as yours.
 //
-// Steps: grid (the Span board's tile face, footers and Hub link, and its tiles at WIDE 6's seed), escalated (the
+// Steps: grid (the Span board's tile face, footers and Hub link, and its tiles at WIDE 6's seed), several-asks (a tile
+// asking several questions counts them), escalated (the
 // Escalated board and the popup it raises), click (click selects, double-click zooms), all-dismissed (a blank board
 // with the Idle line full), count (a session leaving moves the board to five's grid, its return to six's layout),
 // reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), alt-keys
@@ -657,6 +658,31 @@ export const cockpitThumbs = {
             "grid: the six tiles sit in the anchored order at WIDE 6's seed rectangles on a 3x4 board, covering it with 10 px gaps; no Reset layout",
             seeded && same(g.thumbs.map((t) => t.id), ids(GRID)) && !g.resetShown,
             JSON.stringify({ board: g.board, tiles: tiles(g), resetShown: g.resetShown })
+        );
+
+        // several-asks: the plan-skill tile asks three questions, then gets its own one back for the later steps
+        const ownAsk = fixture(0).roster.find((a) => a.id === S.plan.id).ask.questions;
+        const threeAsks = [
+            ...ownAsk,
+            { header: "Judge", question: "Which model judges it?", options: [{ label: "opus" }] },
+            { header: "Cases", question: "Run all the cases?", options: [{ label: "yes" }] },
+        ];
+        const askPlan = (questions, meta) =>
+            agentPage(
+                h,
+                `const D = await mod("app/view/agents/devmock.ts");
+                globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) => (a.id === ${JSON.stringify(S.plan.id)}
+                    ? { ...a, ask: { questions: ${JSON.stringify(questions)} } } : a)));
+                return until(() => ${READ}.thumbs.find((t) => t.id === ${JSON.stringify(S.plan.id)})?.ask[1] === ${JSON.stringify(meta)}, ${WAIT_MS});`
+            );
+        const counted = await askPlan(threeAsks, "3 questions · Space to answer");
+        const several = thumb(await read(h), "plan")?.ask;
+        await h.shot(SHOT("1b", "several-asks"));
+        const restoredAsk = await askPlan(ownAsk, "2 options · Space to answer");
+        rec(
+            "several-asks: a tile asking three questions reads its first question and '3 questions · Space to answer'",
+            counted && same(several, [ownAsk[0].question, "3 questions · Space to answer"]) && restoredAsk,
+            JSON.stringify({ several, restoredAsk })
         );
 
         // escalated: the Watching conductor's timer runs out

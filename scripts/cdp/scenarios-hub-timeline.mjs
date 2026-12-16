@@ -11,7 +11,7 @@
 // The fixture's dags are not in wavesrv, so DagStatus for its two live runs is answered in the page: the final stage's
 // verifier is held by the CPU gate. Teardown drops the answer and the digests it gave.
 //
-// Steps: timeline (board HubPane), held-stage, ask-and-why, nothing-fresh, paused (board HubPaused), unblock-answer (the
+// Steps: timeline (board HubPane), chunk-done (each chunk-done event's line counts the chunks done), held-stage, ask-and-why, nothing-fresh, paused (board HubPaused), unblock-answer (the
 // parked card's field, its writes answered in the page), paused-yesterday (the band and the entry name the day), alone-600 (board InitTimeline), open-run, chunk-link.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
@@ -391,6 +391,16 @@ export const HUB_TIMELINE_SCENARIOS = [
                     o.newLabel === `${fresh} new` &&
                     o.switch.find((s) => s.view === "timeline")?.selected === true;
                 return [ok, { view: o?.view, band: o?.band, pins: o?.pins, held, loose, retry, divider, fresh, newLabel: o?.newLabel, feed: feed.map((e) => `${e.isNew ? "*" : " "}${e.kind}:${e.state ?? ""}`) }];
+            });
+
+            await step(`${NAME}: chunk-done`, async () => {
+                // each seeded chunk-done event draws a plan line counting the chunks done then
+                const total = working(f, ctx.now).chunks.length;
+                const want = LANDED_TITLES.map((_, i) => `${i + 1} of ${total} chunks done`);
+                const o = await read(h);
+                const lines = (o?.feed ?? []).filter((e) => e.kind === "done-line").map((e) => e.text);
+                const ok = want.every((w) => lines.filter((t) => t.includes(w)).length === 1) && lines.length === want.length && !lines.some((t) => t.includes("Done line"));
+                return [ok, { want, lines }];
             });
 
             await step(`${NAME}: held-stage`, async () => {

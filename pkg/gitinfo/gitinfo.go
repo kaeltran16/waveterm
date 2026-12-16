@@ -566,8 +566,8 @@ func samePath(a, b string) bool {
 // on rev's history with committer-date at or before beforeUnixSec. It anchors an agent's live diff
 // to its session start, so the diff reflects only that session's work (commits since start +
 // uncommitted), not the branch's whole divergence. Returns "" (no error) when cwd is not a repo,
-// HEAD is unborn, or no commit precedes the time (a brand-new session) — every caller treats "" as
-// "fall back to the live working-tree-vs-HEAD diff".
+// HEAD is unborn, or no commit precedes the time (a brand-new session) — every caller treats that "" as
+// "fall back to the live working-tree-vs-HEAD diff". A git that did not answer is an error.
 func CommitBefore(ctx context.Context, cwd, rev string, beforeUnixSec int64) (string, error) {
 	if beforeUnixSec <= 0 {
 		return "", nil
@@ -575,8 +575,12 @@ func CommitBefore(ctx context.Context, cwd, rev string, beforeUnixSec int64) (st
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	before := time.Unix(beforeUnixSec, 0).UTC().Format(time.RFC3339)
-	out, err := run(ctx, cwd, "rev-list", "-1", "--first-parent", "--before="+before, rev)
+	args := []string{"rev-list", "-1", "--first-parent", "--before=" + before, rev}
+	out, err := run(ctx, cwd, args...)
 	if err != nil {
+		if gitFault(ctx, err) {
+			return "", faultError(ctx, args, err)
+		}
 		return "", nil // not a repo / unborn HEAD — no anchor
 	}
 	return strings.TrimSpace(out), nil

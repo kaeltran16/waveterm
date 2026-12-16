@@ -3,8 +3,8 @@
 // The expected rows are the fixture's events grouped by hand: one phase of one task within 3m is one row, newest first,
 // and the 3.4m between Lead started and Plan reviewed is the one quiet gap.
 
-import { polishNap } from "./scenarios-shared.mjs";
-import { ANSWERED_A, ANSWERED_Q, arrange, clickAt, openRunTab, page, pickView, reseed, RUN_TAB, SETTLE_MS, stepper, teardown } from "./workspace-run-fixture.mjs";
+import { polishNap, polishWaitFor } from "./scenarios-shared.mjs";
+import { ANSWERED_A, ANSWERED_Q, arrange, CHANNEL, clickAt, openRunTab, page, pickView, reseed, RUN_TAB, SETTLE_MS, stepper, teardown, WAIT_MS } from "./workspace-run-fixture.mjs";
 
 const NAME = "workspace-run-activity";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -18,6 +18,27 @@ const ATTENTION_ROWS = ["t-6", "t-3", "t-1"];
 const ATTENTION_EVENTS = 6;
 const T3_EVENTS = 2;
 const FADED = "0.2";
+
+// a quick run beside the orchestrator one: one agent on one goal, no dag, so no plan to name (W1-36)
+const QUICK_RUN = "fx-workspace-run-quick";
+const QUICK_TAB = `document.querySelector('[data-workspace-run="${QUICK_RUN}"]')`;
+const quickRunObj = () => ({
+    otype: "run",
+    oid: QUICK_RUN,
+    id: QUICK_RUN,
+    version: 1,
+    goal: "trim the tree row",
+    title: "trim the tree row",
+    status: "executing",
+    mode: "quick",
+    runtime: "claude",
+    model: "claude-opus-5-5",
+    channeloid: CHANNEL,
+    workspaceid: "",
+    projectpath: "C:\\fx\\linkshelf",
+    phases: [],
+    createdts: Date.now() - 4 * 60_000,
+});
 
 // the Activity view as drawn: the strip's ticks, the filters, the rows and gaps in order, the now marker
 const readActivity = (h) =>
@@ -150,6 +171,42 @@ export const workspaceRunActivity = {
                 a.stripEnd.startsWith("ended ") &&
                 !a.chrome;
             return [ok, { ticks: a.ticks.length, all: a.filters.all, first: a.titles[0], now: a.now, stripEnd: a.stripEnd, chrome: a.chrome }];
+        });
+
+        await step("a quick run's tab opens on Activity, with no Tasks or Graph and no plan words in its head", async () => {
+            ctx.cleanups.push((h) =>
+                page(h, `WOS.updateWaveObject({ updatetype: "delete", otype: "run", oid: ${JSON.stringify(QUICK_RUN)} }); return true;`)
+            );
+            // put before the tab reads it, so no server load of this page-only run marks it gone
+            await page(
+                h,
+                `WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: ${JSON.stringify(QUICK_RUN)}, obj: ${JSON.stringify(quickRunObj())} });
+                W.openWorkspaceTab(${JSON.stringify(ctx.leadId)}, { kind: "run", runId: ${JSON.stringify(QUICK_RUN)}, view: "tasks" });
+                return true;`
+            );
+            const drawn = await polishWaitFor(h, `${QUICK_TAB}?.querySelector("[data-workspace-run-head]") != null`, WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const q = await page(
+                h,
+                `const tab = ${QUICK_TAB};
+                const head = tab?.querySelector("[data-workspace-run-head]");
+                return {
+                    views: [...(head?.querySelectorAll("[data-run-view]") ?? [])].map((b) => b.dataset.runView),
+                    view: head?.querySelector('[role="tab"][aria-selected="true"]')?.dataset.runView ?? null,
+                    head: flat(head),
+                    activity: tab?.querySelector("[data-workspace-run-activity]") != null,
+                    tab: flat(tab),
+                };`
+            );
+            await h.shot(SHOT(6, "quick"));
+            const ok =
+                drawn &&
+                JSON.stringify(q.views) === JSON.stringify(["activity", "settings"]) &&
+                q.view === "activity" &&
+                q.activity &&
+                !/plan/i.test(q.head) &&
+                !/no plan submitted/i.test(q.tab);
+            return [ok, { drawn, ...q, tab: q.tab.slice(0, 300) }];
         });
 
         return steps;

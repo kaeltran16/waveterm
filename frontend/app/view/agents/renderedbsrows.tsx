@@ -126,8 +126,12 @@ function FoldedAnswer({ view, agent, compact }: { view: AnswerView; agent: Agent
                 )}
             >
                 <AnswerSummary view={view} compact={compact} />
+                {/* where it was picked gives way before the question does */}
                 <span
-                    className={cn("shrink-0 whitespace-nowrap text-muted", compact ? "text-[11.5px]" : "text-[12px]")}
+                    className={cn(
+                        "min-w-0 shrink-[999] truncate text-muted",
+                        compact ? "text-[11.5px]" : "text-[12px]"
+                    )}
                 >
                     {kickoff && view.origin === "pane" ? KICKOFF_PANE_WORDS : ORIGIN_WORDS[view.origin]}
                 </span>

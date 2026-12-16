@@ -97,6 +97,23 @@ function shortfall(a: EffortAutonomy): string | null {
     return ended == null || count.total === 0 ? ended : `${ended}, ${clausesMetText(count)}`;
 }
 
+const CONDUCTOR_WHO = "conductor";
+const YOU = "you";
+const AGENT = "agent";
+const TAB_PREFIX = "tab:";
+const SESSION_PREFIX = "agent:";
+
+// a note names another writer only when it says who: Arc writes author-agent notes with no session after a run
+// lands, so the session, not the author, tells another agent from the live conductor (its tab:<id> writes as
+// agent:<id>)
+function noteWriter(a: EffortAutonomy, note: EffortLastNote | undefined): string {
+    if (note?.author === YOU) {
+        return YOU;
+    }
+    const own = a.conductor?.startsWith(TAB_PREFIX) ? SESSION_PREFIX + a.conductor.slice(TAB_PREFIX.length) : null;
+    return note?.author === AGENT && !!note.session && note.session !== own ? AGENT : CONDUCTOR_WHO;
+}
+
 const wakeText = (wake: number | null, now: number) =>
     wake != null ? `next wake ${eventTime(wake, now)}` : "no wake date set";
 
@@ -142,7 +159,7 @@ export function autonomyFace(
     const fallback = a.state === "kickoff" ? "kickoff with you" : "";
     return {
         ...look,
-        who: "conductor",
+        who: a.state === "done" ? CONDUCTOR_WHO : noteWriter(a, note),
         when: note != null ? formatAge(i.now - note.ts) : "",
         text: (a.state === "done" ? a.summary : undefined) || note?.text || fallback,
     };

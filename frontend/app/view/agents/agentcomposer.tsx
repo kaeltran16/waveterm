@@ -65,6 +65,11 @@ function composerDraftAtom(blockId: string): PrimitiveAtom<string> {
     return a;
 }
 
+function fitHeight(el: HTMLTextAreaElement, minH: number, maxH: number): void {
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), maxH)}px`;
+}
+
 export interface AgentComposerHandle {
     fill: (text: string) => void;
     focus: () => void;
@@ -112,12 +117,27 @@ export function useAgentComposer({
     const sendingRef = useRef(false);
     useLayoutEffect(() => {
         const el = taRef.current;
+        if (el) {
+            fitHeight(el, minH, maxH);
+        }
+    }, [text, minH, maxH]);
+    // the box can be measured at a passing width (a pane opening or closing, the zoom's morph); the wrap follows the
+    // width, so a width change measures again. Only the width: the height this sets would otherwise re-fire it
+    useLayoutEffect(() => {
+        const el = taRef.current;
         if (!el) {
             return;
         }
-        el.style.height = "auto";
-        el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), maxH)}px`;
-    }, [text, minH, maxH]);
+        let width = el.clientWidth;
+        const ro = new ResizeObserver(() => {
+            if (el.clientWidth !== width) {
+                width = el.clientWidth;
+                fitHeight(el, minH, maxH);
+            }
+        });
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [minH, maxH]);
     const send = () => {
         if (!canSendComposer(text, blockId, attachments)) {
             return;

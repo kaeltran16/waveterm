@@ -45,6 +45,13 @@ are outside git; the trail is `wsh effort show 1e342cdc-1aa2-4bf7-a6c7-58e05b4e8
   its sentence. W3-27: a resumed session shows no mode chip until a hook reports one. W3-40: the canvas window says
   nothing after a mark is sent. W3-50: a board's agent chip reads "claude · <project>" for every Claude.
   W2-29: the Cockpit tile's ask card cannot be clicked open (`cockpitsurface.tsx`).
+- **W2-23: the permission card's option 2 names a smaller grant than it gives.** `PermissionChoices`
+  (`pkg/agentask/permission.go`) guesses the label from the tool name, not from Claude's own option 2. No live
+  `permission_suggestions` payload was available to read its shape, and capturing one writes the user's
+  `~/.claude.json`. **Revive when** a payload is captured (an isolated `CLAUDE_CONFIG_DIR` with an API key).
+- **`RunSettingsPanel` (`frontend/app/view/jarvis/briefrunsheet.tsx`) has no caller** (found fixing W1-16, which
+  changed only `runsettingsmodal.tsx`'s labels; the panel still says "Worker parallelism" and "Inherit the lead").
+  **Revive as** a cleanup that deletes it, after grepping every import.
 - **Left by the fix runs.** A down lead's run not marked blocked folds into Hub's "older than 7 days" (the tray still
   lists it; see "Live means Hub's rule" above). A wake typed but not read when its lead exits is not passed on. A
   relaunched lead's command may outlive a cancel (inferred, not confirmed). Feedback typed while rejecting a tool call,

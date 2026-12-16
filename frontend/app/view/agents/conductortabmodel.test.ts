@@ -234,7 +234,7 @@ describe("conductorTab: where it stands", () => {
                 call(at(13, 40), "a call"),
             ],
             at(12, 30),
-            "Written before 2 runs landed and 3 started. Newer events are under Since you looked.",
+            "Written before 2 runs landed and chunk 3 started. Newer events are under Since you looked.",
         ],
         [
             "has no pointer once you have looked past them",
@@ -248,6 +248,12 @@ describe("conductorTab: where it stands", () => {
             null,
             "Written before worker name-w9 finished. Newer events are under Since you looked.",
         ],
+        [
+            "names a held run by its chunk",
+            [runEv(at(13, 10), "r5", "held", 5)],
+            at(13, 50),
+            "Written before chunk 5 held.",
+        ],
         ["is fresh when nothing came after it", [runEv(at(12, 0), "r0", "landed", 1)], null, null],
     ])("stale: %s", (_, entries, seenTs, note) => {
         const s = conductorTab(withStanding(entries, seenTs)).standing;
@@ -255,8 +261,17 @@ describe("conductorTab: where it stands", () => {
     });
 
     const continued = (m: number, next: string | null): TimelineEntry => ({ kind: "continued", ts: at(13, m), next });
+    const doneLine = (m: number, done: number): TimelineEntry => ({
+        kind: "done-line",
+        ts: at(13, m),
+        done,
+        total: 3,
+        chunk: done,
+    });
     it.each<[string, TimelineEntry[], string]>([
-        ["a parked chunk", [{ kind: "parked", ts: at(13, 10), chunk: 2, label: "Producers" }], "2 parked"],
+        ["a parked chunk", [{ kind: "parked", ts: at(13, 10), chunk: 2, label: "Producers" }], "chunk 2 parked"],
+        ["a ticked chunk", [doneLine(10, 1)], "a chunk done"],
+        ["two ticked chunks", [doneLine(10, 1), doneLine(20, 2)], "2 chunks done"],
         [
             "a stop, then a continue with what to do next",
             [{ kind: "stopped", ts: at(13, 10) }, continued(20, "fix the pager first")],
@@ -292,8 +307,20 @@ describe("conductorTab: footer, cards and report", () => {
         ]);
     });
 
-    it("reads nothing working yet when the overview has no live work", () => {
-        expect(conductorTab(input({ overview: overview({ live: "" }) })).footer.live).toBe("nothing working yet");
+    it.each<[string, string, EffortChunk[], string]>([
+        ["nothing working yet with no live work and a chunk open", "", CHUNKS, "nothing working yet"],
+        ["nothing working yet with no chunks", "", [], "nothing working yet"],
+        [
+            "all chunks done when every chunk is done or skipped",
+            "",
+            [chunk("Bench", "done"), chunk("Producers", "skipped")],
+            "all chunks done",
+        ],
+        ["the live work while it lasts, every chunk done", "1 run working", [chunk("Bench", "done")], "1 run working"],
+    ])("reads %s", (_, live, chunks, want) => {
+        expect(conductorTab(input({ effort: effort({}, chunks), overview: overview({ live }) })).footer.live).toBe(
+            want
+        );
     });
 
     it("passes the overview's cards and report through", () => {

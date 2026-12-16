@@ -37,7 +37,12 @@ export interface CloseSessionCopy {
     title: string;
     message: string;
     confirmLabel: string;
+    // a close of live work; finished work stays in Hub History, so its close is a plain confirm
+    destructive: boolean;
 }
+
+export const KEPT_IN_HISTORY = "The run, its report and its diff stay in Hub History.";
+const UNDONE = "This can't be undone.";
 
 export interface FinishedWork {
     runs: number;
@@ -129,6 +134,7 @@ const agentCopy = (name: string): CloseSessionCopy => ({
     title: "Close agent",
     message: `End the session for "${name}"? This stops the agent and can't be undone.`,
     confirmLabel: "Close agent",
+    destructive: true,
 });
 
 /** Pure: a conductor's dialog says what the close does to its initiative; one that conducts nothing is an agent. */
@@ -145,6 +151,7 @@ export function closeConductorCopy(name: string, c: ConductorClose): CloseSessio
         title: "Close conductor",
         message: `End the session for "${name}"${closes}? ${outcomeLine(c)}${others}`,
         confirmLabel: "Close conductor",
+        destructive: true,
     };
 }
 
@@ -157,15 +164,17 @@ export function closeSessionCopy(input: CloseSessionInput): CloseSessionCopy {
         const sessions = others === 1 ? "1 other open session" : `${others} other open sessions`;
         return {
             title: "Close lead",
-            message: `"${name}" leads a run with ${sessions}. Close the whole run, or only the lead and leave its workers running? This can't be undone.`,
+            message: `"${name}" leads a run with ${sessions}. Close the whole run, or only the lead and leave its workers running? ${runFinished ? KEPT_IN_HISTORY : UNDONE}`,
             confirmLabel: "Close run",
+            destructive: !runFinished,
         };
     }
     if (isLead && runFinished && runTabCount === 1) {
         return {
             title: "Close run",
-            message: `"${runTitle}" has finished and its lead is its last open session. Close it? This can't be undone.`,
+            message: `"${runTitle}" has finished and its lead is its last open session. Close it? ${KEPT_IN_HISTORY}`,
             confirmLabel: "Close run",
+            destructive: false,
         };
     }
     if (input.isTerminal) {
@@ -173,7 +182,35 @@ export function closeSessionCopy(input: CloseSessionInput): CloseSessionCopy {
             title: "Close terminal",
             message: `Close the terminal "${name}"? This ends its shell and can't be undone.`,
             confirmLabel: "Close terminal",
+            destructive: true,
         };
     }
     return agentCopy(name);
+}
+
+// the dialog names the command, not the whole script it may be
+const JOB_COMMAND_MAX = 40;
+
+function jobCommand(command: string): string {
+    const line = command.split("\n", 1)[0];
+    return line.length > JOB_COMMAND_MAX ? `${line.slice(0, JOB_COMMAND_MAX).trimEnd()}…` : line;
+}
+
+/** Pure: a tab's jobs outlive its close, so its dialog names the live ones it started (`wsh job start` from that
+ *  tab: its tabid, never a parent's). */
+export function withLiveJobs(
+    copy: CloseSessionCopy,
+    tabId: string,
+    jobs: readonly Pick<Job, "tabid" | "command" | "end">[]
+): CloseSessionCopy {
+    const live = jobs.filter((j) => j.tabid === tabId && !j.end);
+    if (live.length === 0) {
+        return copy;
+    }
+    const first = `"${jobCommand(live[0].command)}"`;
+    const line =
+        live.length === 1
+            ? `Its job ${first} keeps running.`
+            : `Its jobs ${first} and ${live.length - 1} more keep running.`;
+    return { ...copy, message: `${copy.message} ${line}` };
 }

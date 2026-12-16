@@ -2,15 +2,17 @@
 // The tab is made as launchAgent makes it (cmd:shell false, a bare program name, cmd:args), with node.exe running
 // fixtures/agentprobe.mjs in the agent's place, so no model is called. The probe records what reaches it in a temp
 // file; keys go through the focused terminal, and the process tree is read from the OS. Closing the tab ends it.
+// The last steps open the New agent window on a project of a temp git repo and launch nothing.
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentPage, closeTabs, focusAgent, makeTab, pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
-import { CTRL, polishNap, polishWaitFor, waveService } from "./scenarios-shared.mjs";
+import { dropNamedProject, makeNamedProject } from "./named-project-fixture.mjs";
+import { CTRL, MODELS_VIEWPORT, git, polishNap, polishWaitFor, waveService } from "./scenarios-shared.mjs";
 
 const NAME = "agent-direct-start";
 const PROBE = fileURLToPath(new URL("./fixtures/agentprobe.mjs", import.meta.url));
@@ -24,6 +26,30 @@ const START_WAIT_MS = 30_000;
 const WAIT_MS = 10_000;
 const POLL_MS = 100;
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
+const BRANCH = "verify/footer-branch";
+// a path long enough that the New agent footer has to cut something
+const LONG_DIR = "a-folder-name-long-enough-that-the-new-agent-footer-has-to-cut-the-path";
+const PAST_COMMAND = " --typed-past-it";
+
+const COMMAND = `document.getElementById("na-cmd")`;
+// where the footer draws "on <branch>", and whether all of it is inside the footer's line
+const FOOTER_BRANCH = `(() => {
+    const foot = [...document.querySelectorAll('[role="dialog"] div[title]')].find((d) => d.textContent.startsWith("Starts in"));
+    if (!foot) return null;
+    const want = ${JSON.stringify(`on ${BRANCH}`)};
+    const walker = document.createTreeWalker(foot, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf(want);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + want.length);
+        const text = range.getBoundingClientRect();
+        const right = foot.getBoundingClientRect().right;
+        return { text: foot.textContent, branchRight: text.right, footRight: right, whole: text.width > 0 && text.right <= right + 0.5 };
+    }
+    return null;
+})()`;
 
 const VIEW = (tabId) => `document.querySelector('[data-agent-terminal="${tabId}"] [data-term-view]')`;
 
@@ -114,6 +140,43 @@ async function pressCtrlC(h) {
 
 const status = (h, ctx) => waveService(h, "block", "GetControllerStatus", [ctx.blockId]);
 
+// opens New agent on the fixture project and waits for its entry motion to end; returns the flags it cleared, since an
+// enabled flag's chip would sit where the click goes
+function openNewAgent(h, project) {
+    return agentPage(
+        h,
+        `const { naFlagsAtom } = await mod("app/view/agents/naflagsstore.ts");
+        const model = agentsModel();
+        const flags = globalStore.get(naFlagsAtom);
+        globalStore.set(naFlagsAtom, {});
+        globalStore.set(model.newAgentProjectAtom, ${JSON.stringify(project)});
+        globalStore.set(model.newAgentOpenAtom, true);
+        let last = null;
+        await until(async () => {
+            const at = JSON.stringify(${COMMAND}?.getBoundingClientRect());
+            const still = at != null && at === last;
+            last = at;
+            await nap(100);
+            return still;
+        });
+        return flags;`
+    );
+}
+
+const closeNewAgent = (h) =>
+    agentPage(
+        h,
+        `const model = agentsModel();
+        globalStore.set(model.newAgentOpenAtom, false);
+        globalStore.set(model.newAgentProjectAtom, null);
+        return true;`
+    );
+
+async function clickAt(h, x, y) {
+    await h.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+    await h.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+}
+
 export default function (_kit) {
     return [
         {
@@ -149,6 +212,12 @@ export default function (_kit) {
                     // the terminal's first layout starts the block, as it does for an agent's tab
                     ctx.first = await waitRecord(ctx, 0, (r) => r.event === "start", START_WAIT_MS);
                     if (!ctx.first) throw new Error(`the probe never started: ${JSON.stringify(await status(h, ctx))}`);
+                    const repo = join(ctx.dir, LONG_DIR, "repo");
+                    mkdirSync(repo, { recursive: true });
+                    git(repo, "init", "-q", `--initial-branch=${BRANCH}`);
+                    git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+                    ctx.project = { name: `direct-repo-${randomUUID().slice(0, 8)}`, cwd: repo };
+                    await makeNamedProject(h, ctx.project);
                 } catch (e) {
                     ctx.arrangeError = String(e?.message ?? e);
                 }
@@ -261,6 +330,30 @@ export default function (_kit) {
                     end?.shellprocstatus === "done" && end.shellprocexitcode === EXIT_CODE && kept === EXIT_CODE && said,
                     { status: end?.shellprocstatus, code: end?.shellprocexitcode, kept, said }
                 );
+
+                await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
+                ctx.prevFlags = await openNewAgent(h, ctx.project.name);
+                await polishWaitFor(h, `${FOOTER_BRANCH} != null`, WAIT_MS);
+                const box = await h.ev(`(() => {
+                    const r = ${COMMAND}?.parentElement.getBoundingClientRect();
+                    return r ? { x: r.left + r.width * 0.75, y: r.top + r.height / 2 } : null;
+                })()`);
+                const command = await h.ev(`${COMMAND}?.value`);
+                if (box) await clickAt(h, box.x, box.y);
+                const inCommand = await h.ev(`document.activeElement === ${COMMAND}`);
+                await h.cdp("Input.insertText", { text: PAST_COMMAND });
+                const typedPast = await h.ev(`${COMMAND}?.value`);
+                const spellchecked = await h.ev(`${COMMAND}?.spellcheck`);
+                await h.shot(SHOT(9, "new-agent-command"), { step: 8 });
+                rec(
+                    "9. New agent: a click on the command box's empty right part focuses the command and typed text lands in it",
+                    inCommand === true && typedPast === command + PAST_COMMAND && spellchecked === false,
+                    { inCommand, command, typedPast, spellchecked }
+                );
+
+                const branch = await h.ev(FOOTER_BRANCH);
+                rec(`10. New agent's footer shows the whole "on ${BRANCH}" past a long path`, branch?.whole === true, branch);
+                await closeNewAgent(h);
                 return steps;
             },
             // best-effort, so one failed step does not strand the rest
@@ -276,6 +369,19 @@ export default function (_kit) {
                     await step("turn focus emulation off", () => h.cdp("Emulation.setFocusEmulationEnabled", { enabled: false }));
                 }
                 await step("restore the default view", () => restoreDefaultView(h));
+                await step("close New agent", () => closeNewAgent(h));
+                if (ctx.prevFlags != null) {
+                    await step("restore the launch flags", () =>
+                        agentPage(
+                            h,
+                            `const { naFlagsAtom } = await mod("app/view/agents/naflagsstore.ts");
+                            globalStore.set(naFlagsAtom, ${JSON.stringify(ctx.prevFlags)});
+                            return true;`
+                        )
+                    );
+                }
+                if (ctx.project) await step("drop the project", () => dropNamedProject(h, ctx.project));
+                await step("clear the viewport override", () => h.cdp("Emulation.clearDeviceMetricsOverride"));
                 await step("close the tab", () => closeTabs(h, ctx));
                 // the probe's last append can hold the file for a moment
                 await step("remove the temp dir", () => rmSync(ctx.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));

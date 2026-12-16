@@ -6,9 +6,9 @@
 // and a passed or unverified one done; the watchdog skips both while no task is in flight, and notifiedcondition
 // is seeded too, so a tick that does run (t-1's child cancelled) announces nothing.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { dagPeekPublish } from "./scenarios-runs.mjs";
-import { APP_MOD, dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
+import { APP_MOD, dayTime, NEW_RUN, NEW_RUN_FIELD, NEW_RUN_LIST, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const DISPATCH_WAIT_MS = 60_000;
 const RUN_WAIT_MS = 15_000;
@@ -197,6 +197,101 @@ const CLICK_ACTIVITY_TOGGLE = (pane) =>
     `[...(${pane}?.querySelectorAll("[data-brainstorm-run-rail] button") ?? [])].find((b) => /^(\\+\\d+ more|less)$/.test(b.innerText.trim()))?.click()`;
 const TOLD_YESTERDAY = "keep the migration reversible";
 
+// The brainstorm's launcher starting a run: the window is opened by openRunLauncher on the brainstorm's agent, as its
+// Change does, in a project registered on the fixture run's folder, so the run lands in the fixture's channel and goes
+// with it in teardown. CreateRunCommand is wrapped to add deferstart, so no lead starts (a real one writes
+// ~/.claude.json trust before CreateRun returns); the origin transcript is stored all the same. The prefill's
+// onStarted is a recorder: the agent hears the run id through its terminal, which brainstormsend.test.ts covers.
+const ORIGIN_PROJECT = `verify-bs-origin-${Date.now().toString(36)}`;
+const ORIGIN_STATE = "__bsOriginRun";
+const ORIGIN_WAIT_MS = 15_000;
+// the cockpit's model, on the nav rail's props as the other scenarios find it
+const NAV_MODEL = `(() => {
+    const nav = document.querySelector('nav');
+    const key = nav && Object.keys(nav).find((k) => k.startsWith('__reactFiber$'));
+    for (let f = key ? nav[key] : null; f != null; f = f.return) {
+        if (f.memoizedProps?.model?.newRunOpenAtom != null) return f.memoizedProps.model;
+    }
+    return null;
+})()`;
+const ORIGIN_RESTORE = `(async () => {
+    ${PAGE_LIB}
+    const { RpcApi } = await mod("app/store/wshclientapi.ts");
+    // the own property shadows the class's method, so deleting it puts the app's back
+    if (Object.prototype.hasOwnProperty.call(RpcApi, "CreateRunCommand")) delete RpcApi.CreateRunCommand;
+    return true;
+})()`;
+const originLaunch = (bs, file, projectPath) => `(async () => {
+    ${PAGE_LIB}
+    const { RpcApi } = await mod("app/store/wshclientapi.ts");
+    const { liveAgentsAtom } = await mod("app/view/agents/liveagents.ts");
+    const { openRunLauncher } = await mod("app/view/agents/brainstormsend.ts");
+    const { newRunPrefillAtom } = await mod("app/view/jarvis/newruncontrol.tsx");
+    const ps = await mod("app/view/agents/projectsstore.ts");
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (fn, ms) => {
+        for (const t0 = Date.now(); Date.now() - t0 < ms; await nap(150)) if (fn()) return true;
+        return !!fn();
+    };
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const s = (window.${ORIGIN_STATE} = { calls: [], started: [] });
+    const out = { agentId: null, sent: null, started: null, error: null };
+    await ps.registerProject(${JSON.stringify(ORIGIN_PROJECT)}, ${JSON.stringify(projectPath)});
+    if (!(await until(() => globalStore.get(ps.projectListAtom).some((p) => p.name === ${JSON.stringify(ORIGIN_PROJECT)}), ${ORIGIN_WAIT_MS}))) {
+        return { ...out, error: "the project never reached the project list" };
+    }
+    const agentOf = () => globalStore.get(liveAgentsAtom).find((a) => a.blockId === ${JSON.stringify(bs.blockId)});
+    if (!(await until(() => agentOf()?.transcriptPath != null, ${ORIGIN_WAIT_MS}))) return { ...out, error: "the agent never carried its transcript" };
+    const agent = agentOf();
+    out.agentId = agent.id;
+    const own = RpcApi.CreateRunCommand;
+    RpcApi.CreateRunCommand = (client, data, opts) => {
+        s.calls.push(data);
+        return own.call(RpcApi, client, { ...data, deferstart: true }, opts);
+    };
+    openRunLauncher(${NAV_MODEL}, agent, { topic: ${JSON.stringify(bs.topic)}, path: "", cwd: ${JSON.stringify(bs.cwd)}, file: ${JSON.stringify(file)} });
+    // before the window reads it: it reads the prefill in an effect, after this task
+    globalStore.set(newRunPrefillAtom, { ...globalStore.get(newRunPrefillAtom), onStarted: (id) => s.started.push(id) });
+    const win = () => ${NEW_RUN};
+    if (!(await until(() => win() != null, 5000))) return { ...out, error: "the window did not open" };
+    ${NEW_RUN_FIELD}?.click();
+    await until(() => ${NEW_RUN_LIST} != null, 3000);
+    const search = win()?.querySelector('input[aria-label="Search projects"]');
+    if (search) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, ${JSON.stringify(ORIGIN_PROJECT)});
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const option = () => ${NEW_RUN_LIST}?.querySelector('[data-project-option="${ORIGIN_PROJECT}"]');
+    await until(() => option() != null, 3000);
+    option()?.click();
+    // what the Lead picker's onChange calls: a final-stage app can find no route of its own, and the run never starts
+    const { setRunRoute } = await mod("app/view/agents/runconfigstore.ts");
+    const leadRow = () => flat(win()?.querySelector("[data-new-run-first-model]"));
+    const unpicked = leadRow();
+    setRunRoute({ runtime: "claude", model: "haiku" });
+    // Start run's handler reads the route from its render, so the window must have drawn the pick first
+    if (!(await until(() => leadRow() !== unpicked, 3000))) return { ...out, error: "the Lead row never showed the route: " + leadRow() };
+    const start = () => win()?.querySelector("[data-new-run-start]");
+    if (!(await until(() => flat(win()?.querySelector("[data-new-run-footer]")).includes(${JSON.stringify(ORIGIN_PROJECT)}) && start()?.disabled === false, 5000))) {
+        return { ...out, error: "Start run never enabled: " + flat(win()?.querySelector("[data-new-run-footer]")) };
+    }
+    start().click();
+    await until(() => s.started.length > 0 || win()?.querySelector("[data-new-run-error]") != null, ${ORIGIN_WAIT_MS});
+    out.sent = s.calls[0]?.originblockid ?? null;
+    out.started = s.started[0] ?? null;
+    out.error = flat(win()?.querySelector("[data-new-run-error]")) || null;
+    await until(() => win() == null, 5000);
+    return out;
+})()`;
+const tileFooter = (agentId) => `(() => {
+    const footer = document.querySelector('[data-cockpit-thumb="${agentId}"] [data-thumb-footer]');
+    return footer == null ? null : {
+        text: (footer.textContent ?? "").replace(/\\s+/g, " ").trim(),
+        runs: [...footer.querySelectorAll("[data-run-line]")].map((l) => l.getAttribute("data-run-line")),
+        none: footer.querySelector("[data-thumb-no-runs]") != null,
+    };
+})()`;
+
 export default function (kit) {
     const {
         bsArrangeAgent,
@@ -356,7 +451,10 @@ export default function (kit) {
         return ctx;
     }
 
-    async function teardownRunStep(h, ctx, name) {
+    async function teardownRunStep(h, ctx, name, before) {
+        if (before) {
+            await before().catch((e) => console.error(`${name} teardown: ${e?.message ?? e}`));
+        }
         if (ctx.runId) await releaseRun(h, ctx.runId).catch(() => {});
         if (ctx.bs) await bsTeardownAgent(h, ctx.bs, name);
         if (ctx.childRunId) {
@@ -378,6 +476,42 @@ export default function (kit) {
         const final = await storedFinal(h, ctx).catch((e) => ({ error: String(e?.message ?? e) }));
         rec(step, final?.state === want.state && final?.round === want.round, JSON.stringify(final));
     };
+
+    // The brainstorm's agent given a transcript, in its status and its block's meta, so the Cockpit can join a run whose
+    // origin is that block; then a run started from its launcher. [ok, detail] for the step.
+    async function originRunStep(h, ctx) {
+        const bs = ctx.bs;
+        const transcript = `${bs.cwd.replace(/\\/g, "/")}/origin-transcript.jsonl`;
+        writeFileSync(transcript, "");
+        // the window refuses a design start whose spec is not there
+        const spec = join(bs.cwd, LANDED.spec);
+        mkdirSync(dirname(spec), { recursive: true });
+        writeFileSync(spec, "# fixture spec\n");
+        await h.rpc("setmeta", { oref: `block:${bs.blockId}`, meta: { "agent:transcriptpath": transcript } });
+        await h.rpc("eventpublish", {
+            event: "agent:status",
+            scopes: [`block:${bs.blockId}`],
+            persist: 1,
+            data: { oref: `block:${bs.blockId}`, state: "idle", agent: "claude", cwd: bs.cwd, transcriptpath: transcript, ts: Date.now() },
+        });
+        await h.goto("cockpit");
+        ctx.originProject = true;
+        let launch;
+        try {
+            launch = await h.ev(originLaunch(bs, ctx.bsFile, ctx.cwd.replace(/\\/g, "/")));
+        } finally {
+            await h.ev(ORIGIN_RESTORE).catch(() => {});
+        }
+        if (launch?.agentId == null || launch.started == null) return [false, { launch }];
+        const found = await polishWaitFor(
+            h,
+            `(${tileFooter(launch.agentId)})?.runs.includes(${JSON.stringify(launch.started)}) === true`,
+            ORIGIN_WAIT_MS
+        );
+        const footer = await h.ev(tileFooter(launch.agentId));
+        await h.shot("cdp-shots/brainstorm-run-landed-7-origin-tile.png");
+        return [found && launch.sent === bs.blockId && footer?.none === false, { launch, footer }];
+    }
 
     const recorder = (steps) => (step, ok, detail) =>
         steps.push({ step, ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
@@ -597,9 +731,16 @@ export default function (kit) {
             await h.shot("cdp-shots/brainstorm-run-landed-5-closed.png");
 
             await finalUnchanged(h, ctx, PASSED_FINAL, rec, "6. the seeded final is unchanged (passed, round 1)");
+
+            rec("7. a run started from the brainstorm's launcher is named in its session's Cockpit tile", ...(await originRunStep(h, ctx)));
             return steps;
         },
-        teardown: (h, ctx) => teardownRunStep(h, ctx, "brainstorm-run-landed"),
+        teardown: (h, ctx) =>
+            teardownRunStep(h, ctx, "brainstorm-run-landed", async () => {
+                await h.ev(ORIGIN_RESTORE).catch(() => {});
+                // the run goes with the fixture's channel, which teardownFixtureRun deletes
+                if (ctx.originProject) await h.rpc("deleteproject", { name: ORIGIN_PROJECT });
+            }),
     };
 
     const missingRun = {

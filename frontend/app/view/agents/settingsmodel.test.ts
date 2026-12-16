@@ -397,7 +397,7 @@ describe("settingsSections static rows", () => {
         expect(rowsOf("appearance").map((r) => [r.id, r.title, r.key, r.scope])).toEqual([
             ["appearance.theme", "Theme", "cockpit.theme.preset", "local"],
             ["appearance.accent", "Accent", THEME_KEY, "local"],
-            ["appearance.success", "Working / accept", THEME_KEY, "local"],
+            ["appearance.success", "Done / accept", THEME_KEY, "local"],
             ["appearance.warning", "Asking / attention", THEME_KEY, "local"],
             ["appearance.error", "Blocked / reject", THEME_KEY, "local"],
         ]);

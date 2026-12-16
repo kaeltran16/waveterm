@@ -654,6 +654,24 @@ func TestRunCancelWritesRunCancelledEvent(t *testing.T) {
 	}
 }
 
+// a lead stopped before its plan leaves no dag, and no exit or tick is left to close its tab
+func TestCancelRunClosesTheTabOfAStoppedDagLessLead(t *testing.T) {
+	ctx := context.Background()
+	channelId, run, tabId := seedQuickRunTab(t, "")
+	if err := wstore.UpdateRun(ctx, channelId, run.ID, func(r *waveobj.Run) error {
+		r.Mode = jarvis.RunMode_Orchestrator
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&WshServer{}).CancelRunCommand(ctx, wshrpc.CommandCancelRunData{ChannelId: channelId, RunId: run.ID}); err != nil {
+		t.Fatalf("CancelRunCommand: %v", err)
+	}
+	if tabOpen(t, tabId) {
+		t.Fatal("the lead's tab stays open after the cancel")
+	}
+}
+
 // A done run is terminal: cancelling it would rewrite a finished run's status to cancelled, which no
 // later action can undo, so the RPC refuses and leaves the run as it was.
 func TestCancelRunRefusesDoneRun(t *testing.T) {

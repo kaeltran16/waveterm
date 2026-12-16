@@ -155,7 +155,7 @@ describe("launchBlocker", () => {
     });
 
     it("holds a plan start until the preview has read this exact path", () => {
-        expect(launchBlocker(input({ start: "plan", planPath: "  " }))).toBe("Give the plan's absolute path");
+        expect(launchBlocker(input({ start: "plan", planPath: "  " }))).toBe("Give the plan's path");
         expect(launchBlocker(input({ start: "plan", planPath: "/p.md" }))).toBe("Reading the plan…");
         expect(
             launchBlocker(input({ start: "plan", planPath: "/new.md", preview: { path: "/p.md", result: ready } }))

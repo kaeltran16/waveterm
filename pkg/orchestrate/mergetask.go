@@ -106,7 +106,7 @@ func continueTask(ctx context.Context, channelID, ownerRunID, taskID string) err
 			return err
 		}
 		if len(changed) > 0 {
-			return fmt.Errorf("the landing tree %s has uncommitted changes to %s: commit the fix first, then run --continue again", owner.LandPath, strings.Join(changed, ", "))
+			return fmt.Errorf("the landing tree %s has uncommitted changes to %s: commit the fix first, then continue again", owner.LandPath, strings.Join(changed, ", "))
 		}
 		return rerunVerify(ctx, channelID, owner, taskID)
 	case task.Merged:
@@ -154,7 +154,7 @@ func continueBlockedMerge(ctx context.Context, channelID string, owner *waveobj.
 		return err
 	}
 	if len(unstaged) > 0 {
-		return fmt.Errorf("the landing tree %s has changes not added to the merge in %s: `git add` the resolution, then run --continue again", owner.LandPath, strings.Join(unstaged, ", "))
+		return fmt.Errorf("the landing tree %s has changes not added to the merge in %s: `git add` the resolution, then continue again", owner.LandPath, strings.Join(unstaged, ", "))
 	}
 	l, err := claimProject(jarvis.LandPath(owner), owner.DagORef, task.ID)
 	if err != nil {

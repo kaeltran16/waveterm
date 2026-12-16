@@ -232,7 +232,13 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
             >
                 {review ? (
                     <div>
-                        <StageRow stage="planreview" row={review} held={heldAt("planreview")} />
+                        <StageRow
+                            stage="planreview"
+                            row={review}
+                            held={heldAt("planreview")}
+                            open={open.has("planreview")}
+                            onToggle={() => toggle("planreview")}
+                        />
                         {waitAt("planreview")}
                     </div>
                 ) : null}
@@ -309,14 +315,25 @@ function Dot({ dot, size }: { dot: RowDot; size: string }) {
     );
 }
 
-// held: who has the run's wait at this row when it is not you, so the row reads muted and says so
-function StageRow({ stage, row, held }: { stage: "planreview" | "final"; row: StageRowView; held: WaitOwner | null }) {
+// held: who has the run's wait at this row when it is not you, so the row reads muted and says so. A row with
+// findings opens to them, as a task's row opens to its body
+function StageRow({
+    stage,
+    row,
+    held,
+    open = false,
+    onToggle,
+}: {
+    stage: "planreview" | "final";
+    row: StageRowView;
+    held: WaitOwner | null;
+    open?: boolean;
+    onToggle?: () => void;
+}) {
     const word = ownedWord(row.word, held);
-    return (
-        <div
-            data-workspace-run-stage={stage}
-            className="flex items-center gap-[10px] bg-surface px-[14px] py-[9px] text-[12.5px] text-ink-mid"
-        >
+    const shown = useLastShown(row.findings || null);
+    const line = (
+        <>
             <Dot dot={held ? "waits" : row.dot} size="h-[8px] w-[8px]" />
             <span>{row.label}</span>
             <span className="flex-1" />
@@ -324,6 +341,39 @@ function StageRow({ stage, row, held }: { stage: "planreview" | "final"; row: St
                 <CrossFade swapKey={word}>{word}</CrossFade>
             </span>
             {row.time ? <span className="font-mono text-[11px] text-muted">{row.time}</span> : null}
+        </>
+    );
+    const rowClass = "flex items-center gap-[10px] bg-surface px-[14px] py-[9px] text-[12.5px] text-ink-mid";
+    if (!row.findings || onToggle == null) {
+        return (
+            <div data-workspace-run-stage={stage} className={rowClass}>
+                {line}
+            </div>
+        );
+    }
+    return (
+        <div data-workspace-run-stage={stage}>
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={onToggle}
+                className={cn(rowClass, "w-full cursor-pointer text-left hover:bg-surface-hover")}
+            >
+                {line}
+                <span className="flex flex-none text-muted">
+                    <TurnChevron open={open} size={12} strokeWidth={2.2} />
+                </span>
+            </button>
+            <PaneReveal open={open}>
+                <div className="bg-surface pb-[14px] pl-[38px] pr-[14px]">
+                    <div
+                        data-stage-findings
+                        className="whitespace-pre-wrap rounded-[8px] border border-edge-mid bg-surface-code px-[10px] py-[8px] font-mono text-[11.5px] leading-[1.55] text-ink-mid"
+                    >
+                        {shown}
+                    </div>
+                </div>
+            </PaneReveal>
         </div>
     );
 }

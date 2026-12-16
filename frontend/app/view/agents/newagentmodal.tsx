@@ -360,8 +360,8 @@ export function NewAgentModal({ model }: { model: AgentsViewModel }) {
                                     value={startup}
                                     onChange={(e) => setStartup(e.target.value)}
                                     placeholder={runtime === "terminal" ? "default shell" : runtimeStartupCommand(runtime)}
-                                    style={{ width: `${Math.max(startup.length + 1, runtime === "terminal" && !startup ? 14 : 4)}ch` }}
-                                    className="bg-transparent font-mono text-[12.5px] text-secondary outline-none"
+                                    spellCheck={false}
+                                    className="min-w-[4ch] flex-1 bg-transparent font-mono text-[12.5px] text-secondary outline-none"
                                 />
                                 {enabledFlags.map((f) => (
                                     <span
@@ -380,7 +380,6 @@ export function NewAgentModal({ model }: { model: AgentsViewModel }) {
                                         </button>
                                     </span>
                                 ))}
-                                <div className="flex-1" />
                                 {flagCatalog.length > 0 ? (
                                     <button
                                         type="button"
@@ -556,9 +555,14 @@ export function NewAgentModal({ model }: { model: AgentsViewModel }) {
                     </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-3 border-t border-border px-[18px] py-[13px]">
-                    <div title={selectedPath || undefined} className="min-w-0 flex-1 truncate text-[12px] text-muted">
-                        Starts in <span className="font-mono text-[11px] text-ink-hi">{selectedPath || "—"}</span>
-                        {footBranch ? ` · ${footBranch}` : null}
+                    <div title={selectedPath || undefined} className="flex min-w-0 flex-1 items-baseline text-[12px] text-muted">
+                        <span className="min-w-0 truncate">
+                            Starts in <span className="font-mono text-[11px] text-ink-hi">{selectedPath || "—"}</span>
+                        </span>
+                        {/* only the path gives way; a branch wider than the line wraps rather than covering the buttons */}
+                        {footBranch ? (
+                            <span className="max-w-full flex-none whitespace-pre-wrap break-words">{` · ${footBranch}`}</span>
+                        ) : null}
                     </div>
                     <DialogButton variant="secondary" hint="esc" onClick={close}>
                         Cancel

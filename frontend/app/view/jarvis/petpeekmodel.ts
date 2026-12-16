@@ -70,14 +70,17 @@ export function peekTitle(n: number): string {
     return n === 0 ? "Nothing waiting on you" : `${n} ${n === 1 ? "thing" : "things"} waiting on you`;
 }
 
-// An ask with no run behind it is still answerable where it was raised: the agent's terminal, found by the
-// ask's block oref (the item key is "ask:<block oref>") in the roster.
-function answerInAgent(item: AttentionItem, agents: ReadonlyArray<AgentVM>): PetAct | null {
-    if (item.kind !== "ask") {
-        return null;
-    }
-    const agent = askAgent(agents, item.key.slice("ask:".length));
-    if (agent == null) {
+// asks and agent prompts key by the block that raised them ("<kind>:<block oref>", pkg/jarvis attentionagent.go)
+const BLOCK_KEYED = new Set(["ask", "agent-permission", "agent-trust", "agent-dialog"]);
+
+// the roster agent behind an item keyed by its block
+function itemAgent(item: AttentionItem, agents: ReadonlyArray<AgentVM>): AgentVM | undefined {
+    return BLOCK_KEYED.has(item.kind) ? askAgent(agents, item.key.slice(item.key.indexOf(":") + 1)) : undefined;
+}
+
+// An ask with no run behind it is still answerable where it was raised: the agent's terminal, found in the roster.
+function answerInAgent(item: AttentionItem, agent: AgentVM | undefined): PetAct | null {
+    if (item.kind !== "ask" || agent == null) {
         return null;
     }
     return {
@@ -93,17 +96,19 @@ export function queueRows(items: AttentionItem[], agents: ReadonlyArray<AgentVM>
         // actsForAttention returns [] with nothing addressable, [ack, escort] for an unverified run, [land, fix,
         // dismiss, escort] for a held land (fix in place of land after a failed final stage), [escort] otherwise
         const [first, ...links] = actsForAttention(item);
+        // the server names a plain agent "agent": the roster has its name
+        const agent = itemAgent(item, agents);
         return {
             key: item.key,
             kind: item.kind,
-            source: item.source,
+            source: agent?.name ?? item.source,
             detail: BOILERPLATE_KINDS.has(item.kind) ? null : item.text,
             waitingsince: item.waitingsince,
             // "Review" / "Decide" / "Answer" is the same navigation as "Open", named by what it is for. An
             // act that is not a navigation keeps its own name.
             primary:
                 first == null
-                    ? answerInAgent(item, agents)
+                    ? answerInAgent(item, agent)
                     : first.verb === "open" && !OPENS_ONLY.has(item.kind)
                       ? { ...first, label: item.action }
                       : first,

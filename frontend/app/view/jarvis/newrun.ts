@@ -137,6 +137,8 @@ export type NewRunPrefill = {
     // an approved design: a brainstorm's spec, a canvas's board; both absolute
     spec?: string;
     prototype?: string;
+    // the agent session that opened the window, sent as the run's origin so its tile can name the run
+    originBlockId?: string;
     onStarted?: (runId: string) => void;
 };
 

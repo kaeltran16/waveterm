@@ -69,7 +69,7 @@ func (ws *WshServer) EffortCreateCommand(ctx context.Context, data wshrpc.Comman
 		return nil, err
 	}
 	// the created event is the delta source; the trail note documents it for humans
-	e.Notes = append(e.Notes, waveobj.EffortNote{Ts: e.CreatedTs, Text: "effort created"})
+	e.Notes = append(e.Notes, waveobj.EffortNote{Ts: e.CreatedTs, Text: jarvisstate.EffortCreatedNote})
 	if len(e.Chunks) > 0 {
 		e.Events = append(e.Events, waveobj.EffortEvent{Ts: e.CreatedTs, Kind: "effort-created", Text: fmt.Sprintf("%d chunks", len(e.Chunks))})
 	} else {

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
     MODELS_VIEWPORT,
+    NEW_RUN,
+    NEW_RUN_FIELD,
     lookEval,
     lookOpen,
     lookShot,
@@ -28,6 +30,8 @@ const TYPED_COMMAND = "claude --model haiku";
 const FLAGS_KEY ="agent.launch.flags";
 const RECENT_KEY = "agent.launch.recentprojects";
 const RUNNING_WAIT_MS = 15_000;
+// a deferred quick run: it stays in planning, so it reads as live, and no session ever starts
+const LIVE_RUN_GOAL = "verify cockpit-launch-stays: a held run the New run window counts; nothing runs";
 const ROW_WAIT_MS = 15_000;
 
 // the cockpit's model, found the way the other scenarios find it: on the nav rail's props
@@ -148,6 +152,72 @@ async function controllerStatus(h, blockId) {
     return (await waveService(h, "block", "GetControllerStatus", [blockId]).catch(() => null))?.shellprocstatus ?? null;
 }
 
+// Holds a run in LAUNCH_PROJECT, then opens New run on that project: the Models row of a quick run names the agent,
+// the live run is named under the project, and picking a project with no run drops the line. The run is cancelled
+// before the New agent steps; teardown deletes the channel, and its runs with it.
+async function newRunReadings(h, ctx) {
+    const key = (p) => (p ?? "").replace(/\\/g, "/").toLowerCase();
+    const existing = ((await h.rpc("getchannels", null))?.channels ?? []).find((c) => key(c.projectpath) === key(ctx.dir));
+    ctx.channelId = existing?.oid ?? (await h.rpc("createchannel", { name: LAUNCH_PROJECT, projectpath: ctx.dir }))?.oid;
+    const created = await h.rpc("createrun", {
+        channelid: ctx.channelId,
+        workspaceid: ctx.workspaceId,
+        goal: LIVE_RUN_GOAL,
+        runtime: "claude",
+        mode: "quick",
+        deferstart: true,
+    });
+    const runId = created?.run?.id ?? null;
+    const winLib = `
+        const win = () => ${NEW_RUN};
+        const shape = (name) => [...(win()?.querySelectorAll('button[aria-pressed]') ?? [])].find((b) => b.firstElementChild?.textContent.trim() === name);
+        const firstModel = () => flat(win()?.querySelector('[data-new-run-first-model]')?.firstElementChild);
+        const live = () => flat(win()?.querySelector('[data-new-run-live]'));
+    `;
+    const other = ctx.fillers[0].name;
+    try {
+        const here = await lookEval(h, `
+            ${winLib}
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { newRunPrefillAtom } = await mod("app/view/jarvis/newruncontrol.tsx");
+            globalStore.set(newRunPrefillAtom, { projectName: ${JSON.stringify(LAUNCH_PROJECT)}, goal: "", shape: "quick" });
+            document.querySelector('[data-new-run]')?.click();
+            const out = { opened: await until(() => shape("quick") != null, 5000) };
+            shape("quick")?.click();
+            await until(() => shape("quick")?.getAttribute("aria-pressed") === "true" && firstModel() === "Agent", 3000);
+            out.quick = firstModel();
+            await until(() => live() !== "", 5000);
+            out.liveHere = live();
+            return out;
+        `);
+        await h.shot(lookShot("cockpit-launch-stays-new-run-live"));
+        const elsewhere = await lookEval(h, `
+            ${winLib}
+            const out = {};
+            shape("orchestrator")?.click();
+            await until(() => firstModel() === "Lead", 3000);
+            out.orchestrator = firstModel();
+            ${NEW_RUN_FIELD}?.click();
+            const list = () => win()?.querySelector('[role="listbox"][aria-label="Projects"]');
+            await until(() => list() != null, 3000);
+            const search = win()?.querySelector('input[aria-label="Search projects"]');
+            if (search) {
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, ${JSON.stringify(other)});
+                search.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            await until(() => list()?.querySelector('[data-project-option="${other}"]') != null, 3000);
+            list()?.querySelector('[data-project-option="${other}"]')?.click();
+            out.goneElsewhere = await until(() => win()?.querySelector('[data-new-run-live]') == null, 5000);
+            win()?.querySelector('[data-new-run-cancel]')?.click();
+            out.closed = await until(() => win() == null, 5000);
+            return out;
+        `);
+        return { ...here, ...elsewhere };
+    } finally {
+        if (runId != null) await h.rpc("cancelrun", { channelid: ctx.channelId, runid: runId }, { timeout: 60_000 }).catch((e) => console.error(`cockpit-launch-stays: cancelling the held run failed: ${e?.message ?? e}`));
+    }
+}
+
 export const cockpitLaunchStays = {
     name: "cockpit-launch-stays",
     surface: "cockpit",
@@ -197,6 +267,18 @@ export const cockpitLaunchStays = {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         await lookOpen(h, "cockpit");
+
+        const reading = await newRunReadings(h, ctx);
+        rec(
+            "New run's first model row reads Agent for a quick run and Lead for an orchestrator",
+            reading.quick === "Agent" && reading.orchestrator === "Lead",
+            JSON.stringify(reading)
+        );
+        rec(
+            "New run names a live run in the picked project, and drops the line for a project with none",
+            reading.liveHere === "1 run still live in this project" && reading.goneElsewhere === true,
+            JSON.stringify(reading)
+        );
 
         // before any launch: a launch moves LAUNCH_PROJECT to the head of the recent-first list
         for (const vp of LAYOUT_VIEWPORTS) {
@@ -302,6 +384,7 @@ export const cockpitLaunchStays = {
             `)
         );
         if (ctx.madeProject) await step("delete the project", () => h.rpc("deleteproject", { name: ctx.name }));
+        if (ctx.channelId) await step("delete the channel", () => h.rpc("deletechannel", { channelid: ctx.channelId }));
         for (const f of ctx.fillers ?? []) {
             await step("delete a filler project", () => h.rpc("deleteproject", { name: f.name }));
         }

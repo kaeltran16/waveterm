@@ -17,7 +17,7 @@ import {
     undoPageDag,
 } from "./scenarios-runs.mjs";
 import { dagPeekScenario } from "./scenarios-dag.mjs";
-import { failRpc, lookEval, polishNap, polishWaitFor, releaseRpc } from "./scenarios-shared.mjs";
+import { failRpc, lookEval, polishNap, polishWaitFor, releaseRpc, REST_WAIT_MS, slowed } from "./scenarios-shared.mjs";
 
 const REFUSAL = "motion-dag-peek refused this retry on the page";
 const REFUSED_TEXT = `retry t-3 failed: ${REFUSAL}`;
@@ -94,6 +94,26 @@ const WATCH_LIB = `(() => {
         const el = w.pin ?? [...document.querySelectorAll(w.sel)].at(-1);
         return { first: w.first, frames: w.frames, settled: el && el.isConnected ? style(el) : null };
     };
+    // window.__mdpRest(name, ms): true once the watched element, or its absence, has looked the same for 3 frames with
+    // no finite animation running in it; false past ms. A fixed wait read fades at 0.9998 on a busy machine
+    window.__mdpRest = (name, ms) => new Promise((resolve) => {
+        const w = window.__mdpWatch[name];
+        const end = Date.now() + ms;
+        let last = null;
+        let same = 0;
+        const tick = () => {
+            const el = w.pin ?? [...document.querySelectorAll(w.sel)].at(-1);
+            const cs = el ? getComputedStyle(el) : null;
+            const look = el ? JSON.stringify([cs.opacity, cs.transform, el.getBoundingClientRect().height, el.isConnected]) : "none";
+            const moving = !!el?.isConnected && el.getAnimations({ subtree: true }).some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
+            same = look === last && !moving ? same + 1 : 0;
+            last = look;
+            if (same >= 3) return resolve(true);
+            if (Date.now() > end) return resolve(false);
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    });
     return true;
 })()`;
 
@@ -108,6 +128,7 @@ const passRpc = (h, command) =>
 const start = (h, name, sel, pinExpr) =>
     h.ev(`window.__mdpStart(${JSON.stringify(name)}, ${JSON.stringify(sel)}, ${pinExpr ?? "null"})`);
 const stop = (h, name) => h.ev(`window.__mdpStop(${JSON.stringify(name)})`);
+const rest = (h, name) => h.ev(`window.__mdpRest(${JSON.stringify(name)}, ${REST_WAIT_MS})`);
 
 const num = (v) => parseFloat(v ?? "");
 const midFade = (f) => num(f.opacity) > 0.01 && num(f.opacity) < 0.99;
@@ -167,7 +188,7 @@ export const motionDagPeek = {
         await start(h, "open", `${IN_MODAL} section[aria-label="t-1 details"]`);
         await h.ev(dagPeekClickNode("t-1"));
         const opened = await polishWaitFor(h, `!!${dagPeekCard(T1)}`, 4000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "open");
         const open = await stop(h, "open");
         await h.shot("cdp-shots/motion-dag-peek-open.png");
         rec(
@@ -186,7 +207,8 @@ export const motionDagPeek = {
         const h0 = await h.ev(`Math.round(window.__mdpCard?.getBoundingClientRect().height ?? 0)`);
         await h.ev(dagPeekClickNode("t-3"));
         const switched = await polishWaitFor(h, `!!${dagPeekCard(T3)}`, 4000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "column");
+        await rest(h, "height");
         const column = await stop(h, "column");
         const height = await stop(h, "height");
         const sameCard = await h.ev(`window.__mdpCard != null && window.__mdpCard === ${dagPeekCard(T3)}`);
@@ -206,7 +228,7 @@ export const motionDagPeek = {
         await clickIn(h, dagPeekCard(T3), '[data-dag-peek-action="escalate"]');
         const ESC = `${dagPeekCard(T3)}?.querySelector("[data-dag-peek-escalate]")`;
         const panel = await polishWaitFor(h, `!!${ESC}`, 3000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "escalate");
         const esc = await stop(h, "escalate");
         await h.shot("cdp-shots/motion-dag-peek-escalate.png");
         await clickButton(h, ESC, "Cancel");
@@ -222,7 +244,7 @@ export const motionDagPeek = {
         await start(h, "nudge", ALERT_T3);
         await clickIn(h, dagPeekCard(T3), '[data-dag-peek-action="retry"]');
         const alerted = await polishWaitFor(h, `(${dagPeekCard(T3)}?.querySelector('[role="alert"]')?.textContent ?? "").trim() === ${JSON.stringify(REFUSED_TEXT)}`, 3000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "nudge");
         const nudge = await stop(h, "nudge");
         await releaseRpc(h, "DagActionCommand");
         await h.shot("cdp-shots/motion-dag-peek-error.png");
@@ -255,16 +277,16 @@ export const motionDagPeek = {
         await start(h, "rows", `${T3} [data-dag-peek-lifecycle] > div:has(> [data-dag-peek-lifecycle-row])`);
         await dagPeekPublish(h, ctx, [["task-verify-started", { taskid: "t-3" }, 60_000]]);
         const firstRow = await polishWaitFor(h, `(${dagPeekCard(T3)}?.querySelectorAll("[data-dag-peek-lifecycle-row]").length ?? 0) === 1`, 5000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "rows");
         const rows = await stop(h, "rows");
         await start(h, "row", `${T3} [data-dag-peek-lifecycle-row]`);
         await dagPeekPublish(h, ctx, [["task-verify-failed", { taskid: "t-3", reason: "exit 1" }, 0]]);
         const secondRow = await polishWaitFor(h, `(${dagPeekCard(T3)}?.querySelectorAll("[data-dag-peek-lifecycle-row]").length ?? 0) === 2`, 5000);
-        await polishNap(SETTLE_MS);
+        const ROW_OPACITIES = `[...(${dagPeekCard(T3)}?.querySelectorAll("[data-dag-peek-lifecycle-row]") ?? [])].map((r) => getComputedStyle(r).opacity)`;
+        // the watch follows the last row in the list, the older one; the new row enters at the top
+        await polishWaitFor(h, `${ROW_OPACITIES}.every((o) => o === "1")`, REST_WAIT_MS);
         const row = await stop(h, "row");
-        const rowsSettled = await h.ev(
-            `[...(${dagPeekCard(T3)}?.querySelectorAll("[data-dag-peek-lifecycle-row]") ?? [])].map((r) => getComputedStyle(r).opacity)`
-        );
+        const rowsSettled = await h.ev(ROW_OPACITIES);
         await h.shot("cdp-shots/motion-dag-peek-lifecycle.png");
         rec(
             "5. with t-3's Lifecycle live and empty, the first event fades the rows in from 0, and a second event's row alone enters from 0 while the first stays put",
@@ -288,7 +310,7 @@ export const motionDagPeek = {
         await start(h, "adjust", RS_DIALOG);
         await h.ev(`${ADJUST}?.click()`);
         const adjustOpen = await polishWaitFor(h, `!!document.querySelector('${RS_DIALOG}')`, 3000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "adjust");
         const adjust = await stop(h, "adjust");
         await h.shot("cdp-shots/motion-dag-peek-adjust.png");
         await h.ev(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
@@ -323,7 +345,7 @@ export const motionDagPeek = {
         const finalCard = await polishWaitFor(h, `!!${dagPeekCard(DAG_PEEK_FINAL_SEL)}?.querySelector("[data-final-end]")`, 4000);
         await start(h, "end", `${DAG_PEEK_FINAL_SEL} [data-crossfade="ending"]`);
         await clickIn(h, dagPeekCard(DAG_PEEK_FINAL_SEL), "[data-final-end]");
-        await polishNap(SETTLE_MS);
+        await rest(h, "end");
         const end = await stop(h, "end");
         await h.shot("cdp-shots/motion-dag-peek-end.png");
         await clickIn(h, dagPeekCard(DAG_PEEK_FINAL_SEL), "[data-final-end]");
@@ -336,7 +358,7 @@ export const motionDagPeek = {
         // 9. closing the card fades it out while it stays attached, then removes it
         await start(h, "exit", `${IN_MODAL} section[aria-label$=" details"]`, dagPeekCard(DAG_PEEK_FINAL_SEL));
         await h.ev(dagPeekClickNode("final"));
-        await polishNap(SETTLE_MS);
+        await rest(h, "exit");
         const exit = await stop(h, "exit");
         const fading = (exit?.frames ?? []).filter((f) => f.attached && midFade(f)).length;
         const gone = (exit?.frames ?? []).at(-1)?.attached === false;
@@ -352,7 +374,7 @@ export const motionDagPeek = {
         await start(h, "rflash", PILL);
         const undone = await undoPageDag(h, ctx.runId);
         const running = await polishWaitFor(h, `(document.querySelector('${PILL}')?.textContent ?? "").trim() !== "verifying"`, 4000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "rflash");
         const rflash = await stop(h, "rflash");
         const flashFrames = (rflash?.frames ?? []).filter((f) => f.flash);
         const openedT3 = await dagPeekOpen(h, T3, "t-3");
@@ -360,7 +382,7 @@ export const motionDagPeek = {
         await start(h, "rnudge", ALERT_T3);
         await clickIn(h, dagPeekCard(T3), '[data-dag-peek-action="retry"]');
         const rAlerted = await polishWaitFor(h, `(${dagPeekCard(T3)}?.querySelector('[role="alert"]')?.textContent ?? "").trim() === ${JSON.stringify(REFUSED_TEXT)}`, 3000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "rnudge");
         const rnudge = await stop(h, "rnudge");
         await releaseRpc(h, "DagActionCommand");
         await h.shot("cdp-shots/motion-dag-peek-reduced.png");
@@ -388,16 +410,18 @@ export const motionDagPeek = {
         const shortShown = await polishWaitFor(h, `(${NOTE}?.textContent ?? "").includes(${JSON.stringify(SHORT_NOTE)})`, 4000);
         await polishNap(SETTLE_MS);
         const toggleBefore = await h.ev(`!!${TOGGLE}`);
-        await start(h, "more", `${T2} [data-peek-review-toggle]`);
-        const grewNote = await injectPageDag(h, ctx.runId, { tasks: { "t-2": { reviewnote: LONG_NOTE } } });
-        const toggled = await polishWaitFor(h, `!!${TOGGLE}`, 4000);
-        await polishNap(SETTLE_MS);
-        const more = await stop(h, "more");
+        const [grewNote, toggled, more] = await slowed(h, async () => {
+            await start(h, "more", `${T2} [data-peek-review-toggle]`);
+            const grew = await injectPageDag(h, ctx.runId, { tasks: { "t-2": { reviewnote: LONG_NOTE } } });
+            const opaque = await polishWaitFor(h, `(() => { const t = ${TOGGLE}; return !!t && getComputedStyle(t).opacity === "1"; })()`, REST_WAIT_MS);
+            return [grew, opaque, await stop(h, "more")];
+        });
+        const toggleFading = (more?.frames ?? []).filter(midFade).length;
         await h.shot("cdp-shots/motion-dag-peek-more.png");
         rec(
-            "11. t-2's short review note shows no toggle; the note growing past three lines fades Show the whole note in from 0 to 1",
-            seededNote === "ok" && openedT2 && shortShown && !toggleBefore && grewNote === "ok" && toggled && fadedIn(more),
-            { seededNote, openedT2, shortShown, toggleBefore, grewNote, toggled, more: brief(more) }
+            "11. t-2's short review note shows no toggle; the note growing past three lines fades Show the whole note in from 0 through the opacities between to 1",
+            seededNote === "ok" && openedT2 && shortShown && !toggleBefore && grewNote === "ok" && toggled && fadedIn(more) && toggleFading > 0,
+            { seededNote, openedT2, shortShown, toggleBefore, grewNote, toggled, toggleFading, more: brief(more) }
         );
 
         // 12. the toggle unclamps the note in place, and its AutoHeight moves through the heights between
@@ -406,7 +430,7 @@ export const motionDagPeek = {
         await start(h, "note", `${T2} [data-peek-review-note]`, "window.__mdpNoteBox");
         await h.ev(`${TOGGLE}?.click()`);
         const unclamped = await polishWaitFor(h, `(${TOGGLE}?.textContent ?? "").trim() === "Show less"`, 3000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "note");
         const note = await stop(h, "note");
         const n1 = note?.settled?.h ?? null;
         const noteBetween = (note?.frames ?? []).filter((f) => f.h > n0 + 1 && f.h < (n1 ?? n0) - 1).length;
@@ -420,20 +444,30 @@ export const motionDagPeek = {
         // 13. Verify output arriving under t-2's Verify heading reveals the tail from height 0 and opacity 0
         const TAIL_BOX = `${T2} [data-dag-peek-verify] > div:has(> [data-peek-verify-tail])`;
         const headingOnly = await h.ev(`!!${dagPeekCard(T2)}?.querySelector("[data-dag-peek-verify]") && !${dagPeekCard(T2)}?.querySelector("[data-peek-verify-tail]")`);
-        await start(h, "tail", TAIL_BOX);
-        const tailInjected = await injectPageDag(h, ctx.runId, { tasks: { "t-2": { verifyoutput: VERIFY_TAIL } } });
-        const tailShown = await polishWaitFor(h, `(${dagPeekCard(T2)}?.querySelector("[data-peek-verify-tail]")?.textContent ?? "").includes("ok")`, 4000);
-        await polishNap(SETTLE_MS);
-        const tail = await stop(h, "tail");
+        // at rest the box is opaque and as tall as the tail it holds
+        const tailRested = `(() => {
+            const box = [...document.querySelectorAll(${JSON.stringify(TAIL_BOX)})].at(-1);
+            const tail = box?.firstElementChild;
+            return !!tail && getComputedStyle(box).opacity === "1" &&
+                Math.round(box.getBoundingClientRect().height) === Math.round(tail.getBoundingClientRect().height);
+        })()`;
+        const [tailInjected, tailShown, tailSettled, tail] = await slowed(h, async () => {
+            await start(h, "tail", TAIL_BOX);
+            const injected = await injectPageDag(h, ctx.runId, { tasks: { "t-2": { verifyoutput: VERIFY_TAIL } } });
+            const shown = await polishWaitFor(h, `(${dagPeekCard(T2)}?.querySelector("[data-peek-verify-tail]")?.textContent ?? "").includes("ok")`, 4000);
+            const settled = await polishWaitFor(h, tailRested, REST_WAIT_MS);
+            return [injected, shown, settled, await stop(h, "tail")];
+        });
         const tailGrowing = (tail?.frames ?? []).filter((f) => f.h > 1 && f.h < (tail?.settled?.h ?? 0) - 1).length;
         await h.shot("cdp-shots/motion-dag-peek-verify-tail.png");
         rec(
             "13. t-2's Verify output arriving reveals its tail at height 0 and opacity 0, through the heights between, settling opaque at full height",
-            headingOnly && tailInjected === "ok" && tailShown && fadedIn(tail) && tail.first[0].h === 0 && tail.settled.h > 0 && tailGrowing > 0,
+            headingOnly && tailInjected === "ok" && tailShown && tailSettled && fadedIn(tail) && tail.first[0].h === 0 && tail.settled.h > 0 && tailGrowing > 0,
             {
                 headingOnly,
                 tailInjected,
                 tailShown,
+                tailSettled,
                 tail: brief(tail),
                 tailGrowing,
                 hs: (tail?.frames ?? []).map((f) => [f.t, f.h, f.opacity]),
@@ -459,7 +493,7 @@ export const motionDagPeek = {
         await start(h, "endError", `${DAG_PEEK_FINAL_SEL} [role="alert"]`);
         await clickButton(h, dagPeekCard(DAG_PEEK_FINAL_SEL), "Fail");
         const endAlerted = await polishWaitFor(h, `(${dagPeekCard(DAG_PEEK_FINAL_SEL)}?.querySelector('[role="alert"]')?.textContent ?? "").includes(${JSON.stringify(END_REFUSAL)})`, 3000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "endError");
         const endError = await stop(h, "endError");
         await releaseRpc(h, "DagActionCommand");
         await h.shot("cdp-shots/motion-dag-peek-end-error.png");
@@ -502,7 +536,7 @@ export const motionDagPeek = {
         // live sessions ask first; the confirm opens over the DAG modal
         const confirmed = await clickConfirm(h, "Cancel run");
         const cancelAlerted = await polishWaitFor(h, `(document.querySelector('${IN_MODAL} [data-dag-cancel-error]')?.textContent ?? "").trim() === ${JSON.stringify(CANCEL_REFUSAL)}`, 3000);
-        await polishNap(SETTLE_MS);
+        await rest(h, "cancelError");
         const cancelError = await stop(h, "cancelError");
         await h.shot("cdp-shots/motion-dag-peek-cancel-error.png");
         const cancelShook = (cancelError?.frames ?? []).filter((f) => Math.abs(shiftX(f.transform)) > 0.5).length;

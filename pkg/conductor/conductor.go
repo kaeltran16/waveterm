@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
@@ -81,6 +82,12 @@ func inState(a *waveobj.EffortAutonomy, state string) bool {
 	return a.State == state || (a.State == waveobj.EffortAuto_Paused && a.PausedFrom == state)
 }
 
+// noProjectText refuses an initiative with no project and names the fix; Work on's toast
+// (frontend/app/view/jarvis/initiativeworkaction.ts) says the same.
+func noProjectText(title string) string {
+	return fmt.Sprintf("“%s” has no project. Pick one with ... > Move to project.", title)
+}
+
 // loadForStart is an autonomous initiative and the folder its conductor runs in.
 func loadForStart(ctx context.Context, effortOID string) (*waveobj.Effort, string, error) {
 	e, err := effortstore.Get(ctx, effortOID)
@@ -91,7 +98,7 @@ func loadForStart(ctx context.Context, effortOID string) (*waveobj.Effort, strin
 		return nil, "", fmt.Errorf("initiative %s is not autonomous", e.OID)
 	}
 	if e.Project == "" {
-		return nil, "", fmt.Errorf("initiative %s names no project to start its conductor in", e.OID)
+		return nil, "", errors.New(noProjectText(e.Title))
 	}
 	cwd := projectDir(e.Project)
 	if cwd == "" {
@@ -107,7 +114,7 @@ func sessionStart(e *waveobj.Effort, cwd, workspaceId, runtime, prompt, resume s
 	}
 	ref := waveobj.MakeORef(waveobj.OType_Effort, e.OID).String()
 	return agentworker.SessionStart{
-		WorkspaceId: workspaceId, Cwd: cwd, Harness: runtime, Name: "Conductor: " + e.Title, Prompt: prompt, Resume: resume,
+		WorkspaceId: workspaceId, Cwd: cwd, Harness: runtime, Name: agentsessions.ConductorTitlePrefix + e.Title, Prompt: prompt, Resume: resume,
 		TabMeta: waveobj.MetaMapType{
 			waveobj.MetaKey_SessionConductor: ref,
 			waveobj.MetaKey_SessionEffort:    ref,

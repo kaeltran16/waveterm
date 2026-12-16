@@ -39,7 +39,7 @@ export function peekMiddleware(boundary: Element | Rect, rightInsetPx: number): 
     ];
 }
 
-export type PeekAction = { action: string; label: string; primary: boolean; picker: boolean };
+export type PeekAction = { action: string; label: string; title?: string; primary: boolean; picker: boolean };
 
 const ACTION_LABEL: Record<string, string> = {
     retry: "Retry",
@@ -48,15 +48,35 @@ const ACTION_LABEL: Record<string, string> = {
     approve: "Approve",
     sendback: "Send back",
     merge: "Merge",
-    resolve: "Resolve",
 };
 
-// peekActions is the card's action bar: the engine's order with escalate last, the first one filled
-export function peekActions(actions: string[]): PeekAction[] {
+type Wording = { label: string; title: string };
+
+// "resolve" continues two states, each after its own step in the tree
+const RESOLVE_BY_STATE: Record<string, Wording> = {
+    "blocked-merge": {
+        label: "Continue merge",
+        title: "Resolve the conflicts and git add them first, then continue the merge",
+    },
+    "verify-failed": { label: "Continue", title: "Commit the fix in the landing tree first, then continue" },
+};
+const RESOLVE_ANY: Wording = {
+    label: "Continue",
+    title: "First resolve a merge's conflicts and git add them, or commit a failed Verify's fix in the landing tree",
+};
+
+function wordingOf(action: string, state: string | undefined): Wording | { label: string } {
+    if (action === "resolve") return RESOLVE_BY_STATE[state ?? ""] ?? RESOLVE_ANY;
+    return { label: ACTION_LABEL[action] ?? action.charAt(0).toUpperCase() + action.slice(1) };
+}
+
+// peekActions is the card's action bar: the engine's order with escalate last, the first one filled. The task's
+// state words "resolve"; without it the label covers both states it serves.
+export function peekActions(actions: string[], state?: string): PeekAction[] {
     const ordered = [...actions.filter((a) => a !== "escalate"), ...actions.filter((a) => a === "escalate")];
     return ordered.map((action, i) => ({
         action,
-        label: ACTION_LABEL[action] ?? action.charAt(0).toUpperCase() + action.slice(1),
+        ...wordingOf(action, state),
         primary: i === 0,
         picker: dagActionRoute(action) === "pick-route",
     }));
@@ -91,6 +111,7 @@ export function taskFailureDetail(events: RunEvent[], taskId: string): string | 
 
 // sessionPendingText is the worker box of a task with no run: one that failed never got a worker
 export function sessionPendingText(task: TaskNode): string {
+    if (task.state === "skipped") return "Skipped";
     if (task.state !== "failed") return "Not dispatched yet";
     const kind = task.lastfailurekind;
     if (processExited(kind)) return `Never dispatched · ${PROCESS_EXITED}`;

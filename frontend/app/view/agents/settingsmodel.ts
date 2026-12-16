@@ -90,8 +90,8 @@ export function settingsSections(): SettingSectionDef[] {
                 },
                 {
                     id: "appearance.success",
-                    title: "Working / accept",
-                    desc: "Live agents, accepted diffs.",
+                    title: "Done / accept",
+                    desc: "Finished work, accepted diffs.",
                     key: THEME_OVERRIDE_KEY,
                     scope: "local",
                 },

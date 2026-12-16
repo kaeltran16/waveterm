@@ -50,9 +50,15 @@ describe("sendAgentText", () => {
         expect(agentPrompt).not.toHaveBeenCalled();
     });
 
-    it("rejects with the block id when the RPC fails", async () => {
-        agentPrompt.mockRejectedValue(new Error("no route"));
-        await expect(sendAgentText("blk-9", "hello")).rejects.toThrow(/blk-9.*no route/);
+    it("rejects with the refusal naming no id, and logs it with the id", async () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => {});
+        const refusal = new Error("waiting for block blk-9's claude to start: nothing was sent");
+        agentPrompt.mockRejectedValue(refusal);
+        await expect(sendAgentText("blk-9", "hello")).rejects.toThrow(
+            /^waiting for the agent's claude to start: nothing was sent$/
+        );
+        expect(err).toHaveBeenCalledWith("send to block blk-9:", refusal);
+        err.mockRestore();
     });
 });
 
@@ -67,10 +73,12 @@ describe("sendTypedText", () => {
         });
     });
 
-    it("rejects on empty text and names the block when the RPC fails", async () => {
+    it("rejects on empty text and with the refusal when the RPC fails", async () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => {});
         await expect(sendTypedText("blk-1", " ")).rejects.toThrow(/blk-1/);
         agentPrompt.mockRejectedValue(new Error("no route"));
-        await expect(sendTypedText("blk-9", "hello")).rejects.toThrow(/blk-9.*no route/);
+        await expect(sendTypedText("blk-9", "hello")).rejects.toThrow(/^no route$/);
+        err.mockRestore();
     });
 });
 
@@ -104,7 +112,7 @@ describe("toastSendFailure", () => {
             {
                 level: "error",
                 title: "Model not changed",
-                message: "send to block blk-1: block blk-1 has no live terminal: nothing was sent",
+                message: "the agent has no live terminal: nothing was sent",
             },
         ]);
         err.mockRestore();

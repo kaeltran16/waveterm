@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-    MODELS_PLAN,
     MODELS_VIEWPORT,
     PEEKS_ESC,
     flatText,
@@ -562,6 +561,8 @@ const LIGHT_FINDING =
     "verify plan-review-light: a UI check drives this review; leave the plan as it is, do not resubmit it, and stop";
 const LIGHT_GOAL =
     "verify plan-review-light: a UI check drives this run; do nothing, make no file changes, submit no plan, and stop";
+// its own plan: the fast track needs every task to list its files, which models-plan.md's callers don't want
+const LIGHT_PLAN = fileURLToPath(new URL("./fixtures/models-plan-light.md", import.meta.url));
 const LIGHT_TASKS = 3;
 const LIGHT_TITLE = "Light review";
 const LIGHT_DISPATCH_WAIT_MS = 30000;
@@ -579,7 +580,7 @@ export const planReviewLight = {
         try {
             // the lead the failed round launches works in cwd, so it reads this copy rather than the repo's fixture
             ctx.planPath = join(cwd, "plan.md");
-            writeFileSync(ctx.planPath, readFileSync(MODELS_PLAN));
+            writeFileSync(ctx.planPath, readFileSync(LIGHT_PLAN));
             const wslist = await h.rpc("workspacelist", null);
             const ch = await h.rpc("createchannel", { name: "verify-plan-review-light", projectpath: cwd });
             ctx.channelId = ch.oid;

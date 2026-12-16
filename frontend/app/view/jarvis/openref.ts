@@ -341,7 +341,7 @@ async function land(
             return select(await loadCanvas(model, target, current, caller), (c) => selectCanvas(model, target, c));
         case "brainstorm":
             return select(await loadBrainstorm(model, target, current, caller), (b) =>
-                selectBrainstorm(model, target, b)
+                selectBrainstorm(model, target, b, current)
             );
         case "memhygiene":
             return select(await loadMemHygiene(target, current), (listed) =>
@@ -760,7 +760,8 @@ async function loadBrainstorm(
 async function selectBrainstorm(
     model: AgentsViewModel,
     target: BrainstormTarget,
-    landing: BrainstormLanding
+    landing: BrainstormLanding,
+    current: () => boolean
 ): Promise<OpenResult> {
     if ("owner" in landing) {
         showPane(model, landing.owner, "brainstorm", true, Date.now());
@@ -770,15 +771,21 @@ async function selectBrainstorm(
     // the first reveal opens the pane: left on the terminal, the user watched the agent's tool echo the whole file.
     // The same one revealed again keeps it where the user left it
     const before = getBrainstorm(landing.agentId);
-    const now = Date.now();
-    attachBrainstorm(landing.agentId, { topic: target.topic, cwd: landing.cwd }, now);
-    if (landing.show || getBrainstorm(landing.agentId) !== before) {
-        showPane(model, landing.agentId, "brainstorm", true, now);
+    attachBrainstorm(landing.agentId, { topic: target.topic, cwd: landing.cwd }, Date.now());
+    const shows = landing.show || getBrainstorm(landing.agentId) !== before;
+    const read = pollBrainstormNow(model, landing.agentId);
+    // a kickoff shows as its Initiative tab, which showPane can only tell once the file is read. An open made during
+    // the read is the one the user is waiting on, so this one shows nothing
+    if (shows && getBrainstorm(landing.agentId)?.file == null) {
+        await read;
     }
-    if (landing.show) {
-        jumpToAgent(model, landing.agentId);
+    const superseded = !current();
+    if (shows && !superseded) {
+        showPane(model, landing.agentId, "brainstorm", true, Date.now());
+        if (landing.show) {
+            jumpToAgent(model, landing.agentId);
+        }
     }
-    pollBrainstormNow(model, landing.agentId);
     // the attach stands without the meta: it only costs the re-attach after a restart
     try {
         await RpcApi.SetMetaCommand(TabRpcClient, {
@@ -788,7 +795,7 @@ async function selectBrainstorm(
     } catch (e) {
         console.warn("brainstorm reveal: writing session:brainstorm failed", landing.agentId, landing.path, e);
     }
-    return OK;
+    return superseded ? SUPERSEDED : OK;
 }
 
 // The tab renders nothing until the record's detail loads, so it cannot say a record is gone; the list can.

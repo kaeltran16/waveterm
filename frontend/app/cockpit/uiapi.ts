@@ -154,11 +154,26 @@ export function revealLeavesTrail(address: string, attached: { canvas?: string; 
     return true;
 }
 
-// a brainstorm's toast names it by its title: its address is a slug the user never typed
-export function revealTrail(caller: string, address: string, brainstormTitle?: string): string {
+// what the caller read of a revealed brainstorm's file: its title, and for a kickoff its initiative's title, when the
+// initiative record could be read
+export interface RevealedFile {
+    title: string;
+    kickoff?: { initiative?: string };
+}
+
+// a reveal's toast names what opened, never its address: a slug the user never typed. A kickoff is its initiative's;
+// a canvas has no title of its own, so its topic names it
+export function revealTrail(caller: string, address: string, file?: RevealedFile): string {
     const target = parseAddress(address);
     if (target.kind === "brainstorm") {
-        return `${caller} opened the brainstorm "${brainstormTitle?.trim() || target.topic}"`;
+        const title = file?.title.trim() || target.topic;
+        if (file?.kickoff != null) {
+            return `${caller} opened the kickoff of "${file.kickoff.initiative?.trim() || title}"`;
+        }
+        return `${caller} opened the brainstorm "${title}"`;
+    }
+    if (target.kind === "canvas") {
+        return `${caller} opened the canvas "${target.topic}"`;
     }
     return `${caller}: ${address}`;
 }

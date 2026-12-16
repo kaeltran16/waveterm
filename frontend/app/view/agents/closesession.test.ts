@@ -1,26 +1,54 @@
 import { describe, expect, it } from "vitest";
-import { closeConductorCopy, closeSessionCopy, finishedWorkOf, type ConductorClose } from "./closesession";
+import {
+    closeConductorCopy,
+    closeSessionCopy,
+    finishedWorkOf,
+    KEPT_IN_HISTORY,
+    withLiveJobs,
+    type CloseSessionCopy,
+    type CloseSessionInput,
+    type ConductorClose,
+} from "./closesession";
 import type { Lineage } from "./runlineage";
 
 const base = { isLead: false, runFinished: false, runTabCount: 0, runTitle: "Resource linking", name: "lead one" };
 
 describe("closeSessionCopy", () => {
-    it("says a finished run's last open lead closes the run", () => {
-        expect(closeSessionCopy({ ...base, isLead: true, runFinished: true, runTabCount: 1 })).toEqual({
-            title: "Close run",
-            message: `"Resource linking" has finished and its lead is its last open session. Close it? This can't be undone.`,
-            confirmLabel: "Close run",
-        });
+    const UNDONE = " This can't be undone.";
+    const WHOLE_RUN = `"lead one" leads a run with 2 other open sessions. Close the whole run, or only the lead and leave its workers running?`;
+
+    // finished work stays in Hub History, so its close is a plain confirm; a live run's is destructive
+    it.each<[string, CloseSessionInput, CloseSessionCopy]>([
+        [
+            "a finished run's last open lead closes the run",
+            { ...base, isLead: true, runFinished: true, runTabCount: 1 },
+            {
+                title: "Close run",
+                message: `"Resource linking" has finished and its lead is its last open session. Close it? ${KEPT_IN_HISTORY}`,
+                confirmLabel: "Close run",
+                destructive: false,
+            },
+        ],
+        [
+            "a live run's lead with other tabs is offered the whole run",
+            { ...base, isLead: true, runTabCount: 3 },
+            { title: "Close lead", message: WHOLE_RUN + UNDONE, confirmLabel: "Close run", destructive: true },
+        ],
+        [
+            "a finished run's lead with other tabs is offered the whole run",
+            { ...base, isLead: true, runFinished: true, runTabCount: 3 },
+            {
+                title: "Close lead",
+                message: `${WHOLE_RUN} ${KEPT_IN_HISTORY}`,
+                confirmLabel: "Close run",
+                destructive: false,
+            },
+        ],
+    ])("%s", (_name, input, copy) => {
+        expect(closeSessionCopy(input)).toEqual(copy);
     });
 
-    it("offers the whole run for a lead whose run holds other tabs, finished or not", () => {
-        for (const runFinished of [false, true]) {
-            expect(closeSessionCopy({ ...base, isLead: true, runFinished, runTabCount: 3 })).toEqual({
-                title: "Close lead",
-                message: `"lead one" leads a run with 2 other open sessions. Close the whole run, or only the lead and leave its workers running? This can't be undone.`,
-                confirmLabel: "Close run",
-            });
-        }
+    it("counts one other open session in the singular", () => {
         expect(closeSessionCopy({ ...base, isLead: true, runTabCount: 2 }).message).toContain("1 other open session.");
     });
 
@@ -29,6 +57,7 @@ describe("closeSessionCopy", () => {
             title: "Close agent",
             message: `End the session for "lead one"? This stops the agent and can't be undone.`,
             confirmLabel: "Close agent",
+            destructive: true,
         };
         expect(closeSessionCopy({ ...base, isLead: true, runTabCount: 1 })).toEqual(agent);
         expect(closeSessionCopy({ ...base, runFinished: true, runTabCount: 1 })).toEqual(agent);
@@ -39,7 +68,53 @@ describe("closeSessionCopy", () => {
             title: "Close terminal",
             message: `Close the terminal "lead one"? This ends its shell and can't be undone.`,
             confirmLabel: "Close terminal",
+            destructive: true,
         });
+    });
+});
+
+describe("withLiveJobs", () => {
+    const copy: CloseSessionCopy = {
+        title: "Close agent",
+        message: "End it?",
+        confirmLabel: "Close agent",
+        destructive: true,
+    };
+    const job = (command: string, over: Partial<Job> = {}) => ({ command, tabid: "tab-1", ...over });
+    const LONG = "npm run test -- --reporter verbose --run frontend/app/view/agents";
+
+    it.each<[string, ReturnType<typeof job>[], string]>([
+        ["no jobs", [], "End it?"],
+        ["one live job", [job("npm test")], 'End it? Its job "npm test" keeps running.'],
+        [
+            "ended jobs are left out",
+            [job("npm test", { end: "exit" }), job("go vet")],
+            'End it? Its job "go vet" keeps running.',
+        ],
+        ["another tab's jobs are left out", [job("npm test", { tabid: "tab-2" })], "End it?"],
+        // the starter is the tab that ran wsh job start; its parent did not start it
+        [
+            "a job only parented by the tab is left out",
+            [job("npm test", { tabid: "tab-2", parenttabid: "tab-1" })],
+            "End it?",
+        ],
+        [
+            "more than one names the first and counts the rest",
+            [job("npm test"), job("go vet"), job("cargo test")],
+            'End it? Its jobs "npm test" and 2 more keep running.',
+        ],
+        [
+            "a long command is cut short",
+            [job(LONG)],
+            'End it? Its job "npm run test -- --reporter verbose --run…" keeps running.',
+        ],
+        [
+            "a command's first line stands for it",
+            [job("make build\nmake test")],
+            'End it? Its job "make build" keeps running.',
+        ],
+    ])("%s", (_name, jobs, message) => {
+        expect(withLiveJobs(copy, "tab-1", jobs as Job[])).toEqual({ ...copy, message });
     });
 });
 
@@ -140,6 +215,7 @@ describe("closeConductorCopy", () => {
             title: "Close conductor",
             message: `End the session for "Conductor: Tally"? ${line}`,
             confirmLabel: "Close conductor",
+            destructive: true,
         });
     });
 
@@ -155,6 +231,7 @@ describe("closeConductorCopy", () => {
             title: "Close agent",
             message: `End the session for "Conductor: Tally"? This stops the agent and can't be undone.`,
             confirmLabel: "Close agent",
+            destructive: true,
         });
     });
 });
