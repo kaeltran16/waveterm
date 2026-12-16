@@ -20,6 +20,7 @@
 
 import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { SURFACE_LABEL } from "./attach.mjs";
+import { inSight } from "./scenarios-shared.mjs";
 
 const NAME = "cockpit-thumbs";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -584,6 +585,8 @@ export const cockpitThumbs = {
         );
         // the board's first stop, pinned: the selected tile previews its runs
         await setCursor(h, S.det.id);
+        // the running rings turn only while the window is in sight
+        const sight = await inSight(h);
         const b = await read(h);
         await h.shot(SHOT(1, "grid"));
         const chips = Object.fromEntries(GRID.map((k) => [k, thumb(b, k)?.chip]));
@@ -641,7 +644,7 @@ export const cockpitThumbs = {
                 turns.length > 0 &&
                 turns.every(([, first, next]) => first != null && next != null && first !== next) &&
                 fixtureThumbs.every((t) => t.animated === 0 && t.infinite === 0),
-            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), detSelected: det?.selected, det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]), turns })
+            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), detSelected: det?.selected, det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]), sight, turns })
         );
         rec(
             "hub-live: the 'Runs in Hub' link counts the fixture's unfinished runs without the one begun eight days ago that nothing waits on, as Hub's own count does",

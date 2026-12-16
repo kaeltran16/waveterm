@@ -28,6 +28,7 @@ import {
     closeWaitingTray,
     fstWriteRun,
     git,
+    inSight,
     openAddressExpr,
     openWaitingTray,
     polishWaitFor,
@@ -450,17 +451,6 @@ async function petRow(h, key, shot) {
     await h.shot(shot);
     await h.ev(`${PEEK}?.querySelector('[data-pet-act=${JSON.stringify(`${key}:open`)}]')?.click()`);
     return row;
-}
-
-// The avatar draws, and so publishes its scene, only while the window is in sight (windowsight.ts): a Final's window
-// minimized, or a session locked, while the run goes on leaves the last frame up. So the step brings it back, as a
-// user's return does: restored, and an input.
-const OUT_OF_SIGHT = `document.documentElement.hasAttribute("data-out-of-sight")`;
-async function inSight(h) {
-    if (!(await h.ev(OUT_OF_SIGHT))) return "in sight";
-    await h.ev(`window.__TAURI_INTERNALS__.invoke("plugin:window|unminimize", { label: "main" })`);
-    await h.ev(`window.dispatchEvent(new PointerEvent("pointermove"))`);
-    return (await polishWaitFor(h, `!${OUT_OF_SIGHT}`, WAIT_MS)) ? "brought back" : "out of sight";
 }
 
 async function avatarStep(h, ctx, rec) {

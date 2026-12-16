@@ -775,6 +775,18 @@ export async function polishWaitFor(h, expr, ms) {
     return false;
 }
 
+// The endless drawing loops (the avatar, the pulse driver) stop while the window is out of sight (windowsight.ts): a
+// Final's window minimized, or a session locked, while the run goes on leaves the last frame up. So a step that reads
+// one brings the window back, as a user's return does: restored, and an input.
+const SIGHT_WAIT_MS = 10_000;
+const OUT_OF_SIGHT = `document.documentElement.hasAttribute("data-out-of-sight")`;
+export async function inSight(h) {
+    if (!(await h.ev(OUT_OF_SIGHT))) return "in sight";
+    await h.ev(`window.__TAURI_INTERNALS__.invoke("plugin:window|unminimize", { label: "main" })`);
+    await h.ev(`window.dispatchEvent(new PointerEvent("pointermove"))`);
+    return (await polishWaitFor(h, `!${OUT_OF_SIGHT}`, SIGHT_WAIT_MS)) ? "brought back" : "out of sight";
+}
+
 // createproject only writes projects.json; the server's config watcher picks it up a moment later, and a reload
 // before then boots a frontend whose project list lacks it until the next config event
 export async function waitForProjectInConfig(h, name) {
