@@ -284,3 +284,41 @@ func TestTheTrustItemFollowsClaudesConfig(t *testing.T) {
 		t.Errorf("after a report: kinds = %q, want none", got)
 	}
 }
+
+func TestClaudeStartOf(t *testing.T) {
+	trusted, untrusted := t.TempDir(), t.TempDir()
+	withTempClaudeConfig(t, `{"projects": {"`+normalizeClaudePath(trusted)+`": {"hasTrustDialogAccepted": true}}}`)
+	justStarted, settled := agentStartTs+1000, agentStartTs+ClaudeStartWindowMs+1
+	for _, c := range []struct {
+		name    string
+		seed    agentSeed
+		stream  bool
+		now     int64
+		want    string
+		wantDir string
+	}{
+		{"at the trust prompt in a folder claude does not trust", agentSeed{harness: "claude", cwd: untrusted}, false, settled, ClaudeStart_Trust, untrusted},
+		{"still at the trust prompt after the last process reported", agentSeed{harness: "claude", cwd: untrusted, statuses: reports("idle", agentStartTs-1)}, false, justStarted, ClaudeStart_Trust, untrusted},
+		{"starting in a trusted folder", agentSeed{harness: "claude", cwd: trusted}, false, justStarted, ClaudeStart_Starting, ""},
+		{"silent past the start window: idle at a prompt nobody typed into", agentSeed{harness: "claude", cwd: trusted}, false, settled, ClaudeStart_Up, ""},
+		{"reported since its process started", agentSeed{harness: "claude", cwd: untrusted, statuses: reports("working", agentStartTs+500)}, false, justStarted, ClaudeStart_Up, ""},
+		{"its mod holds the stream", agentSeed{harness: "claude", cwd: untrusted}, true, justStarted, ClaudeStart_Up, ""},
+		{"a plain terminal", agentSeed{cwd: untrusted}, false, justStarted, ClaudeStart_Up, ""},
+		{"a process that is not running", agentSeed{harness: "claude", cwd: untrusted, proc: blockcontroller.Status_Done}, false, justStarted, ClaudeStart_Up, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tabs, blocks := seedAgents(t, c.seed)
+			tab, err := wstore.DBMustGet[*waveobj.Tab](context.Background(), strings.TrimPrefix(tabs[0], "tab:"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, dir, err := ClaudeStartOf(context.Background(), tab, strings.TrimPrefix(blocks[0], "block:"), c.stream, c.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want || dir != c.wantDir {
+				t.Errorf("start = %q %q, want %q %q", got, dir, c.want, c.wantDir)
+			}
+		})
+	}
+}

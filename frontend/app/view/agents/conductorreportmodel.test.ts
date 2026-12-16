@@ -180,6 +180,17 @@ describe("conductorReport", () => {
             ]);
         });
 
+        it("counts a closed worker by its start, once its chunk has dropped it", () => {
+            const started: EffortEvent = { kind: "worker-started", text: "06fbc91e9999 Measure", ts: 3 };
+            const chunks = [
+                chunk("Measure", "done", { workrefs: [agentRef("06fbc91e9999", 3)] }),
+                chunk("Cut", "done"),
+            ];
+            const closed = { kind: "worker-started", text: "7a7a7a7a0000 Cut", ts: 4 };
+            const e = effort(data(), {}, chunks, [started, closed]);
+            expect(q(report(e, { kind: "loading" }), "landed").sub).toBe("0 runs, 2 workers");
+        });
+
         it("leaves commits off while the change map loads", () => {
             const e = effort(data(), {}, [chunk("A", "done", { workrefs: [runRef("r1", 1)] })]);
             expect(q(report(e, { kind: "loading" }), "landed").sub).toBe("1 run, 0 workers");

@@ -6,6 +6,7 @@
 // for any initiative; the conductor files facts, not the report's prose.
 
 import { clauseCount, clauseMet, clausesMetText } from "@/app/view/jarvis/autonomymodel";
+import { workerStarts } from "@/app/view/jarvis/hubtimelinemodel";
 import { fmtGap } from "./arcmessagemodel";
 import { plural } from "./cockpitsurfacemodel";
 import { agentIdOf, runIdOf, workSpan } from "./initiativeoverviewmodel";
@@ -343,7 +344,11 @@ export function conductorReport(i: { effort: Effort; map: ChangeMapState; now: n
         d: { ...d, done: d.done ?? [] },
         map: i.map,
         runs: new Set(refs.map(runIdOf).filter((x) => x != null)).size,
-        workers: new Set(refs.map(agentIdOf).filter((x) => x != null)).size,
+        // a closed worker leaves its chunk (conductor.go detachWorker), but its start stays on the initiative
+        workers: new Set([
+            ...refs.map(agentIdOf).filter((x) => x != null),
+            ...workerStarts(e.events ?? []).map((w) => w.tabId),
+        ]).size,
         duration: a.handoffts ? finished - a.handoffts : null,
         nameOf: (n) => names.get(n) ?? e.chunks[n - 1]?.label ?? `#${n}`,
     };

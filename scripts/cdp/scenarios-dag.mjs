@@ -1980,6 +1980,23 @@ export const dagPeekScenario = {
             { want: timeText(spawnedAt), times: lc.times, textLefts: lc.textLefts }
         );
 
+        // a dated range ("Dec 15 14:41–14:42") is wide: the rail's grouped row must keep its title whole, not cut it to a letter
+        const railTitles = await h.ev(`[...(${DAG_PEEK_RAIL}?.querySelectorAll("[data-timeline-row]") ?? [])].map((r) => {
+            const head = r.querySelector(":scope > span");
+            const title = head?.querySelector(":scope > span");
+            return { title: title?.textContent ?? "", whole: title != null && title.scrollWidth <= title.clientWidth + 1, time: head?.lastElementChild?.textContent ?? "" };
+        })`);
+        const verifyRow = railTitles.find((r) => r.title === "Verify failed");
+        rec(
+            "n3. the rail's grouped Verify failed row, dated because t-3 spawned the day before, shows its title whole and names its day once in its time range",
+            () =>
+                verifyRow != null &&
+                /^[A-Z][a-z]{2} \d{1,2} \d\d:\d\d–\d\d:\d\d$/.test(verifyRow.time) &&
+                railTitles.length > 0 &&
+                railTitles.every((r) => r.whole && !/(\d\d:\d\d)–\1$/.test(r.time)),
+            { railTitles }
+        );
+
         await dagPeekFinishedTask(h, ctx, rec);
         await dagPeekCardsAndKeys(h, ctx, rec);
         await dagPeekPhase3(h, ctx, rec);

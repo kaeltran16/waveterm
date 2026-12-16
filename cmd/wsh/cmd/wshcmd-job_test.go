@@ -28,6 +28,14 @@ func TestJobStartData(t *testing.T) {
 			name: "a chunk takes the one argument before --", args: []string{"c2", "make", "bench"}, dashAt: 1, effort: "eff-1", blockId: "blk",
 			want: wshrpc.CommandJobStartData{BlockId: "blk", Cwd: "/w", Command: "make bench", EffortOID: "eff-1", Chunk: "c2", Total: 3, Count: "step"},
 		},
+		{
+			name: "quotes each argument of an argv, so a script keeps its spaces", args: []string{"bash", "-c", "for i in 1 2; do echo $i; done"}, dashAt: 0, blockId: "blk",
+			want: wshrpc.CommandJobStartData{BlockId: "blk", Cwd: "/w", Command: `bash -c "for i in 1 2; do echo \$i; done"`, Total: 3, Count: "step"},
+		},
+		{
+			name: "runs one argument as a script", args: []string{"make && make test"}, dashAt: 0, blockId: "blk",
+			want: wshrpc.CommandJobStartData{BlockId: "blk", Cwd: "/w", Command: "make && make test", Total: 3, Count: "step"},
+		},
 		{name: "no --", args: []string{"make"}, dashAt: -1, blockId: "blk", wantErr: "--"},
 		{name: "nothing after --", args: []string{}, dashAt: 0, blockId: "blk", wantErr: "command"},
 		{name: "--chunk with no label", args: []string{"make"}, dashAt: 0, effort: "eff-1", blockId: "blk", wantErr: "chunk label"},

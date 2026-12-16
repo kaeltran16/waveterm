@@ -4,7 +4,7 @@
 // one-line snippet, quiet gaps and the activity strip. Attention is ATTENTION_KINDS and titles are
 // runtimeline's, so this rail and any other timeline cannot disagree about either.
 
-import { detailOf, eventText, eventTitle, planReviewReviewers } from "../agents/runtimeline";
+import { detailOf, eventText, eventTitle, planReviewReviewers, tsLabel } from "../agents/runtimeline";
 import { failureWords } from "./failurewords";
 import { ATTENTION_KINDS, FINAL_FAILED_BLOCK, taskIdOf, type TimelineFilter } from "./timelinefilter";
 
@@ -321,6 +321,15 @@ export function axisEnd(events: RunEvent[], ended: boolean, nowMs: number): numb
 function localDay(ts: number): string {
     const d = new Date(ts);
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+// a group's clock, or its range; a range within one day names the day once, so the row's title keeps its room
+export function groupTime(group: Pick<EventGroup, "first" | "last">, withDate = false): string {
+    const first = tsLabel(group.first, withDate);
+    if (first === tsLabel(group.last, withDate)) {
+        return first;
+    }
+    return `${first}–${tsLabel(group.last, withDate && localDay(group.first) !== localDay(group.last))}`;
 }
 
 // needsDate: times carry a date once the events span more than one local day or the last is not from today

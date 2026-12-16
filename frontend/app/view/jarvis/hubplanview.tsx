@@ -310,9 +310,11 @@ function RowMenu({
         fn();
     };
     const otherStages = [...edits.stages, ""].filter((s) => s !== stage?.stage);
+    const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
     return (
         <div className="relative flex-none">
             <button
+                ref={setAnchor}
                 type="button"
                 data-hub-plan-status={status}
                 aria-haspopup="menu"
@@ -327,7 +329,7 @@ function RowMenu({
             >
                 <ChevronDown size={11} strokeWidth={2.2} aria-hidden />
             </button>
-            <Menu open={open} className="right-0 top-[calc(100%+2px)] w-[200px]">
+            <Menu open={open} anchor={anchor} className="w-[200px]">
                 <MenuHead>Status</MenuHead>
                 {STATUSES.map((s) => (
                     <MenuItem

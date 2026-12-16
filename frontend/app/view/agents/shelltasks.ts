@@ -6,6 +6,7 @@
 // imports, so the transcript shapes are unit-testable on their own.
 
 import { formatAgeShort, formatAgo } from "./agentsviewmodel";
+import { formatLeft } from "./runcompletion";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 
 export interface MonitorEvent {
@@ -407,8 +408,7 @@ export function monitorTimeLeft(t: ShellTask, now: number): string | null {
     if (expires == null) {
         return null;
     }
-    const left = expires - now;
-    return left < 60_000 ? "<1m left" : `${Math.ceil(left / 60_000)}m left`;
+    return formatLeft(expires - now);
 }
 
 /** The output lines trimmed so their joined text is at most the last maxChars characters; a line

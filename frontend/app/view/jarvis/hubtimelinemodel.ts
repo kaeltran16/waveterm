@@ -211,7 +211,7 @@ function runPin(e: Effort, run: Run, i: TimelineInput): PinnedLine {
 
 type WorkerStart = { ts: number; tabId: string; name: string; label?: string };
 
-function workerStarts(events: EffortEvent[]): WorkerStart[] {
+export function workerStarts(events: EffortEvent[]): WorkerStart[] {
     return events.flatMap((ev) => {
         const m = ev.kind === EV.workerStarted ? WORKER_STARTED.exec(ev.text ?? "") : null;
         return m ? [{ ts: ev.ts, tabId: m[1], name: m[2].trim(), label: ev.label }] : [];

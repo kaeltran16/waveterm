@@ -13,6 +13,7 @@ import { stringToBase64 } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useRef } from "react";
+import { screenRows } from "../term/termscreen";
 import { sendAgentText, toastSendFailure } from "./agentsend";
 import type { AgentVM } from "./agentsviewmodel";
 import {
@@ -22,7 +23,11 @@ import {
     permissionCycle,
     permissionModeKeys,
     permissionModeLabel,
+    screenPermissionMode,
+    SHIFT_TAB,
     shownPermissionMode,
+    stepToMode,
+    type ModeScreen,
 } from "./headercontrolsmodel";
 import { prettyModel } from "./modellabel";
 import {
@@ -35,6 +40,9 @@ import {
 } from "./session-models/agentstatusstore";
 
 const KEY_GAP_MS = 60;
+// how long one Shift+Tab gets to show on the terminal's footer, and how often it is read meanwhile
+const MODE_MOVE_MS = 1500;
+const MODE_POLL_MS = 50;
 
 // hidden on a cramped header, as the view toggle is: the title keeps the room
 const CONTROL_CLASS =
@@ -50,6 +58,26 @@ async function typeKeys(blockId: string, keys: string[]): Promise<void> {
         }
         await RpcApi.ControllerInputCommand(TabRpcClient, { blockid: blockId, inputdata64: stringToBase64(keys[i]) });
     }
+}
+
+// the live terminal's footer as stepToMode reads and drives it
+function modeScreen(blockId: string): ModeScreen {
+    const read = () => screenPermissionMode(screenRows(blockId) ?? []);
+    return {
+        read,
+        press: () => typeKeys(blockId, [SHIFT_TAB]),
+        moved: async (from) => {
+            const deadline = Date.now() + MODE_MOVE_MS;
+            while (Date.now() < deadline) {
+                const now = read();
+                if (now != null && now !== from) {
+                    return now;
+                }
+                await sleep(MODE_POLL_MS);
+            }
+            return null;
+        },
+    };
 }
 
 // the model and permission-mode controls' labels and menus, shared by the header and the Rendered message box
@@ -78,28 +106,60 @@ function useAgentControls(agent: AgentVM) {
         ContextMenuModel.getInstance().showContextMenu(items, e);
     };
 
+    const hold = (m: string | null) =>
+        globalStore.set(
+            optimisticAtom,
+            m != null ? { mode: m, hookTs: globalStore.get(getLastHookAtom(oref))?.ts } : null
+        );
+
+    // steps the terminal by what its footer shows; with no screen to read, it counts the keys from the reported mode
     const changeMode = async (target: string) => {
-        const keys = mode != null ? permissionModeKeys(cycle, mode, target) : null;
-        if (keys == null || keys.length === 0 || busy.current) {
+        if (busy.current) {
+            return;
+        }
+        const screen = modeScreen(blockId);
+        const blind = screen.read() == null;
+        const keys = blind && mode != null ? permissionModeKeys(cycle, mode, target) : null;
+        if (blind && (keys == null || keys.length === 0)) {
             return;
         }
         busy.current = true;
-        globalStore.set(optimisticAtom, { mode: target, hookTs: globalStore.get(getLastHookAtom(oref))?.ts });
+        hold(target);
         try {
-            await typeKeys(blockId, keys);
+            if (keys != null) {
+                await typeKeys(blockId, keys);
+                return;
+            }
+            const landed = await stepToMode(screen, target);
+            if (landed !== target) {
+                hold(landed);
+                toastSendFailure(
+                    "Permission mode not changed",
+                    new Error(
+                        landed != null
+                            ? `Claude's terminal shows ${permissionModeLabel(landed)}, not ${permissionModeLabel(target)}`
+                            : `Claude's terminal did not move on Shift+Tab, so it is not in ${permissionModeLabel(target)}`
+                    )
+                );
+            }
         } catch (err) {
             console.error("permission mode change failed", err);
-            globalStore.set(optimisticAtom, null);
+            hold(null);
         } finally {
             busy.current = false;
         }
     };
 
     const openModeMenu = (e: React.MouseEvent) => {
+        // a Shift+Tab typed in the terminal reports nothing until the next prompt, so the menu checks what the footer shows
+        const onScreen = modeScreen(blockId).read();
+        if (onScreen != null && onScreen !== mode) {
+            hold(onScreen);
+        }
         const items: ContextMenuItem[] = picks.map((m) => ({
             label: permissionModeLabel(m),
             type: "radio",
-            checked: m === mode,
+            checked: m === (onScreen ?? mode),
             click: () => void changeMode(m),
         }));
         ContextMenuModel.getInstance().showContextMenu(items, e);

@@ -43,6 +43,7 @@ import {
     groupEvents,
     groupHasDetail,
     groupSnippet,
+    groupTime,
     needsDate,
     railRows,
     spanText,
@@ -538,12 +539,6 @@ export function SpineGlyph({ kind, attention, compact }: { kind: string; attenti
     );
 }
 
-export function groupTime(group: EventGroup, withDate = false): string {
-    const first = tsLabel(group.first, withDate);
-    const last = tsLabel(group.last, withDate);
-    return first === last ? first : `${first}–${last}`;
-}
-
 export function GroupRow({
     group,
     enter,
@@ -615,10 +610,12 @@ export function GroupRow({
     }
     const body = (
         <>
-            <span className="flex w-full items-center gap-1.5">
+            {/* wraps the time under the title rather than squeezing the title: a dated range is wide */}
+            <span data-timeline-row-head className="flex w-full flex-wrap items-center gap-x-1.5">
                 <span
+                    data-timeline-row-title
                     className={cn(
-                        "min-w-0 truncate text-[13px] font-semibold leading-[18px]",
+                        "max-w-full truncate text-[13px] font-semibold leading-[18px]",
                         group.attention ? "text-warning" : "text-ink-hi"
                     )}
                 >

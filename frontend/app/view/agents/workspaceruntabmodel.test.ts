@@ -361,8 +361,8 @@ describe("leadAskView", () => {
     it("counts down to the ask's deadline in the head and the take-over line", () => {
         const v = leadAskView(ask({ deadline: NOW + 2 * MIN + 20_000 }), NOW);
         expect(v.who).toBe("t-3 asked the lead");
-        expect(v.when).toBe("lead is answering · 2m left");
-        expect(v.until).toBe("the lead answers in 2m unless you take over");
+        expect(v.when).toBe("lead is answering · 3m left");
+        expect(v.until).toBe("the lead answers in 3m unless you take over");
         expect(v.questions).toEqual([
             { header: "Duplicates", question: "Trailing slash?", options: "Yes, the same URL · No, different URLs" },
         ]);

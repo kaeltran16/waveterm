@@ -5,7 +5,9 @@ import {
     permissionCycle,
     permissionModeKeys,
     permissionModeLabel,
+    screenPermissionMode,
     shownPermissionMode,
+    stepToMode,
 } from "./headercontrolsmodel";
 
 const SHIFT_TAB = "\x1b[Z";
@@ -71,6 +73,66 @@ describe("permissionModeKeys", () => {
         expect(permissionModeKeys(three, "bypassPermissions", "default")).toBeNull();
         expect(permissionModeKeys(three, "default", "bypassPermissions")).toBeNull();
         expect(permissionModeKeys(three, "auto", "default")).toBeNull();
+    });
+});
+
+describe("screenPermissionMode", () => {
+    const box = ["● Done.", "", "╭────────╮", "│ >      │", "╰────────╯"];
+    it.each([
+        ["accept edits", [...box, "  ⏵⏵ accept edits on (shift+tab to cycle)"], "acceptEdits"],
+        ["plan", [...box, "  ⏸ plan mode on (shift+tab to cycle)", ""], "plan"],
+        ["auto", [...box, "  ⏵⏵ auto mode on (shift+tab to cycle)"], "auto"],
+        ["bypass", [...box, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"], "bypassPermissions"],
+        ["default, which names nothing", [...box, "  ? for shortcuts"], "default"],
+        [
+            "default, a transcript line quoting a mode above the footer",
+            ["plan mode on is next", ...box, "  ? for shortcuts"],
+            "default",
+        ],
+        ["nothing on a blank screen", ["", "  "], null],
+    ])("reads %s", (_name, rows, want) => {
+        expect(screenPermissionMode(rows as string[])).toBe(want);
+    });
+});
+
+describe("stepToMode", () => {
+    // a TUI walking its cycle one mode per press; frozen, the screen never moves
+    const tui = (cycle: string[], at: string, frozen = false) => {
+        let i = cycle.indexOf(at);
+        const pressed: string[] = [];
+        return {
+            pressed,
+            read: () => cycle[i],
+            press: async () => {
+                pressed.push(cycle[i]);
+                if (!frozen) {
+                    i = (i + 1) % cycle.length;
+                }
+            },
+            moved: async (from: string) => (cycle[i] === from ? null : cycle[i]),
+        };
+    };
+    const withAuto = ["default", "acceptEdits", "plan", "auto"];
+    it.each([
+        ["counts auto in the cycle though no hook reported it", withAuto, "plan", "default", "default", 2],
+        ["starts from the screen, not a stale hook", withAuto, "plan", "plan", "plan", 0],
+        [
+            "stops back where it started when the pick is not in the cycle",
+            ["default", "acceptEdits", "plan"],
+            "plan",
+            "auto",
+            "plan",
+            3,
+        ],
+    ])("%s", async (_name, cycle, at, target, ends, presses) => {
+        const t = tui(cycle as string[], at as string);
+        expect(await stepToMode(t, target as string)).toBe(ends);
+        expect(t.pressed.length).toBe(presses);
+    });
+    it("stops after one press when the screen does not move", async () => {
+        const t = tui(withAuto, "default", true);
+        expect(await stepToMode(t, "plan")).toBeNull();
+        expect(t.pressed.length).toBe(1);
     });
 });
 

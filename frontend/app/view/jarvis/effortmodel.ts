@@ -163,11 +163,16 @@ export function stageOptions(rows: { stage: string }[]): string[] {
     return seen;
 }
 
-// the chunk an initiative picks up next: the active one, else the first not yet settled. It is the rule
-// the backend's summary leg applies, so every surface that names "next" names the same chunk.
+const settled = (c: { status: string }) => c.status === "done" || c.status === "skipped";
+
+// the chunk an initiative picks up next: the active one, else the first open one, a deferred one only when nothing
+// else is open. It is the rule the backend's summary leg applies, so every surface that names "next" names the same
+// chunk.
 export function nextChunk<T extends { status: string }>(chunks: T[]): T | undefined {
     return (
-        chunks.find((c) => c.status === "active") ?? chunks.find((c) => c.status !== "done" && c.status !== "skipped")
+        chunks.find((c) => c.status === "active") ??
+        chunks.find((c) => !settled(c) && c.status !== "deferred") ??
+        chunks.find((c) => !settled(c))
     );
 }
 
