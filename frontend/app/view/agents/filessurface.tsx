@@ -19,6 +19,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSyncMonacoTheme } from "@/app/monaco/monacotheme";
 import { openInCode } from "@/app/view/code/codestore";
 import type { AgentsViewModel } from "./agents";
+import { standingsAtomFor } from "./cockpitsessionstore";
 import { CommentSendBar } from "./commentsendbar";
 import { DiffPane } from "./diffpane";
 import { firstDifferingLine, type CompareForm, type DiffSelection } from "./diffcontent";
@@ -142,6 +143,7 @@ import { SurfaceEmptyState, SurfaceError, SurfaceToolbar, ToolbarFact } from "./
 export function FilesSurface({ model }: { model: AgentsViewModel }) {
     const focusId = useAtomValue(model.focusIdAtom);
     const agents = useAtomValue(model.agentsAtom);
+    const standings = useAtomValue(standingsAtomFor(model));
     const projects: FilesProject[] = useAtomValue(projectListAtom);
     const state = useAtomValue(filesStateAtom);
     const loadError = useAtomValue(filesErrorAtom);
@@ -715,6 +717,7 @@ export function FilesSurface({ model }: { model: AgentsViewModel }) {
                 <div className="-my-[2px] w-[210px] rounded-[9px] bg-surface">
                     <SourcePicker
                         agents={agents}
+                        standings={standings}
                         projects={projects}
                         source={source}
                         currentLabel={scope?.repo.label}

@@ -15,15 +15,17 @@ import { getLastOutputAtom } from "./agentcontrollerstore";
 import { hungSilenceMs } from "./agenthung";
 import { cacheRewriteTitle, contextFacts, type ContextFacts } from "./agentrailmodel";
 import type { AgentsViewModel } from "./agents";
-import { agentStateView, STATE_TONE_COLOR } from "./agentstateview";
+import { agentEndWord, agentStateView, STATE_TONE_COLOR } from "./agentstateview";
 import { agentRunDone, displayAgeMs, formatAgeShort, type AgentVM } from "./agentsviewmodel";
 import { agentCacheStatusAtom, formatCacheCountdown, loadCacheStatusForAgent } from "./cachestatusstore";
-import { isEndedWorkerId, replacedLead, roleRunId } from "./runlineage";
+import { standingsAtomFor } from "./cockpitsessionstore";
+import { replacedLead } from "./runlineage";
 import type { EndedWorker } from "./runlineagestore";
 import { ownRunId, runLiveWorkers } from "./runmodel";
 import { runStopped, type StoppedAgent } from "./runstopped";
 import { isStandingBy } from "./shelltasks";
 import { shellTasksByIdAtom } from "./shelltasksstore";
+import type { AgentStanding } from "./statuswords";
 import { subagentsByIdAtom } from "./subagentsstore";
 import { loadSessionUsage } from "./transcriptusagestore";
 
@@ -98,8 +100,51 @@ export function useOwnRun(model: AgentsViewModel, agent: AgentVM): OwnRun | unde
     };
 }
 
+// useStanding is the agent's standing, the one word and dot every surface gives it. An ended session, which no roster
+// holds, reads idle; its own end word comes first wherever its state shows.
+export function useStanding(model: AgentsViewModel, agentId: string | undefined): AgentStanding {
+    return useAtomValue(standingsAtomFor(model))[agentId ?? ""] ?? "idle";
+}
+
+export interface AgentStateRead {
+    view: ReturnType<typeof agentStateView>;
+    standing: AgentStanding;
+    // idle with a shell task or a subagent running: its turn has not finished, whatever else watches for it
+    standingBy: boolean;
+    silentMs: number | null;
+    runDone: boolean;
+    ownRun: OwnRun | undefined;
+}
+
+// useAgentState is the agent's state as the header pill and the Session line both read it, so the two always agree
+export function useAgentState(model: AgentsViewModel, agent: AgentVM): AgentStateRead {
+    const subs = useAtomValue(subagentsByIdAtom)[agent.id] ?? [];
+    const standingBy = isStandingBy(agent.state, useAtomValue(shellTasksByIdAtom)[agent.id] ?? [], subs);
+    const standing = useStanding(model, agent.id);
+    const lineage = useAtomValue(model.lineageAtom);
+    const role = lineage.roles[agent.id];
+    const tasks = role?.kind === "worker" ? lineage.runs[role.leadRunId]?.dag?.tasks : undefined;
+    const task = role?.kind === "worker" ? tasks?.find((t) => t.id === role.taskId) : undefined;
+    const silentMs = hungSilenceMs(
+        agent,
+        useAtomValue(getLastOutputAtom(agent.blockId ?? "")),
+        useAtomValue(model.structuralNowAtom)
+    );
+    const ownRun = useOwnRun(model, agent);
+    const runDone = agentRunDone(agent, standingBy);
+    const view = agentStateView({
+        agent,
+        standing,
+        end: agentEndWord(agent.id, task),
+        runDone,
+        silentMs,
+        runStopped: ownRun?.stopped ?? null,
+    });
+    return { view, standing, standingBy, silentMs, runDone, ownRun };
+}
+
 export interface SessionView {
-    stateView: ReturnType<typeof agentStateView>;
+    stateView: AgentStateRead["view"];
     age: string;
     ended: EndedWorker | undefined;
     cache: string;
@@ -109,36 +154,16 @@ export interface SessionView {
     context: ContextFacts | null;
 }
 
-// useSessionView reads the agent's session as the header pill does, so the Session line and the pill always agree
 export function useSessionView(model: AgentsViewModel, agent: AgentVM): SessionView {
-    const subs = useAtomValue(subagentsByIdAtom)[agent.id] ?? [];
-    const standingBy = isStandingBy(agent.state, useAtomValue(shellTasksByIdAtom)[agent.id] ?? [], subs);
-    const lineage = useAtomValue(model.lineageAtom);
-    const role = lineage.roles[agent.id];
-    const roleRun = role ? lineage.runs[roleRunId(role)] : undefined;
+    const { view: stateView, standingBy, silentMs } = useAgentState(model, agent);
     const now = useAtomValue(model.nowAtom);
     const cacheStatus = useAtomValue(agentCacheStatusAtom);
     const endedWorker = useAtomValue(model.endedWorkerAtom);
     const ended = endedWorker?.agent.id === agent.id ? endedWorker : undefined;
-    const silentMs = hungSilenceMs(
-        agent,
-        useAtomValue(getLastOutputAtom(agent.blockId ?? "")),
-        useAtomValue(model.structuralNowAtom)
-    );
-    const task = role?.kind === "worker" ? roleRun?.dag?.tasks?.find((t) => t.id === role.taskId) : undefined;
-    const ownRun = useOwnRun(model, agent);
     const isClaude = (agent.agent || "claude") === "claude";
     const live = agent.blockId != null && !ended;
     return {
-        stateView: agentStateView({
-            agent,
-            ended: isEndedWorkerId(agent.id),
-            landed: task?.merged === true,
-            runDone: agentRunDone(agent, standingBy),
-            standingBy,
-            silentMs,
-            runStopped: ownRun?.stopped ?? null,
-        }),
+        stateView,
         age: formatAgeShort(displayAgeMs(agent, now)),
         ended,
         cache: isClaude ? formatCacheCountdown(cacheStatus, now) : NO_CACHE,

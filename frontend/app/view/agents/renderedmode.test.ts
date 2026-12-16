@@ -215,6 +215,12 @@ describe("composerBox", () => {
         expect(boxButton(idle, false)).toBe("send");
         expect(boxButton(idle, true)).toBe("send");
     });
+    // W1-14: the box kept the goal's words after the tree and header took the plan's title
+    it.each([true, false])("names a run's lead by the title it is given (transcript: %s)", (hasTranscript) => {
+        const box = composerBox(agent(), hasTranscript, false, null, 0, "Category totals by month");
+        expect(box.placeholder).toContain("Category totals by month");
+        expect(box.placeholder).not.toContain("loom");
+    });
     it.each<[string, Partial<AgentVM>]>([
         ["working", { state: "working" }],
         ["at a permission prompt inside a turn", { state: "asking", midTurn: true }],

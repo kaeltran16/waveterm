@@ -28,12 +28,14 @@ import {
     planReviewerOf,
     replacedLead,
     roleRunId,
+    runProgress,
     workerAsk,
     workerEnded,
     type Lineage,
     type RunInfo,
 } from "./runlineage";
-import { runComplete } from "./runmodel";
+import { isTerminal, runComplete } from "./runmodel";
+import { ownedWord, runInfoFacts, runWord, type RunWordKey, type WaitOwner, type WordTone } from "./statuswords";
 
 export const UNGROUPED_PROJECT = "ungrouped";
 
@@ -67,10 +69,11 @@ export type AgentTreeRow =
       }
     // the fold of a conductor's landed runs, last under it
     | { kind: "landed"; project: string; conductorId: string; count: number; open: boolean }
-    // an orchestrator lead; `live` counts its workers that are not done. A run's rows carry `depth` 1 while the run
+    // an orchestrator lead; `live` counts the run's other sessions at work. A run's rows carry `depth` 1 while the run
     // nests under a conductor, else none
     | { kind: "lead"; agent: AgentVM; project: string; run: RunInfo; open: boolean; live: number; depth?: number }
-    // a run whose workers are in the roster but whose lead is not: a plan-path run before its first lead
+    // a run whose lead is not in the roster: a plan-path run before its first lead, or one whose land is pending or
+    // held once its tabs are closed
     | { kind: "run"; project: string; run: RunInfo; open: boolean; live: number; depth?: number }
     // a task's worker; a done task whose session is gone has no agent. `extras` counts the task's other tabs (its
     // reviewer, an earlier attempt), listed as `nested` rows beneath it while `extrasOpen`. `gate` is a done lane
@@ -102,19 +105,20 @@ export type AgentTreeRow =
       }
     // the run's final stage, one per run: `agent` is the current round's verifier session while it is in the roster
     | { kind: "final"; project: string; run: RunInfo; agent?: AgentVM; depth?: number }
-    // the fold of what finished: `count` done tasks (`landed` of them merged), the tasks settled without landing
+    // the fold of what finished: `count` done tasks (`merged` of them merged), the tasks settled without a merge
     // (`skipped`, `cancelled`), and `stages` stages with a verdict, the passed final stage included, `planReviews` of
-    // them plan review sessions
+    // them plan review sessions. `failedReviews` counts the plan review's failed sessions until a later round passes
     | {
           kind: "done";
           project: string;
           run: RunInfo;
           count: number;
-          landed: number;
+          merged: number;
           skipped: number;
           cancelled: number;
           stages: number;
           planReviews: number;
+          failedReviews: number;
           open: boolean;
           depth?: number;
       }
@@ -301,7 +305,6 @@ function runRows(
     const finalRow: AgentTreeRow | undefined = final.visible
         ? { kind: "final", project, run, agent: verifier }
         : undefined;
-    const finalRunning = finalRow != null && final.tone === "run";
     const finalPassed = finalRow != null && final.tone === "pass";
     // a plan reviewer with a verdict has no tab once the engine stops it, so the dag gives its row
     const tabbed = new Set(stages.map((s) => s.agent.runId));
@@ -324,11 +327,17 @@ function runRows(
     const multiRound = (run.dag?.planreview?.pastrounds?.length ?? 0) > 0;
     const judging = judged.filter((s) => s.outcome == null);
     const finished = judged.filter((s) => s.outcome != null);
-    const busy = live.length + judging.length + (finalRunning ? 1 : 0);
+    // the row's chip counts sessions, so a task with none (its merge under Verify, a failure waiting on a judgment) is
+    // not one of them, nor is a session whose task or stage is over
+    const atWork = [
+        ...live.flatMap((t) => workers.get(t.id) ?? []),
+        ...judging.map((s) => s.agent),
+        ...(final.tone === "run" && verifier != null ? [verifier] : []),
+    ].filter((a) => a.state !== "idle");
     const head: AgentTreeRow =
         item.kind === "lead"
-            ? { kind: "lead", agent: item.agent, project, run, open, live: busy }
-            : { kind: "run", project, run, open, live: busy };
+            ? { kind: "lead", agent: item.agent, project, run, open, live: atWork.length }
+            : { kind: "run", project, run, open, live: atWork.length };
     const rows: AgentTreeRow[] = [head];
     // a task's row is its worker's; its reviewer and any tab an earlier attempt left fold beneath it, opening on
     // their own when one of them asks
@@ -366,16 +375,20 @@ function runRows(
                 done.some((t) => endedWorkerId(run.runId, t.id) === focusId) ||
                 (finalPassed && finalRowFocusId(run, verifier ? [verifier] : []) === focusId);
             const stageCount = finished.length + (finalPassed ? 1 : 0);
+            const planReviews = finished.filter((s) => s.stageRole === PLAN_REVIEWER_ROLE);
+            // a review that passed is no failure, whatever its earlier rounds said
+            const reviewPassed = run.dag?.planreview?.state === "passed";
             rows.push({
                 kind: "done",
                 project,
                 run,
                 count: done.length,
-                landed: done.filter((t) => t.merged).length,
+                merged: done.filter((t) => t.merged).length,
                 skipped: dropped.filter((t) => t.state === "skipped").length,
                 cancelled: dropped.filter((t) => t.state === "cancelled").length,
                 stages: stageCount,
-                planReviews: finished.filter((s) => s.stageRole === "plan-reviewer").length,
+                planReviews: planReviews.length,
+                failedReviews: reviewPassed ? 0 : planReviews.filter((s) => s.outcome === "failed").length,
                 open: doneOpen,
             });
             if (doneOpen) {
@@ -405,7 +418,9 @@ function runRows(
     }
     const attn = live.filter((t) => workerNeedsYou(run, t.id, workers.get(t.id)?.[0])).length;
     const agents =
-        live.filter((t) => workers.has(t.id)).length + judging.length + (finalRunning && verifier != null ? 1 : 0);
+        live.filter((t) => workers.has(t.id)).length +
+        judging.length +
+        (final.tone === "run" && verifier != null ? 1 : 0);
     const laid = depth ? rows.map((r) => ({ ...r, depth })) : rows;
     // a replaced lead is the run's history, so it sits first beneath the head, a level in as a worker is
     const former: AgentTreeRow[] = open
@@ -602,6 +617,13 @@ export function buildAgentTree(
             checks.set(owner.id, [...(checks.get(owner.id) ?? []), { agent: a, stageRole, state }]);
         } else {
             push({ kind: "parent", agent: a, project: projectOf(a) || UNGROUPED_PROJECT });
+        }
+    }
+    // a run still merging back, or held from it, outlives its tabs; with no tab to order it, it follows its project's rows
+    for (const id of lineage.landing ?? []) {
+        if (!placedRuns.has(id)) {
+            const run = lineage.runs[id];
+            placeRun({ kind: "run", project: run.project || UNGROUPED_PROJECT, run });
         }
     }
 
@@ -802,28 +824,77 @@ export function treeFocusOrder(rows: AgentTreeRow[], terminals: AgentVM[]): stri
     return [...keys, ...terminals.map((t) => t.id)];
 }
 
-/** Pure: the tree's total for its header, the sum of its groups' counts. */
-/** Pure: the done fold's words: what landed, what finished without a merge, what was settled without landing,
- *  then the stages with a verdict. */
+/** Pure: the done fold's words: what merged, what finished without a merge, what was settled without one, then the
+ *  stages with a verdict, and how many of the plan's reviews failed. */
 export function doneFoldLabel(
     row: Pick<
         Extract<AgentTreeRow, { kind: "done" }>,
-        "count" | "landed" | "skipped" | "cancelled" | "stages" | "planReviews"
+        "count" | "merged" | "skipped" | "cancelled" | "stages" | "planReviews" | "failedReviews"
     >
 ): string {
     const others = row.stages - row.planReviews;
+    const failed = row.failedReviews > 0 ? `, ${row.failedReviews} failed` : "";
     return [
-        row.landed > 0 ? `${row.landed} landed` : "",
-        row.count - row.landed > 0 ? `${row.count - row.landed} done` : "",
+        row.merged > 0 ? `${row.merged} merged` : "",
+        row.count - row.merged > 0 ? `${row.count - row.merged} done` : "",
         row.skipped > 0 ? `${row.skipped} skipped` : "",
         row.cancelled > 0 ? `${row.cancelled} cancelled` : "",
-        row.planReviews > 0 ? `${row.planReviews} ${row.planReviews === 1 ? "plan review" : "plan reviews"}` : "",
+        row.planReviews > 0
+            ? `${row.planReviews} ${row.planReviews === 1 ? "plan review" : "plan reviews"}${failed}`
+            : "",
         others > 0 ? `${others} ${others === 1 ? "review" : "reviews"}` : "",
     ]
         .filter(Boolean)
         .join(" · ");
 }
 
+export interface RunRowLine {
+    // the fold chip's words; none for a run with no plan, which has nothing to fold
+    chip?: string;
+    // no word while the row says who stopped beside its title
+    text: string;
+    // what follows it, each dropped whole when the narrow tree has no room for it
+    rest: string[];
+    tone: Extract<WordTone, "muted" | "warning" | "error" | "success">;
+    // the line whole with whose its wait is, for its tooltip
+    title: string;
+}
+
+// the words something holds the run at, so its wait has an owner worth naming
+const HELD_WORDS = new Set<RunWordKey>(["blocked", "final-failed", "land-held"]);
+const ENDED_STAGE = new Set(["done", "finalizing"]);
+
+/** Pure: a run row's second line. The chip counts the sessions at work, or the tasks when none is, and then the line
+ *  does not count them again. The text is amber only for a wait that is yours. */
+export function runRowLine(
+    run: RunInfo,
+    { live, leadless, owner }: { live: number; leadless: boolean; owner: WaitOwner | null }
+): RunRowLine {
+    const { done, total } = runProgress(run.dag);
+    const count = `${done}/${total}`;
+    const unit = " tasks";
+    const chip = run.dag == null ? {} : { chip: live > 0 ? `${live} live` : count + unit };
+    const counted = live > 0 && run.dag != null;
+    if (run.stopped != null && !isTerminal(run.status)) {
+        return counted
+            ? { ...chip, text: count, rest: [unit], tone: "muted", title: count + unit }
+            : { ...chip, text: "", rest: [], tone: "muted", title: "" };
+    }
+    const word = runWord(runInfoFacts(run));
+    const held = HELD_WORDS.has(word.key) ? owner : null;
+    // a plan-path run gets its lead only at its first judgment event, so no lead yet is the normal case
+    const waitsForLead = leadless && !isTerminal(run.status) && !ENDED_STAGE.has(run.dag?.status);
+    const rest = [
+        ...(counted ? [unit] : []),
+        ...(waitsForLead ? [run.leadStarted ? " · lead closed" : " · no lead yet"] : []),
+    ];
+    const line = (text: string) => (counted ? `${text} · ${count}` : text);
+    const yours = held === "you" || word.key === "plan-to-approve";
+    const tone = word.tone === "success" || word.tone === "error" ? word.tone : yours ? "warning" : "muted";
+    return { ...chip, text: line(word.text), rest, tone, title: line(ownedWord(word.text, held)) + rest.join("") };
+}
+
+/** Pure: the tree's total for its header, the sum of its groups' counts. */
 export function treeAgentCount(rows: AgentTreeRow[]): number {
     return rows.reduce((n, r) => n + (r.kind === "group" ? r.count : 0), 0);
 }

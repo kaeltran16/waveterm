@@ -2054,6 +2054,11 @@ export function brainstormAttention(
     };
 }
 
+// whether the agent's one item in the needs-you list is its brainstorm's, not a question or a prompt of its own
+export function brainstormAsks(needsYou: Pick<AttentionItem, "kind" | "key">[], agentId: string): boolean {
+    return needsYou.some((i) => i.kind === "brainstorm" && i.key.startsWith(`brainstorm:${agentId}:`));
+}
+
 export type PaneView = "error" | "removed" | "run" | "check" | "design";
 
 export function paneView(s: { file: BrainstormFile | null; error: string | null; removed: boolean }): PaneView {

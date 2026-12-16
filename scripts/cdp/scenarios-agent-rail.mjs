@@ -19,6 +19,7 @@ import {
     focusAgent,
     interrupted,
     makeTab,
+    offIdleLine,
     pinDefaultView,
     quietUntil,
     restoreDefaultView,
@@ -182,9 +183,12 @@ export default function (_kit) {
                     const states = { ask: "asking", done: "idle", cut: "idle", standing: "idle", working: "working" };
                     for (const [key, state] of Object.entries(states)) {
                         const label = `rail-${key}-${tag}`;
-                        // the rail reads the block's cwd before the transcript's, and a focused tab's shell would
-                        // otherwise stamp its own there
-                        const tab = await makeTab(h, ctx, { label, blockMeta: { view: "term", "cmd:cwd": repo } });
+                        // the rail reads the block's cwd before the transcript's. No controller: a process started in a
+                        // folder Claude does not trust lists the agent as asking for that trust
+                        const tab = await makeTab(h, ctx, {
+                            label,
+                            blockMeta: { view: "term", controller: null, "cmd:cwd": repo },
+                        });
                         ctx.ids[key] = { tabId: tab.tabId, blockId: tab.blockId, label };
                         roster.push(rosterAgent(tab.tabId, tab.blockId, label, state, paths[key]));
                     }
@@ -244,13 +248,21 @@ export default function (_kit) {
                     JSON.stringify({ done, cut })
                 );
 
-                // set after focusing: a focused tab's terminal may print, which moves the stamp to now
+                // with no controller nothing stamps the last output, and makeQuiet would wait its whole cap for a stamp
+                // to settle; one stamp now settles at once
+                await agentPage(
+                    h,
+                    `const { getLastOutputAtom } = await mod("app/view/agents/agentcontrollerstore.ts");
+                    globalStore.set(getLastOutputAtom(${JSON.stringify(ctx.ids.working.blockId)}), Date.now());
+                    return true;`
+                );
                 const makeQuiet = (seen) => quietUntil(h, ctx.ids.working.blockId, QUIET_MIN, seen);
                 const same = {};
                 let quietAttempts;
+                await offIdleLine(h, [ctx.ids.standing.tabId]);
                 for (const [key, expect] of [
                     ["done", "idle"],
-                    ["standing", "standing by"],
+                    ["standing", "watching"],
                     ["working", `quiet ${QUIET_MIN}m`],
                 ]) {
                     await focus(key);
@@ -262,9 +274,9 @@ export default function (_kit) {
                     await h.shot(`cdp-shots/agent-rail-3-${key}.png`);
                 }
                 rec(
-                    "3. the rail's Session line reads as the header pill for idle, standing by and quiet agents",
+                    "3. the rail's Session line reads as the header pill for idle, watching and quiet agents",
                     same.done?.state === "idle" &&
-                        same.standing?.state === "standing by" &&
+                        same.standing?.state === "watching" &&
                         same.working?.state === `quiet ${QUIET_MIN}m` &&
                         Object.values(same).every((s) => s.state === s.pill),
                     JSON.stringify({ ...same, attempts: quietAttempts })

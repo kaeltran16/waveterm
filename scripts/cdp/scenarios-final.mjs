@@ -1365,7 +1365,7 @@ export const finalStageScenario = {
             "B4b. the verifier's session held at the gate, with no memory event: the tree's final row, its run line and the strip's label, the Run section's headline, and the run tab's Tasks list read waiting for CPU and none says reviewing or verifying, and the DAG's Final peek says Verifier waiting for CPU, not when it starts; once the session runs the row reads verifier reviewing, the run line verifying, the headline Verifying and the Tasks list verifying · Verifier",
             () =>
                 heldStage.rows[0].sub === `verifier ${FST_HELD_WORD}` &&
-                heldStage.lead.includes(`· ${FST_HELD_WORD}`) &&
+                heldStage.lead.includes(FST_HELD_WORD) &&
                 !heldStage.lead.includes("verifying") &&
                 heldStage.strip.endsWith(`final verification ${FST_HELD_WORD}`) &&
                 heldStage.status === FST_HELD_HEADLINE &&
@@ -1373,7 +1373,7 @@ export const finalStageScenario = {
                 heldDag.peek.text.includes(`Verifier ${FST_HELD_WORD}`) &&
                 !heldDag.peek.text.includes("Verifier starts") &&
                 /^verifier reviewing · 4m \d\ds$/.test(ranStage.rows[0].sub) &&
-                ranStage.lead.includes("· verifying") &&
+                ranStage.lead.includes("verifying") &&
                 ranStage.strip.endsWith("final verification running") &&
                 ranStage.status === "Verifying" &&
                 ranTask === FST_RAN_WORD,

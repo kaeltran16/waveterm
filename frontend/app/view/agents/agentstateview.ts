@@ -3,68 +3,82 @@
 //
 // The one place an agent's state reads as words: the header pill and the rail's Session line both render it.
 
-import type { AgentState, AgentVM } from "./agentsviewmodel";
+import { agentRunDone, type AgentVM } from "./agentsviewmodel";
+import { isEndedWorkerId } from "./runlineage";
 import type { StoppedAgent } from "./runstopped";
+import { STANDING_WORDS, taskEndWord, type AgentStanding, type WordTone } from "./statuswords";
 
-export type StateTone = "success" | "error" | "warning" | "accent" | AgentState;
+type StateWord = { text: string; tone: WordTone };
 
-export const STATE_TONE_COLOR: Record<StateTone, string> = {
+export const STATE_TONE_COLOR: Record<WordTone, string> = {
     success: "var(--color-success)",
     error: "var(--color-error)",
     warning: "var(--color-warning)",
-    accent: "var(--color-accent)",
-    asking: "var(--color-warning)",
     working: "var(--color-working)",
-    idle: "var(--color-muted)",
+    muted: "var(--color-muted)",
 };
 
-const STATE_LABEL: Record<AgentState, string> = { asking: "asking", working: "working", idle: "idle" };
-
 const MS_PER_MINUTE = 60_000;
+const DONE: StateWord = { text: "done", tone: "success" };
 
 export interface StateViewInput {
-    agent: Pick<AgentVM, "state" | "kind" | "startError" | "agent" | "stopped">;
-    ended: boolean;
-    landed: boolean;
+    agent: Pick<AgentVM, "kind" | "startError" | "stopped">;
+    // standingsAtomFor's: what the agent does now
+    standing: AgentStanding;
+    // what an ended session came to (agentEndWord)
+    end: StateWord | null;
     runDone: boolean;
-    standingBy: boolean;
     silentMs: number | null;
     // the agent's own run, when the agent stopped with it unfinished
     runStopped: StoppedAgent | null;
 }
 
 /** Pure: who stopped and whether it is yours to bring back, as a tree row, the header pill and the Session line say it. */
-export function stoppedView(stopped: StoppedAgent): { text: string; tone: "warning" | "idle" } {
+export function stoppedView(stopped: StoppedAgent): StateWord {
     return stopped.returning
-        ? { text: `${stopped.word} · restarting`, tone: "idle" }
+        ? { text: `${stopped.word} · restarting`, tone: "muted" }
         : { text: stopped.word, tone: "warning" };
 }
 
+/** Pure: what an ended session came to: a task's worker reads as its task, a run's reviewer or verifier as done. Null
+ *  for a live one. */
+export function agentEndWord(agentId: string, task: TaskNode | undefined): StateWord | null {
+    if (!isEndedWorkerId(agentId)) {
+        return null;
+    }
+    return task != null ? taskEndWord(task) : DONE;
+}
+
 /** Pure: the state text and tone an agent reads as, or null for a plain terminal, which has no state. */
-export function agentStateView(input: StateViewInput): { text: string; tone: StateTone } | null {
-    const { agent, ended, landed, runDone, standingBy, silentMs, runStopped } = input;
+export function agentStateView(input: StateViewInput): StateWord | null {
+    const { agent, standing, end, runDone, silentMs, runStopped } = input;
     if (agent.kind === "terminal") {
         return null;
     }
-    if (ended || runDone) {
-        return { text: landed ? "landed" : "done", tone: "success" };
+    if (end != null) {
+        return end;
+    }
+    if (runDone) {
+        return DONE;
     }
     if (agent.startError != null) {
         return { text: "failed to start", tone: "error" };
     }
     // an open question is still yours to answer, and a dead agent's is cleared with its process
-    if (runStopped != null && agent.state !== "asking") {
+    if (runStopped != null && standing !== "asking") {
         return stoppedView(runStopped);
     }
-    // a stopped worker has no process, so it is neither quiet nor standing by
+    // a stopped worker has no process, so it is neither quiet nor watching
     if (agent.stopped) {
-        return { text: "stopped", tone: "idle" };
+        return { text: "stopped", tone: "muted" };
     }
     if (silentMs != null) {
         return { text: `quiet ${Math.floor(silentMs / MS_PER_MINUTE)}m`, tone: "warning" };
     }
-    if (standingBy) {
-        return { text: "standing by", tone: "accent" };
-    }
-    return { text: STATE_LABEL[agent.state], tone: agent.state };
+    return STANDING_WORDS[standing];
+}
+
+/** Pure: the word an agent is listed under in a picker: its standing, or done once its quick run is. */
+export function standingLabel(agent: Pick<AgentVM, "state" | "runDone">, standing: AgentStanding): string {
+    return agentRunDone(agent, standing === "watching") ? DONE.text : STANDING_WORDS[standing].text;
 }

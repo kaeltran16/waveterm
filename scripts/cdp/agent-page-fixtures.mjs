@@ -89,6 +89,16 @@ export const focusAgent = (h, id) =>
         return true;`
     );
 
+// A fixture session idle when it is first seen starts on the Cockpit's Idle line, where it reads idle; off it, it reads
+// your turn, or watching while its own work runs.
+export const offIdleLine = (h, ids) =>
+    agentPage(
+        h,
+        `const { undismissSession } = await mod("app/view/agents/cockpitsessionstore.ts");
+        for (const id of ${JSON.stringify(ids)}) undismissSession(id);
+        return true;`
+    );
+
 // the Settings default view for claude agents (Rendered unless set). A scenario built on the terminal pins it to
 // "terminal" in arrange and calls restoreDefaultView in teardown; the first pin keeps the user's stored value. It is
 // kept in sessionStorage, which outlives a reload between pin and restore: a value kept on window did not, and the

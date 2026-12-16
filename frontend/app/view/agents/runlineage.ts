@@ -64,6 +64,8 @@ export interface Lineage {
     judges?: Record<string, JudgeLink>; // by the judge's run id
     // by agent id: the initiative, by bare oid, whose conductor started the quick run a plain agent works
     conducted?: Record<string, string>;
+    // the ids of `runs` still merging back, or held from it: each keeps a row with none of its tabs in the roster
+    landing?: string[];
 }
 
 // a /judge's session and the agent it judges, which its run names by that agent's Claude session
@@ -147,6 +149,7 @@ export interface LineageReads {
     digests: Record<string, DagStatusDigest>;
     channelPath(id: string): string | undefined; // the project path of a channel
     projects: Record<string, { path?: string }>;
+    landing?: string[]; // the ids of the orchestrator runs whose land is pending or held
 }
 
 // dagTaskRoleOf places a run from a dag already in view: a lead's dag names each task's current run and reviewer.
@@ -202,11 +205,19 @@ export function lineageOf(
             conducted[a.id] = a.run.conductoreffort;
         }
     }
+    const landing = (reads.landing ?? []).filter((id) => reads.run(id) != null);
+    for (const id of landing) {
+        const run = reads.run(id);
+        const project = runProject(run, reads.channelPath(run.channeloid), reads.projects);
+        const dag = run.dagoref ? reads.dag(run.dagoref) : undefined;
+        runs[id] ??= runInfoOf(id, run, dag, reads.digests[id], project);
+    }
     return {
         roles: { ...roles, ...endedRoles(runs), ...finalStageRoles(runs) },
         runs,
         judges: judgesOf(agents, reads),
         conducted,
+        landing,
     };
 }
 
@@ -571,6 +582,12 @@ export function leadDisplayName(
     return run?.planTitled || run?.dag != null ? run.title : agent.name;
 }
 
+// agentTitle is what an agent is called where it stands alone, as in the message box: a lead by its run.
+export function agentTitle(lineage: Lineage, agent: Pick<AgentVM, "id" | "name">): string {
+    const role = lineage.roles[agent.id];
+    return role?.kind === "lead" ? leadDisplayName(agent, lineage.runs[role.runId]) : agent.name;
+}
+
 const MERGE_HOLD_REASON: Record<string, string> = {
     verifying: "Verify",
     "verify-failed": "failed Verify",
@@ -625,7 +642,7 @@ export interface WorkerLine {
     taskId: string;
     age: string;
     ask?: WorkerAsk;
-    // a finished task's outcome ("landed" / "done")
+    // a finished task's outcome ("merged" / "done")
     outcome?: string;
     // a task that has not started: the dependencies it still waits on (empty = just queued)
     waits?: string[];
@@ -739,30 +756,19 @@ export function runFinished(run: Pick<RunInfo, "dag" | "status">): boolean {
     return status === "done" || status === "cancelled";
 }
 
+// planMerges reports a plan whose tasks merge, so a done one is settled only once it has.
+export function planMerges(dag: TaskGroup | undefined): boolean {
+    return dag?.mergerequired === true || (dag?.tasks ?? []).some((t) => t.merged);
+}
+
 // runProgress counts a run's settled tasks out of every task in the plan: merged ones, or done ones where the plan
 // merges nothing, and those the user skipped.
 export function runProgress(dag: TaskGroup | undefined): { done: number; skipped: number; total: number } {
     const tasks = dag?.tasks ?? [];
-    const merges = dag?.mergerequired || tasks.some((t) => t.merged);
+    const merges = planMerges(dag);
     const skipped = tasks.filter((t) => t.state === "skipped").length;
     const built = tasks.filter((t) => t.state !== "skipped" && (merges ? t.merged : t.state === "done")).length;
     return { done: built + skipped, skipped, total: tasks.length };
-}
-
-// leadStandingBy reports a lead sitting at its prompt while its run's plan executes: between wakes it only waits
-// for the engine. An asking lead waits on you, not the engine.
-export function leadStandingBy(
-    agent: Pick<AgentVM, "atPrompt"> & Partial<Pick<AgentVM, "state">>,
-    run: RunInfo
-): boolean {
-    const status = run.dag?.status;
-    return (
-        agent.atPrompt === true &&
-        agent.state !== "asking" &&
-        run.dag != null &&
-        status !== "done" &&
-        status !== "cancelled"
-    );
 }
 
 // states in which the engine has a session or command at work: tasks.state, planreview.state, final.state

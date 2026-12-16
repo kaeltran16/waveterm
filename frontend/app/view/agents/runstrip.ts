@@ -38,7 +38,7 @@ export function taskStrip(dag: TaskGroup | undefined, digest: DagStatusDigest | 
 export function taskStripLabel(dag: TaskGroup | undefined, digest: DagStatusDigest | undefined): string {
     const { done, total } = runProgress(dag);
     const asking = runSegments(dag, digest).filter((s) => s === "asking").length;
-    return `${done} of ${total} tasks done${asking > 0 ? `, ${asking} asking you` : ""}`;
+    return `${done}/${total} tasks${asking > 0 ? `, ${asking} asking you` : ""}`;
 }
 
 // the final stage's fill by tone, from the task fills so a slot and a segment cannot disagree about a color

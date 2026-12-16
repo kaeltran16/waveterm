@@ -52,20 +52,29 @@ import { stoppedView } from "./agentstateview";
 import {
     doneFoldLabel,
     rowFocusKey,
+    runRowLine,
     stageRowAge,
     stageSubline,
     stageVerdictText,
     treeAgentCount,
     withJobRows,
     workerRowTone,
+    type RunRowLine,
     type StageOutcome,
 } from "./agenttreemodel";
-import { treeLine, type BrainstormFile, type BrainstormWait, type BuilderCheckRecord } from "./brainstormmodel";
+import {
+    brainstormAsks,
+    treeLine,
+    type BrainstormFile,
+    type BrainstormWait,
+    type BuilderCheckRecord,
+} from "./brainstormmodel";
 import { runStepView, runTreeText } from "./brainstormrunmodel";
 import { brainstormAtom, brainstormWaitOf, shownBrainstormFile } from "./brainstormstore";
 import { isUnseen } from "./canvasmodel";
 import { canvasStateAtom } from "./canvasstore";
 import { nextSnap, type AgentSnap } from "./cockpitevents";
+import { needsYouAtomFor, runWaitAtom } from "./cockpitsessionstore";
 import { CommitTick, useCommitMark } from "./committick";
 import { conductorFoldLabel, ConductorLine, ConductorWord } from "./conductorrow";
 import { conductorRow } from "./conductorrowmodel";
@@ -89,7 +98,6 @@ import {
     leadAgentOf,
     leadDisplayName,
     runAgentsOf,
-    runProgress,
     stageLabel,
     taskElapsed,
     taskStateLabel,
@@ -109,12 +117,11 @@ import {
     useRunDigests,
     useRunInfo,
 } from "./runlineagestore";
-import { dagProgressLabel, finishedRunLabel, runComplete, runStatusView } from "./runmodel";
 import { openRunBeside, openRunDag } from "./runrailsections";
 import { openBeside } from "./workspacestore";
 import type { StoppedAgent } from "./runstopped";
 import { RunWayBack } from "./runwayback";
-import { useOwnRun, type OwnRun } from "./sessionfacts";
+import { useOwnRun, useStanding, type OwnRun } from "./sessionfacts";
 import { FINAL_FILL, finalSlot, SEG_FILL, taskStrip, treeStripLabel } from "./runstrip";
 import {
     getSubagentExpandAtom,
@@ -145,6 +152,7 @@ import {
     shellTasksByIdAtom,
 } from "./shelltasksstore";
 import { StatusDot } from "./statusdot";
+import { taskEndWord } from "./statuswords";
 import { focusSubagentAtom, openSubagent, subagentsByIdAtom } from "./subagentsstore";
 
 const SUB_COLOR: Record<SubagentState, string> = {
@@ -485,56 +493,50 @@ function TaskStripBar({ run }: { run: RunInfo }) {
     );
 }
 
-function RunCompleteLabel({ run }: { run: RunInfo }) {
-    return (
-        <span className="flex min-w-0 items-center gap-[5px] text-success">
-            <Check size={11} aria-hidden className="flex-none" />
-            <span className="truncate">{finishedRunLabel(run)}</span>
-        </span>
-    );
-}
+const RUN_LINE_INK: Record<RunRowLine["tone"], string> = {
+    muted: "text-muted",
+    warning: "text-warning",
+    error: "text-error",
+    success: "text-success",
+};
 
-// RunSubline is a run row's second line: a chip folding its workers away, and how far the plan is.
+// RunSubline is a run row's second line: a chip folding its workers away, then the run's word and how far its plan is.
 function RunSubline({ run, open, live, leadless }: { run: RunInfo; open: boolean; live: number; leadless?: boolean }) {
-    if (run.dag == null) {
-        // no dag means the lead judged the goal bounded and never submitted a plan, not that a plan is
-        // still on its way — so the run's own status is the only truth here. Hardcoding "planning" left
-        // a finished bounded run's lead row reading planning for good, the same misreading of an absent
-        // dag the engine had in ShouldCloseOrchestratorLead.
-        return (
-            <div className="mt-[3px] flex min-w-0 font-mono text-[10.5px]">
-                {runComplete(run) ? (
-                    <RunCompleteLabel run={run} />
-                ) : (
-                    <span className="truncate text-muted">
-                        {runStatusView(run.status ?? "planning", run.land).label}
-                    </span>
-                )}
-            </div>
-        );
-    }
-    const { done, total } = runProgress(run.dag);
-    // not "N done": the done fold under the run says that, and this chip folds the whole run. "live", not "workers":
-    // a task past its worker (failed, verifying) keeps its row with no session
-    const chip = live > 0 || done === 0 ? `${live} live` : `${total} tasks`;
-    const progress = dagProgressLabel(run, leadless ?? false);
+    const wait = useAtomValue(runWaitAtom(run.runId));
+    const line = runRowLine(run, { live, leadless: leadless ?? false, owner: wait?.owner ?? null });
     return (
         <>
             <div className="mt-[3px] flex min-w-0 items-center gap-[6px] font-mono text-[10.5px]">
-                <FoldChip
-                    label={chip}
-                    open={open}
-                    onToggle={() => toggleRunCollapsed(run.runId)}
-                    ariaShow="Show workers"
-                    ariaHide="Hide workers"
-                />
-                {runComplete(run) ? (
-                    <RunCompleteLabel run={run} />
-                ) : (
-                    <span className="truncate text-muted">{progress}</span>
-                )}
+                {line.chip != null ? (
+                    <FoldChip
+                        label={line.chip}
+                        open={open}
+                        onToggle={() => toggleRunCollapsed(run.runId)}
+                        ariaShow="Show workers"
+                        ariaHide="Hide workers"
+                    />
+                ) : null}
+                {line.text ? (
+                    <span
+                        data-tree-run-line
+                        title={line.title}
+                        className={cn(
+                            "flex min-w-0 items-center gap-[5px] transition-colors duration-[140ms]",
+                            RUN_LINE_INK[line.tone]
+                        )}
+                    >
+                        {line.tone === "success" ? <Check size={11} aria-hidden className="flex-none" /> : null}
+                        {/* one line high and wrapping, so a part with no room leaves whole instead of as "1/3 t…" */}
+                        <span className="flex h-[1lh] min-w-0 flex-wrap overflow-hidden whitespace-pre">
+                            <span className="max-w-full truncate">{line.text}</span>
+                            {line.rest.map((part) => (
+                                <span key={part}>{part}</span>
+                            ))}
+                        </span>
+                    </span>
+                ) : null}
             </div>
-            <TaskStripBar run={run} />
+            {run.dag != null ? <TaskStripBar run={run} /> : null}
         </>
     );
 }
@@ -711,24 +713,27 @@ function ParentRow({
     const review = asking ? parseDocReview(agent.ask) : null;
     const brainstorm = useAtomValue(brainstormAtom(agent.id));
     const brainstormFile = shownBrainstormFile(brainstorm);
-    // the roster overlay already turned a wait the file holds into state "asking"
     const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
-    const brainstormWait = asking ? brainstormWaitOf(brainstorm, agent, autonomy) : null;
+    const brainstormWait = brainstormAsks(useAtomValue(needsYouAtomFor(model)), agent.id)
+        ? brainstormWaitOf(brainstorm, agent, autonomy)
+        : null;
     const tasks = useAtomValue(shellTasksByIdAtom)[agent.id] ?? [];
     const parked = parkedOn(agent, useAtomValue(jobsAtom));
-    const standing = isStandingBy(agent.state, tasks, allSubs);
+    const standing = useStanding(model, agent.id);
+    // its turn has not finished while a shell task or subagent of its own runs
+    const standingBy = isStandingBy(agent.state, tasks, allSubs);
     const cview =
         conductor != null
             ? conductorRow(
                   conductor.effort,
-                  { state: agent.state, acting: agent.state === "working" && !standing },
+                  { standing, acting: agent.state === "working" && !standingBy, asks: asking },
                   conductor.runsLive
               )
             : null;
     // a conductor keeps its mark when it failed to start, toned error as a lead's is
     const mark =
         lead != null
-            ? leadMark(lead.run, agent)
+            ? leadMark(lead.run, agent, standing)
             : cview != null
               ? agent.startError != null
                   ? ({ tone: "error", pulse: false } as const)
@@ -739,8 +744,8 @@ function ParentRow({
     const foldLabel = conductor != null ? conductorFoldLabel(conductor.runs, conductor.agents) : null;
     const ownRun = useOwnRun(model, agent);
     const stopped = ownRun?.stopped ?? null;
-    const commit = useCommitMark(agent.blockId, agent.state === "idle" && !standing);
-    const runDone = agentRunDone(agent, standing);
+    const commit = useCommitMark(agent.blockId, agent.state === "idle" && !standingBy);
+    const runDone = agentRunDone(agent, standingBy);
     // undefined until the user folds: open while a task runs, as the subagent fold defaults
     const [tasksOverride, setTasksOverride] = useState<boolean>();
     const tasksOpen = tasks.length > 0 && (tasksOverride ?? true);
@@ -757,9 +762,9 @@ function ParentRow({
     // nextSnap is idempotent for the same inputs, so advancing it in render is safe
     const readPending = shellReadPending(agent, useAtomValue(shellReadAtByIdAtom)[agent.id]);
     const snapRef = useRef<AgentSnap>(undefined);
-    snapRef.current = nextSnap(snapRef.current, agent.state, standing, readPending);
+    snapRef.current = nextSnap(snapRef.current, agent.state, standingBy, readPending);
     // m4: one-shot settle when this agent is done (working/asking -> idle, or its last shell task ending)
-    const settling = useSettle(agent.state === "idle" && !standing && !snapRef.current.held);
+    const settling = useSettle(agent.state === "idle" && !standingBy && !snapRef.current.held);
 
     const renaming = useAtomValue(renamingRowAtom) === agent.id;
 
@@ -856,14 +861,9 @@ function ParentRow({
                     ) : stopped != null ? (
                         <span data-tree-stopped-dot className="h-[7px] w-[7px] shrink-0 rounded-full bg-error" />
                     ) : runDone || commit ? (
-                        <CommitTick runDone={runDone} commit={commit} />
+                        <CommitTick runDone={runDone} commit={commit} yourTurn={standing === "your-turn"} />
                     ) : (
-                        <StatusDot
-                            state={agent.state}
-                            pulse={agent.state !== "idle"}
-                            standing={standing}
-                            className="!h-[7px] !w-[7px]"
-                        />
+                        <StatusDot state={standing} pulse className="!h-[7px] !w-[7px]" />
                     )}
                 </Slot>
                 <div className="min-w-0 flex-1">
@@ -1043,8 +1043,8 @@ function ParentRow({
     );
 }
 
-// A run with workers in the roster and no lead there: a plan-path run before its first judgment event, or
-// one whose lead session was closed. Its workers nest under it the way they would under a lead. Having no
+// A run with no lead in the roster: a plan-path run before its first judgment event, one whose lead session was closed,
+// or one still landing once every tab of it is. Its workers nest under it the way they would under a lead. Having no
 // session of its own to focus, a click folds its workers: it sits where its lead did, and a click that left the
 // surface read as the close gone wrong. Opening the run and closing the tabs left under its folds are its menu.
 function RunRow({
@@ -1066,6 +1066,15 @@ function RunRow({
             globalStore.get(model.agentsAtom),
             run.runId
         ).map((a) => a.id);
+        const closes: ContextMenuItem[] = [
+            { type: "separator" },
+            {
+                label: "Close run",
+                icon: <X size={15} />,
+                danger: true,
+                click: () => confirmCloseRun(run, tabIds),
+            },
+        ];
         const items: ContextMenuItem[] = [
             {
                 label: "Open run",
@@ -1078,18 +1087,14 @@ function RunRow({
                     );
                 },
             },
-            { type: "separator" },
-            {
-                label: "Close run",
-                icon: <X size={15} />,
-                danger: true,
-                click: () => confirmCloseRun(run, tabIds),
-            },
+            // a landing run outlives its tabs, and closing a run is closing those
+            ...(tabIds.length > 0 ? closes : []),
         ];
         ContextMenuModel.getInstance().showContextMenu(items, e);
     };
     return (
         <div
+            data-tree-run={run.runId}
             onClick={() => toggleRunCollapsed(run.runId)}
             onContextMenu={onContextMenu}
             style={{ paddingLeft: levelPad(depth) }}
@@ -1142,6 +1147,7 @@ function WorkerRow({
     const level = (nested ? 2 : 1) + depth;
     const focusId = useAtomValue(model.focusIdAtom);
     const now = useAtomValue(model.nowAtom);
+    const standing = useStanding(model, agent?.id);
     // the task's state and question belong to its worker's row, not to the tabs nested under it
     const done = !nested && task.state === "done" && gate == null;
     const tone = nested ? undefined : workerRowTone(task);
@@ -1154,7 +1160,7 @@ function WorkerRow({
         // a question's age is how long it has waited; otherwise the worker's own elapsed time, not its last activity
         age: !nested && !ask ? taskElapsed(task, now) : agent ? formatAgeShort(displayAgeMs(agent, now)) : "",
         ask,
-        outcome: done ? (task.merged ? "landed" : "done") : undefined,
+        outcome: done ? taskEndWord(task).text : undefined,
         waits,
         state: nested ? undefined : (gate ?? taskStateLabel(task, now)),
     });
@@ -1208,7 +1214,7 @@ function WorkerRow({
             <Guides depth={level} />
             <Slot>
                 {done ? (
-                    // a check, not a dot: dots mean a live session, so a landed worker must not read as one
+                    // a check, not a dot: dots mean a live session, so a merged task's worker must not read as one
                     <Check size={11} aria-hidden className="text-success" />
                 ) : tone != null ? (
                     <span
@@ -1224,7 +1230,7 @@ function WorkerRow({
                 ) : agent == null ? (
                     <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-muted" />
                 ) : (
-                    <StatusDot state={agent.state} pulse={agent.state !== "idle"} className="!h-[7px] !w-[7px]" />
+                    <StatusDot state={standing} pulse className="!h-[7px] !w-[7px]" />
                 )}
             </Slot>
             <div className="min-w-0 flex-1">
@@ -1269,7 +1275,7 @@ function WorkerRow({
 }
 
 // A session the engine started to judge the whole run, under the run like a task's worker and named by its stage.
-// a finished stage's dot, by verdict. passed draws a check instead, like a landed worker
+// a finished stage's dot, by verdict. passed draws a check instead, like a merged task's worker
 const STAGE_OUTCOME_DOT: Record<Exclude<StageOutcome, "passed">, string> = {
     unverified: "bg-warning",
     failed: "bg-error",
@@ -1307,6 +1313,7 @@ function StageRow({
 }) {
     const focusId = useAtomValue(model.focusIdAtom);
     const now = useAtomValue(model.nowAtom);
+    const standing = useStanding(model, agent.id);
     const selected = focusId === agent.id;
     const select = () => {
         globalStore.set(model.focusIdAtom, agent.id);
@@ -1338,7 +1345,7 @@ function StageRow({
                 ) : outcome ? (
                     <span className={cn("h-[7px] w-[7px] shrink-0 rounded-full", STAGE_OUTCOME_DOT[outcome])} />
                 ) : (
-                    <StatusDot state={agent.state} pulse={agent.state !== "idle"} className="!h-[7px] !w-[7px]" />
+                    <StatusDot state={standing} pulse className="!h-[7px] !w-[7px]" />
                 )}
             </Slot>
             <div className="min-w-0 flex-1">
@@ -1626,6 +1633,7 @@ function EmptyAgents({ model }: { model: AgentsViewModel }) {
 
 // a job's row key, the same wherever its row moves, so the move animates instead of remounting
 const jobRowKey = (job: Job) => `job-${job.oid}`;
+const runRowKey = (runId: string) => `run-${runId}`;
 const JOB_MOVE = { layout: morphTransition };
 
 // memo: a surface switch re-renders AgentSurface in the same commit that flips it to display:none, and a
@@ -1664,7 +1672,8 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
 
     // no-cascade guard (single constant key — the surface has one roster): mounting or switching to the
     // surface seeds silently, so only agents/terminals that arrive after mount fade in. See motiontokens.ts.
-    const rowIds = [...agents.map((a) => a.id), ...terminals.map((t) => t.id), ...jobs.map(jobRowKey)];
+    const runIds = rows.flatMap((r) => (r.kind === "run" ? [runRowKey(r.run.runId)] : []));
+    const rowIds = [...agents.map((a) => a.id), ...terminals.map((t) => t.id), ...jobs.map(jobRowKey), ...runIds];
     const entranceRef = useRef(initialEntranceState());
     const { animate: entranceIds } = computeEntrances(entranceRef.current, "agents", rowIds);
     const idsKey = rowIds.join(",");
@@ -1772,7 +1781,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                 );
                                 break;
                             case "run":
-                                key = `run-${r.run.runId}`;
+                                key = runRowKey(r.run.runId);
                                 body = <RunRow model={model} run={r.run} open={r.open} live={r.live} depth={r.depth} />;
                                 break;
                             case "worker":
@@ -1824,7 +1833,19 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                 key = `done-${r.run.runId}`;
                                 body = (
                                     <FoldRow
-                                        glyph={<Check size={11} aria-hidden className="text-success" />}
+                                        glyph={
+                                            r.failedReviews > 0 ? (
+                                                <span
+                                                    data-fold-failed
+                                                    className={cn(
+                                                        "h-[7px] w-[7px] shrink-0 rounded-full",
+                                                        STAGE_OUTCOME_DOT.failed
+                                                    )}
+                                                />
+                                            ) : (
+                                                <Check size={11} aria-hidden className="text-success" />
+                                            )
+                                        }
                                         label={doneFoldLabel(r)}
                                         open={r.open}
                                         onToggle={() => toggleRunDoneOpen(r.run.runId, r.open, r.count)}

@@ -23,7 +23,7 @@ import {
     userText,
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
-import { arrangeHeldRun, heldStandIn, polishWaitFor, seedHeldRun, teardownHeldRuns } from "./scenarios-shared.mjs";
+import { arrangeHeldRun, fstWriteRun, heldStandIn, polishWaitFor, seedHeldRun, teardownHeldRuns } from "./scenarios-shared.mjs";
 
 const NAME = "agent-workers";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -136,15 +136,20 @@ const DEAD_TASKS = [
     { id: "t-3", label: "port the retry loop" },
 ];
 
+// as the engine labels a task's reviewer tab
+const REVIEWER = "review t-3";
+
 async function arrangeDeadWorkers(h, ctx) {
     const run = await arrangeHeldRun(h, ctx, { key: "dead-workers", title: "verify dead task workers", tasks: DEAD_TASKS });
     const c = {};
-    for (const name of ["t-1", "t-2", "t-3 first", "t-3 second"]) c[name] = await heldStandIn(h, run, name);
+    for (const name of ["t-1", "t-2", "t-3 first", "t-3 second", "t-3 review"]) c[name] = await heldStandIn(h, run, name);
+    // as the engine starts a task's reviewer (pkg/orchestrate/review.go)
+    await fstWriteRun(h, c["t-3 review"], (r) => ({ ...r, review: true }));
     const failed = { state: "failed", lastfailurekind: "worker-exit-unreported", attempts: 1 };
     await seedHeldRun(h, run, {
         "t-1": { ...failed, runid: c["t-1"] },
         "t-2": { ...failed, runid: c["t-2"] },
-        "t-3": { state: "running", runid: c["t-3 second"] },
+        "t-3": { state: "reviewing", runid: c["t-3 second"], reviewrunid: c["t-3 review"] },
     });
     const script = join(ctx.dir, "dead-worker.cjs");
     writeFileSync(script, DEAD_WORKER_JS);
@@ -156,6 +161,7 @@ async function arrangeDeadWorkers(h, ctx) {
     const killed = await deadTab("killed worker", "t-1");
     const replaced = await deadTab("replaced worker", "t-3");
     const lead = await makeTab(h, ctx, { label: "dead workers lead", blockMeta: { view: "term", controller: null } });
+    const reviewer = await makeTab(h, ctx, { label: REVIEWER, blockMeta: { view: "term", controller: null } });
     const agent = (made, name, runId) => ({
         id: made.tabId,
         blockId: made.blockId,
@@ -173,6 +179,7 @@ async function arrangeDeadWorkers(h, ctx) {
         killedId: killed.tabId,
         replacedId: replaced.tabId,
         leadId: lead.tabId,
+        reviewerId: reviewer.tabId,
         endedId: `ended:${run.runId}:t-2`,
         endedRunId: c["t-2"],
         endedPath: writeTranscript(ctx.dir, "killed-worker", [
@@ -184,6 +191,7 @@ async function arrangeDeadWorkers(h, ctx) {
         agent(lead, "dead workers lead", run.runId),
         agent(killed, DEAD_TASKS[0].label, c["t-1"]),
         agent(replaced, DEAD_TASKS[2].label, c["t-3 first"]),
+        agent(reviewer, REVIEWER, c["t-3 review"]),
     ];
 }
 
@@ -231,7 +239,7 @@ const FAILED_ACTIONS = ["Retry", "Skip", "Escalate…"];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 async function deadWorkerSteps(h, ctx, rec) {
-    const { run, killedId, replacedId, leadId, endedId, endedRunId, endedPath } = ctx.dead;
+    const { run, killedId, replacedId, leadId, reviewerId, endedId, endedRunId, endedPath } = ctx.dead;
     const sent = (taskid, action, extra = {}) => ({ channelid: run.channelId, runid: run.runId, taskid, action, ...extra });
     await setRoster(h, ctx.deadRoster);
     await agentPage(
@@ -241,6 +249,41 @@ async function deadWorkerSteps(h, ctx, rec) {
         return true;`
     );
     await answerActions(h, null);
+
+    // the page an agent's header heads: its name, and its pill and dot with the color each reads as
+    const headed = `(() => {
+        const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+        const hd = document.querySelector("[data-agent-header]");
+        const error = ${colorOf("var(--color-error)")};
+        const pill = hd?.querySelector("[data-agent-state-pill]");
+        return {
+            name: flat(hd?.querySelector("[data-agent-title-row] > span")),
+            pill: flat(pill),
+            pillError: pill != null && getComputedStyle(pill).color === error,
+            dotError: hd?.firstElementChild != null && getComputedStyle(hd.firstElementChild).backgroundColor === error,
+            startError: hd?.querySelector("[data-agent-start-error]") != null,
+            box: document.querySelector("[data-rendered-composer] textarea")?.placeholder ?? null,
+        };
+    })()`;
+    await focusAgent(h, endedId);
+    await polishWaitFor(h, `(${headed}).pill === "failed"`, LOAD_WAIT_MS);
+    await agentPage(h, `await nap(400); return true;`); // the pill's color fades over 140ms
+    const failedWorker = await h.ev(headed);
+    await h.shot(SHOT(10, "failed-ended"));
+    rec(
+        "10. a failed task's ended worker: its pill reads failed and its dot is red, with no start error under its name",
+        failedWorker.pill === "failed" && failedWorker.pillError && failedWorker.dotError && !failedWorker.startError,
+        JSON.stringify(failedWorker)
+    );
+    await focusAgent(h, reviewerId);
+    await polishWaitFor(h, `(${headed}).name.startsWith("Review of") && (${headed}).box != null`, LOAD_WAIT_MS);
+    const reviewer = await h.ev(headed);
+    await h.shot(SHOT(11, "reviewer"));
+    rec(
+        "11. a task's reviewer: its page is headed as the task's review, and its message box names the session",
+        reviewer.name === `Review of t-3 · ${DEAD_TASKS[2].label}` && reviewer.box?.includes(REVIEWER),
+        JSON.stringify(reviewer)
+    );
 
     await focusAgent(h, killedId);
     await polishWaitFor(h, `(${deadPage}).phase === "exited" && (${deadPage}).after !== ""`, LOAD_WAIT_MS);

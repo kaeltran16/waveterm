@@ -239,7 +239,7 @@ async function liveRunAgentSteps(h, ctx) {
     // F11: the run line counts what it shows; the done fold lists what was skipped
     const tree = await lookEval(h, `
         const text = flat(${LIVE_TREE});
-        return { live: (text.match(/\\d+ live/) ?? [null])[0], workers: /\\d+ workers?\\b/.test(text), fold: /1 landed · 1 skipped/.test(text) };`);
+        return { live: (text.match(/\\d+ live/) ?? [null])[0], workers: /\\d+ workers?\\b/.test(text), fold: /1 merged · 1 skipped/.test(text) };`);
     rec("L1. the run line says what is live, and the done fold names the skipped task (F11)", tree.live != null && !tree.workers && tree.fold, tree);
 
     // F12, F13: the lanes and the next step read in words
@@ -302,7 +302,7 @@ async function liveRunAgentSteps(h, ctx) {
     // F14: a failed Final reads failed, not verifying, on the tree and the rail
     const failedC = await liveFocus(h, LIVE_IDS.leadC, `/Final failed/.test(flat(${LIVE_RAIL}))`);
     const cText = await lookEval(h, `
-        return { tree: /3\\/3 · final failed/.test(flat(${LIVE_TREE})), railVerifying: /\\bVerifying\\b/.test(flat(${LIVE_RAIL})) };`);
+        return { tree: [...(${LIVE_TREE}?.querySelectorAll("[data-tree-run-line]") ?? [])].some((l) => /^final failed/.test(flat(l))), railVerifying: /\\bVerifying\\b/.test(flat(${LIVE_RAIL})) };`);
     await h.shot("cdp-shots/agent-tree-rail-live-final-failed.png");
     rec("L6. a run whose Final failed reads Final failed on its row and rail, not Verifying (F14)", failedC === true && cText.tree && !cText.railVerifying, { failedC, ...cText });
 
@@ -312,7 +312,7 @@ async function liveRunAgentSteps(h, ctx) {
         const line = document.body.innerText.split("\\n").find((l) => /session ended/.test(l)) ?? "";
         return { line };`);
     const branch = `wave/${A.runId.slice(0, 8)}`;
-    rec("L7. a landed task's ended worker names the run's landing branch, not main (F15)", ended === true && banner.line.includes(`landed on ${branch}`), { ended, ...banner, branch });
+    rec("L7. a merged task's ended worker names the run's landing branch, not main (F15)", ended === true && banner.line.includes(`merged into ${branch}`), { ended, ...banner, branch });
 
     // F20: the Final stage's own row has the workspace pane's Final tab, not the rail; its pane fits at 1000x700
     const stage = await liveFocus(h, `final:${C.runId}`, `!!document.querySelector("[data-final-pane]") && !!document.querySelector("[data-workspace-final]")`);
@@ -445,7 +445,7 @@ async function planReviewRoundsStep(h, D) {
                 rows: rows().map((r) => lines(r).map(flat)),
                 // a second line wider than its box is clipped, so its round would not be seen; a long title may clip
                 clipped: rows().filter((r) => { const sub = lines(r)[1]; return !sub || sub.scrollWidth > sub.clientWidth + 1; }).length,
-                fold: [...(${LIVE_TREE}?.querySelectorAll("div.cursor-pointer") ?? [])].map(flat).find((t) => /^2 landed · \\d+ plan reviews?$/.test(t)) ?? null,
+                fold: [...(${LIVE_TREE}?.querySelectorAll("div.cursor-pointer") ?? [])].map(flat).find((t) => /^2 merged · \\d+ plan reviews?$/.test(t)) ?? null,
             };`));
         // the shot is of the two rounds, so it is taken before the restore
         await h.shot("cdp-shots/agent-tree-rail-p14b-rounds.png");
@@ -512,7 +512,7 @@ async function landedRunSteps(h, ctx) {
             dot: dot ? getComputedStyle(dot).backgroundColor : null,
             muted: getComputedStyle(document.documentElement).getPropertyValue("--color-muted").trim(),
             // the fold row's label is its own text; flat() of the whole tree runs it into the next row's title
-            fold: [...(${LIVE_TREE}?.querySelectorAll("div.cursor-pointer") ?? [])].map(flat).find((t) => /^2 landed · 1 plan review$/.test(t)) ?? null,
+            fold: [...(${LIVE_TREE}?.querySelectorAll("div.cursor-pointer") ?? [])].map(flat).find((t) => /^2 merged · 1 plan review$/.test(t)) ?? null,
         };`);
     const mutedRgb = (hex) => (/^#[0-9a-f]{6}$/i.test(hex ?? "") ? `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})` : hex);
     await h.shot("cdp-shots/agent-tree-rail-p14-accepted.png");
@@ -531,7 +531,7 @@ async function landedRunSteps(h, ctx) {
             rounds.clipped === 0 &&
             rounds.settled === true &&
             rounds.overlaps.length === 0 &&
-            rounds.fold === "2 landed · 3 plan reviews" &&
+            rounds.fold === "2 merged · 3 plan reviews" &&
             rounds.restored === true,
         rounds
     );
@@ -752,7 +752,7 @@ async function treeGateToneSteps(h, ctx) {
         // the row slides out of the fold: let it land before reading where it sits
         await nap(1200);
         const row = treeRow(label);
-        const fold = [...(${LIVE_TREE}?.querySelectorAll("div.cursor-pointer") ?? [])].find((d) => /^(\\d+ landed · )?\\d+ skipped$/.test(flat(d)));
+        const fold = [...(${LIVE_TREE}?.querySelectorAll("div.cursor-pointer") ?? [])].find((d) => /^(\\d+ merged · )?\\d+ skipped$/.test(flat(d)));
         const laneName = [...(${LIVE_RAIL}?.querySelectorAll("div") ?? [])].find((d) => d.textContent.trim() === ${JSON.stringify(`${GATE_TIP} · ${taskLabel(GATE_TIP)}`)} && d.children.length === 0);
         const laneText = laneName?.closest(".grid")?.querySelector("[data-lane-text]");
         const dot = dotOf(row);
@@ -976,7 +976,7 @@ export const agentTreeRail = {
                 strip: lead?.querySelector("[role=img]")?.getAttribute("aria-label") ?? null,
                 workersChip: lead?.querySelector('button[aria-label="Hide workers"]')?.textContent.trim() ?? null,
                 progress: (() => {
-                    const s = lead?.querySelector("span.truncate.text-muted");
+                    const s = lead?.querySelector("[data-tree-run-line] .truncate");
                     return s ? { text: s.textContent.trim(), clipped: s.scrollWidth > s.clientWidth } : null;
                 })(),
                 worker: !!worker,
@@ -986,10 +986,10 @@ export const agentTreeRail = {
             };
         })()`);
         rec(
-            "7. the lead's run line carries its workers chip, unclipped progress and the task strip",
+            "7. the lead's run line carries its chip, the plan's tasks before any worker is at work, its word unclipped and the task strip",
             nested != null &&
-                /^\d+ of 3 tasks done/.test(nested.strip ?? "") &&
-                / live$/.test(nested.workersChip ?? "") &&
+                /^\d+\/3 tasks/.test(nested.strip ?? "") &&
+                nested.workersChip === "0/3 tasks" &&
                 nested.progress != null &&
                 !nested.progress.clipped,
             JSON.stringify(nested)

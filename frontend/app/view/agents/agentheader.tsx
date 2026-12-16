@@ -11,12 +11,13 @@ import { Segmented } from "@/app/element/segmented";
 import { TickNumber } from "@/app/element/ticknumber";
 import { ContextMenuModel } from "@/app/store/contextmenu";
 import { globalStore } from "@/app/store/jotaiStore";
+import * as WOS from "@/app/store/wos";
 import { effortDetailAtom, loadEffortDetail } from "@/app/view/jarvis/effortstore";
 import { initiativeLinkText } from "@/app/view/jarvis/initiativework";
 import { openOrPeek } from "@/app/view/jarvis/openref";
 import { formatChordString } from "@/util/keysym";
 import { cn, fireAndForget } from "@/util/util";
-import { useAtomValue } from "jotai";
+import { atom, useAtomValue } from "jotai";
 import {
     ChevronLeft,
     CircleStop,
@@ -32,19 +33,18 @@ import {
 import { motion } from "motion/react";
 import { Fragment, useEffect, useRef } from "react";
 import { confirmCloseSession } from "./agentactions";
-import { getLastOutputAtom } from "./agentcontrollerstore";
-import { hungSilenceMs } from "./agenthung";
 import { showPane, usePaneShown } from "./agentpanes";
 import { contextLevel, contextTokens } from "./agentrailmodel";
 import type { AgentsViewModel } from "./agents";
-import { agentStateView, STATE_TONE_COLOR } from "./agentstateview";
-import { agentRunDone, type AgentVM } from "./agentsviewmodel";
-import { brainstormAtom, brainstormWaitOf } from "./brainstormstore";
+import { STATE_TONE_COLOR } from "./agentstateview";
+import type { AgentVM } from "./agentsviewmodel";
+import { brainstormAsks } from "./brainstormmodel";
+import { brainstormAtom } from "./brainstormstore";
 import { isUnseen } from "./canvasmodel";
 import { canvasStateAtom } from "./canvasstore";
 import { nextSnap, type AgentSnap } from "./cockpitevents";
+import { needsYouAtomFor } from "./cockpitsessionstore";
 import { CommitTick } from "./committick";
-import { conductorsAtom } from "./conductorstore";
 import { DOC_REVIEW_COPY, docReviewAtom, parseDocReview } from "./docreview";
 import { isFinalStageId } from "./finalstage";
 import { HeaderControls } from "./headercontrols";
@@ -64,12 +64,10 @@ import { agentProject, isEndedWorkerId, leadAgentOf, leadDisplayName } from "./r
 import { RuntimeMark } from "./runtimemark";
 import { runtimeMeta } from "./runtimemeta";
 import { RunWayBack } from "./runwayback";
-import { useOwnRun } from "./sessionfacts";
-import { isStandingBy } from "./shelltasks";
-import { shellReadAtByIdAtom, shellReadPending, shellTasksByIdAtom } from "./shelltasksstore";
+import { useAgentState } from "./sessionfacts";
+import { shellReadAtByIdAtom, shellReadPending } from "./shelltasksstore";
 import { StatusDot } from "./statusdot";
 import { stopAgent } from "./stopsend";
-import { subagentsByIdAtom } from "./subagentsstore";
 import { agentDocsAtom, useAgentDocsRefresh } from "./workspacedocsstore";
 import { openBeside } from "./workspacestore";
 
@@ -84,11 +82,14 @@ const CTX_TEXT: Record<"ok" | "warn" | "hot", string> = {
 export const ICON_BTN =
     "cursor-pointer rounded-[7px] border border-edge-mid bg-surface-raised px-[9px] py-[6px] text-secondary";
 
+const NO_RUN = atom<Run | undefined>(undefined);
+
 // useRunLineage reads what the header says about an agent a run spawned: a lead's run, a worker's task and
 // lead, or a stage session's run and lead.
 function useRunLineage(model: AgentsViewModel, agent: AgentVM) {
     const lineage = useAtomValue(model.lineageAtom);
     const agents = useAtomValue(model.agentsAtom);
+    const ownRun = useAtomValue(agent.runId ? WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", agent.runId)) : NO_RUN);
     const role = lineage.roles[agent.id];
     if (role == null) {
         return null;
@@ -107,6 +108,8 @@ function useRunLineage(model: AgentsViewModel, agent: AgentVM) {
         run,
         task,
         lead,
+        // the session reviews the task rather than works it
+        review: ownRun?.review === true,
     };
 }
 
@@ -210,51 +213,27 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
     const fullscreen = useAtomValue(terminalFullscreenAtom);
     const canvas = useAtomValue(canvasStateAtom(agent.id));
     const brainstorm = useAtomValue(brainstormAtom(agent.id));
-    // the roster overlay already turned a wait the file holds into state "asking"
-    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
-    const brainstormAsking = agent.state === "asking" && brainstormWaitOf(brainstorm, agent, autonomy) != null;
+    const brainstormAsking = brainstormAsks(useAtomValue(needsYouAtomFor(model)), agent.id);
     const lineage = useRunLineage(model, agent);
     const lineageState = useAtomValue(model.lineageAtom);
     const project = agentProject(lineageState, useAtomValue(model.agentsAtom), agent);
     const name =
         lineage?.kind === "worker" && lineage.task
-            ? `${lineage.task.id} · ${lineage.task.label || lineage.task.id}`
+            ? `${lineage.review ? "Review of " : ""}${lineage.task.id} · ${lineage.task.label || lineage.task.id}`
             : lineage?.kind === "lead"
               ? leadDisplayName(agent, lineage.run)
               : agent.name;
     const rt = runtimeMeta(agent.agent);
     const blockId = agent.blockId;
-    // a done task's worker reads as what its task came to, not as an idle session
+    // an ended session reads as what it came to, not as an idle one
     const ended = isEndedWorkerId(agent.id);
     // the final stage's own id is no session: it has no runtime, and its pane says its state
     const stage = isFinalStageId(agent.id);
-    const landed = lineage?.kind === "worker" && lineage.task?.merged;
-    const standingBy = isStandingBy(
-        agent.state,
-        useAtomValue(shellTasksByIdAtom)[agent.id] ?? [],
-        useAtomValue(subagentsByIdAtom)[agent.id] ?? []
-    );
-    // a quick run's worker that completed its run reads as done, not as an idle session
-    const runDone = agentRunDone(agent, standingBy);
-    const silentMs = hungSilenceMs(
-        agent,
-        useAtomValue(getLastOutputAtom(agent.blockId ?? "")),
-        useAtomValue(model.structuralNowAtom)
-    );
-    const ownRun = useOwnRun(model, agent);
+    const { view: stateView, standing, standingBy, runDone, ownRun } = useAgentState(model, agent);
     const stopped = ownRun?.stopped ?? null;
-    const stateView = agentStateView({
-        agent,
-        ended,
-        landed: landed === true,
-        runDone,
-        standingBy,
-        silentMs,
-        runStopped: stopped,
-    });
-    // a controller that refused to start reads as failed, never as still booting
+    // a controller that refused to start, never read as still booting, or an ended worker whose task failed
     const failed = stateView?.tone === "error";
-    const stateColor = stateView ? STATE_TONE_COLOR[stateView.tone] : STATE_TONE_COLOR.idle;
+    const stateColor = STATE_TONE_COLOR[stateView?.tone ?? "muted"];
     const review = parseDocReview(agent.ask);
     const reviewOpen = useAtomValue(docReviewAtom) != null;
     const viewMode = effectiveViewMode(useAtomValue(viewModeAtom(agent.id)), useAtomValue(pickerFlipAtom(agent.id)));
@@ -414,12 +393,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
             ) : runDone ? (
                 <CommitTick runDone />
             ) : (
-                <StatusDot
-                    state={agent.state}
-                    pulse={agent.state !== "idle"}
-                    standing={standingBy}
-                    className="!h-[9px] !w-[9px]"
-                />
+                <StatusDot state={standing} pulse className="!h-[9px] !w-[9px]" />
             )}
             <div className="min-w-0 flex-1 overflow-hidden">
                 <div data-agent-title-row className="flex flex-wrap items-center gap-x-[9px] gap-y-[3px]">
@@ -485,7 +459,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                         </span>
                     ) : null}
                 </div>
-                {failed ? (
+                {failed && agent.startError != null ? (
                     <div data-agent-start-error className="mt-[2px] font-mono text-[11px] font-medium text-error">
                         {agent.startError}
                     </div>

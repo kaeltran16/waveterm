@@ -15,6 +15,7 @@ import {
     approveBlocker,
     asksUser,
     bodyBeyondGist,
+    brainstormAsks,
     brainstormAttention,
     brainstormCounts,
     brainstormFilePath,
@@ -2183,6 +2184,23 @@ describe("runPrefill", () => {
         expect(
             runPrefill(file({ parts: [part("a", "yours", { boards: ["Page.dc.html"] })] }), base).prototype
         ).toBeUndefined();
+    });
+});
+
+describe("brainstormAsks", () => {
+    const item = (kind: string, key: string) => ({ kind, key }) as AttentionItem;
+    const list = [
+        item("agent-permission", "permission:block:b1"),
+        item("brainstorm", "brainstorm:t2:3"),
+        item("brainstorm", "brainstorm:t22:1"),
+    ];
+    // an agent has one item, so one stopped at a permission prompt is not asking in its brainstorm, whatever its file holds
+    it.each([
+        ["t1", false],
+        ["t2", true],
+        ["t222", false],
+    ])("%s: %s", (id, want) => {
+        expect(brainstormAsks(list, id)).toBe(want);
     });
 });
 

@@ -6,6 +6,7 @@ import type { AgentVM } from "./agentsviewmodel";
 import { leadMark, runAdjustable } from "./leadcardmodel";
 import type { RunInfo } from "./runlineage";
 import type { StoppedAgent } from "./runstopped";
+import type { AgentStanding } from "./statuswords";
 
 function task(id: string, state: string, over: Partial<TaskNode> = {}): TaskNode {
     return { id, label: `Task ${id}`, state, ...over } as TaskNode;
@@ -36,7 +37,7 @@ describe("leadMark", () => {
         const r = runInfo([task("t-1", "done")]);
         return { ...r, status, land, dag: { ...r.dag!, status: dagStatus } };
     };
-    const MUTED = { tone: "muted", pulse: false };
+    const MUTED = { tone: "muted", pulse: false } as const;
     it("is green and still only when the run is complete", () => {
         expect(leadMark(ended("done", "done", { state: "landed" } as RunLand), leadOf({ state: "idle" }))).toEqual({
             tone: "success",
@@ -56,26 +57,28 @@ describe("leadMark", () => {
     });
     it("is not green for a cancelled run, a lead wrapping up, or a held land", () => {
         expect(leadMark(ended("cancelled", "cancelled"), leadOf({ state: "idle" }))).toEqual(MUTED);
-        expect(leadMark(ended("finalizing", "done"), leadOf({ state: "working" }))).toEqual({
+        expect(leadMark(ended("finalizing", "done"), leadOf(), "working")).toEqual({
             tone: "accent",
             pulse: true,
         });
         expect(leadMark(ended("done", "done", { state: "held" } as RunLand), leadOf({ state: "idle" }))).toEqual(MUTED);
     });
-    it("is accent and still while the engine works without its lead", () => {
-        const STILL_ACCENT = { tone: "accent", pulse: false };
+    const STILL_ACCENT = { tone: "accent", pulse: false } as const;
+    it("is accent and still while the engine works with no lead in the roster, else muted", () => {
         expect(leadMark(runInfo([task("t-1", "running")]), undefined)).toEqual(STILL_ACCENT);
-        expect(leadMark(runInfo([task("t-1", "reviewing")]), leadOf({ atPrompt: true }))).toEqual(STILL_ACCENT);
-    });
-    it("is muted when neither the lead nor the engine works", () => {
         expect(leadMark(runInfo([task("t-1", "pending")]), undefined)).toEqual(MUTED);
-        expect(leadMark(runInfo([task("t-1", "failed")]), leadOf({ atPrompt: true }))).toEqual(MUTED);
     });
-    it("pulses accent while working and warning while asking", () => {
-        const run = runInfo([task("t-1", "running")]);
-        expect(leadMark(run, leadOf({ state: "working" }))).toEqual({ tone: "accent", pulse: true });
-        expect(leadMark(run, leadOf({ state: "asking" }))).toEqual({ tone: "warning", pulse: true });
-        expect(leadMark(run, leadOf({ state: "idle" }))).toEqual(MUTED);
+    it.each<[AgentStanding, ReturnType<typeof leadMark>]>([
+        ["working", { tone: "accent", pulse: true }],
+        ["asking", { tone: "warning", pulse: true }],
+        ["your-turn", { tone: "warning", pulse: false }],
+        ["watching", STILL_ACCENT],
+        ["idle", MUTED],
+    ])("reads a lead %s as its dot does", (standing, want) => {
+        expect(leadMark(runInfo([task("t-1", "failed")]), leadOf(), standing)).toEqual(want);
+    });
+    it("stays accent while the engine works under a dismissed lead", () => {
+        expect(leadMark(runInfo([task("t-1", "reviewing")]), leadOf(), "idle")).toEqual(STILL_ACCENT);
     });
     it("is error and still for a lead that failed to start, unless the run is complete", () => {
         const failed = leadOf({ state: "working", startError: "error getting block: not found" });
@@ -84,10 +87,6 @@ describe("leadMark", () => {
             tone: "success",
             pulse: false,
         });
-        expect(leadMark(runInfo([task("t-1", "running")]), leadOf({ state: "working" }))).toEqual({
-            tone: "accent",
-            pulse: true,
-        });
     });
     const down = (returning: boolean, tasks: TaskNode[]): RunInfo => ({
         ...runInfo(tasks),
@@ -95,7 +94,7 @@ describe("leadMark", () => {
     });
     // the roster can still hold a dead lead's last state
     it.each(["working", "asking", "idle"] as const)("is error and still for a lead down while %s", (state) => {
-        expect(leadMark(down(false, [task("t-1", "running")]), leadOf({ state }))).toEqual({
+        expect(leadMark(down(false, [task("t-1", "running")]), leadOf({ state }), state)).toEqual({
             tone: "error",
             pulse: false,
         });
@@ -105,8 +104,8 @@ describe("leadMark", () => {
     });
     it("is still and follows the engine while Arc restarts the lead", () => {
         const lead = leadOf({ state: "working" });
-        expect(leadMark(down(true, [task("t-1", "running")]), lead)).toEqual({ tone: "accent", pulse: false });
-        expect(leadMark(down(true, [task("t-1", "failed")]), lead)).toEqual(MUTED);
+        expect(leadMark(down(true, [task("t-1", "running")]), lead, "working")).toEqual(STILL_ACCENT);
+        expect(leadMark(down(true, [task("t-1", "failed")]), lead, "working")).toEqual(MUTED);
     });
 });
 

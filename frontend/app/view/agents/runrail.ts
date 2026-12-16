@@ -4,12 +4,20 @@
 // Pure: what the details rail's Run section (for a lead) and Task section (for a worker) say about an
 // orchestrator run. Read from the dag, the engine's digest and the run's event rows; no React.
 
-import { capitalize } from "@/app/view/jarvis/autonomymodel";
 import { formatAgeShort } from "./agentsviewmodel";
 import { ASK_OWNER_USER } from "./childaskmodel";
-import { mergeGateLine, taskStateLabel, workerAsk, type RunInfo } from "./runlineage";
+import { mergeGateLine, planMerges, taskStateLabel, workerAsk, type RunInfo } from "./runlineage";
 import { finalFailedWait } from "./runmodel";
 import { eventText } from "./runtimeline";
+import {
+    ownedWord,
+    runInfoFacts,
+    runWord,
+    sentence,
+    type RunWordKey,
+    type WaitOwner,
+    type WordTone,
+} from "./statuswords";
 
 // LaneState is where a lane's task in play stands; it picks the lane row's dot and the colour of its state text.
 export type LaneState = "done" | "working" | "asking" | "lead" | "pending" | "failed" | "muted";
@@ -30,15 +38,18 @@ const FINISHED = new Set(["done", "skipped", "cancelled"]);
 const NOT_STARTED = new Set(["pending", "ready"]);
 const FAILING = new Set(["stalled", "failed", "verify-failed", "blocked-merge", "review-failed"]);
 
-// COMMIT_CHARS is how much of a landed commit's hash a line shows, as git's short form does.
+// a task's work is merged; landed is its run's word (docs/reference/status-words.md)
+const MERGED = "merged";
+
+// COMMIT_CHARS is how much of a merged commit's hash a line shows, as git's short form does.
 const COMMIT_CHARS = 7;
 
-function landedCommit(digest: DagStatusDigest | undefined, taskId: string): string | undefined {
+function mergedCommit(digest: DagStatusDigest | undefined, taskId: string): string | undefined {
     return digest?.report?.commits?.find((c) => c.taskid === taskId)?.commit.slice(0, COMMIT_CHARS);
 }
 
 function outcome(task: TaskNode): string {
-    return task.merged ? "landed" : task.state;
+    return task.merged ? MERGED : task.state;
 }
 
 // landingBranch is the branch a run's lanes land on: its own tree's wave/<full run id>, the name pkg/orchestrate
@@ -53,10 +64,10 @@ export function endedLine(
     run: Pick<RunInfo, "runId" | "landPath" | "base" | "digest"> | undefined
 ): string {
     const name = task.label ? `${task.id} · ${task.label}` : task.id;
-    const commit = landedCommit(run?.digest, task.id);
+    const commit = mergedCommit(run?.digest, task.id);
     const branch = run ? landingBranch(run) : undefined;
     const result = task.merged
-        ? ["landed", branch ? `on ${branch}` : "", commit ? `as ${commit}` : ""].filter(Boolean).join(" ")
+        ? [MERGED, branch ? `into ${branch}` : "", commit ? `as ${commit}` : ""].filter(Boolean).join(" ")
         : task.state.replace(/-/g, " ");
     return `${name} ${result} · session ended`;
 }
@@ -69,10 +80,11 @@ function runningFor(task: TaskNode, now: number): string {
     return task.firstactivity ? formatAgeShort(now - task.firstactivity) : task.state;
 }
 
-// segmentState is one task's slot in the Run section's progress bar.
-function segmentState(task: TaskNode, digest: DagStatusDigest | undefined): LaneState {
+// segmentState is one task's slot in the Run section's progress bar. A done task still to merge waits, as its lane does
+// and as runProgress leaves it uncounted.
+function segmentState(task: TaskNode, digest: DagStatusDigest | undefined, merges: boolean): LaneState {
     if (task.state === "done") {
-        return "done";
+        return merges && !task.merged ? "pending" : "done";
     }
     if (FINISHED.has(task.state)) {
         return "muted";
@@ -94,7 +106,8 @@ export function thenTask(dag: TaskGroup | undefined): string | undefined {
 
 // runSegments is the Run section's progress bar: one slot per task, in plan order.
 export function runSegments(dag: TaskGroup | undefined, digest: DagStatusDigest | undefined): LaneState[] {
-    return (dag?.tasks ?? []).map((t) => segmentState(t, digest));
+    const merges = planMerges(dag);
+    return (dag?.tasks ?? []).map((t) => segmentState(t, digest, merges));
 }
 
 // a task past its worker, under review or its merge's Verify: the lane says which, as the tree does
@@ -122,7 +135,7 @@ function laneRow(
         const done = current.state === "done";
         return {
             ...row,
-            hist: landedCommit(digest, current.id) ?? "",
+            hist: mergedCommit(digest, current.id) ?? "",
             state: done ? "done" : "muted",
             text: outcome(current),
         };
@@ -165,7 +178,7 @@ export interface TaskFacts {
     // "Attempt" while the task is in play, "Result" once it is finished
     resultLabel: "Attempt" | "Result";
     result: string;
-    landed: boolean;
+    merged: boolean;
 }
 
 // taskFacts is the Task section's rows for one worker's task.
@@ -185,7 +198,7 @@ export function taskFacts(
         (task.deps ?? [])
             .map((d) => {
                 const dep = byId.get(d);
-                return `${d} · ${dep?.merged ? "landed" : (dep?.state ?? "unknown")}`;
+                return `${d} · ${dep != null ? outcome(dep) : "unknown"}`;
             })
             .join(", ") || "none";
     const facts: TaskFacts = {
@@ -193,16 +206,16 @@ export function taskFacts(
         depends,
         resultLabel: "Attempt",
         result: "",
-        landed: false,
+        merged: false,
     };
     if (FINISHED.has(task.state)) {
-        const commit = landedCommit(digest, taskId);
-        const landed = task.merged === true;
+        const commit = mergedCommit(digest, taskId);
+        const merged = task.merged === true;
         return {
             ...facts,
             resultLabel: "Result",
-            result: landed ? ["landed", commit].filter(Boolean).join(" ") : task.state,
-            landed,
+            result: merged ? [MERGED, commit].filter(Boolean).join(" ") : task.state,
+            merged,
         };
     }
     // Attempts counts consecutive failures of one kind, so the attempt in play is one past it
@@ -224,32 +237,53 @@ export function questionOrder(asks: DagAskItem[]): DagAskItem[] {
     return [...asks].sort((a, b) => yours(a) - yours(b) || a.ts - b.ts);
 }
 
-const DAG_FINALIZING = "finalizing";
+export interface RunHeadlineInput {
+    // whose the run's open wait or question is
+    owner: WaitOwner | null;
+    // what else is wrong with it: a stalled task, a worktree not removed
+    note?: string;
+    // what follows the final stage's running step, "" when nothing does
+    finalNext: string;
+    // the engine's next step, when its digest is current
+    next: string | null;
+}
 
-// verifyingHeadline is the Run status line while the final stage runs, or after it failed: a failed stage runs
-// nothing until its fix round, which this Run section's lead plans. A question waiting on the human still wins,
-// so it yields; every other status keeps the line it had. hold is finalStageHold's: what the stage waits for at the
-// gate while nothing in it runs.
-export function verifyingHeadline(
-    dagStatus: string | undefined,
-    waitingOnYou: boolean,
-    next: string,
-    finalState?: string,
-    hold?: string
-): { text: string; tone: string; tail: string } | undefined {
-    if (waitingOnYou) {
-        return undefined;
+// over: nothing of the run waits on anyone, whatever the polled list still holds of it
+const ENDED = new Set<RunWordKey>(["landed", "done", "failed", "cancelled"]);
+// past these the engine has no next step to name
+const SETTLED = new Set<RunWordKey>([...ENDED, "wrapping-up", "landing", "land-held"]);
+
+function headlineNext(run: RunInfo, key: RunWordKey, { owner, finalNext, next }: RunHeadlineInput): string {
+    // a failed stage runs nothing until its fix round, which the lead plans
+    if (key === "final-failed") {
+        return owner === "you" ? "" : finalFailedWait(true);
     }
-    if (finalState === "failed") {
-        return { text: "Final failed", tone: "text-error", tail: `· ${finalFailedWait(true)}` };
+    if (SETTLED.has(key)) {
+        return "";
     }
-    if (dagStatus !== DAG_FINALIZING) {
-        return undefined;
+    // waiting on you, the engine's next step only repeats that; what the run moves on to afterwards is news
+    if (owner === "you") {
+        const then = thenTask(run.dag);
+        return then ? `then ${then}` : "";
     }
-    const tail = next ? `· ${next}` : "";
-    return hold
-        ? { text: capitalize(hold), tone: "text-muted", tail }
-        : { text: "Verifying", tone: "text-accent", tail };
+    if (key === "verifying") {
+        return finalNext;
+    }
+    return next ? `next ${next}` : "";
+}
+
+// runHeadline is the Run section's status line: the run's word with its wait's owner, then what is wrong with it or
+// what comes next.
+export function runHeadline(run: RunInfo, input: RunHeadlineInput): { text: string; tone: WordTone; tail: string } {
+    const word = runWord(runInfoFacts(run));
+    const owner = ENDED.has(word.key) ? null : input.owner;
+    const settled = word.tone === "error" || word.tone === "success";
+    const tone = settled || owner == null ? word.tone : owner === "you" ? "warning" : "muted";
+    return {
+        text: sentence(ownedWord(word.text, owner)),
+        tone,
+        tail: [input.note, headlineNext(run, word.key, input)].filter(Boolean).join(" · "),
+    };
 }
 
 export const RUN_LOG_LINES = 3;

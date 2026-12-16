@@ -15,20 +15,36 @@ export function useCommitMark(blockId: string | undefined, done: boolean): Commi
 }
 
 /** The mark that stands in for a done agent's status dot: its quick run done, or its latest work committed,
- * as a branch icon when the commit sits on a worktree branch (not landed yet) and the tick otherwise. */
-export function CommitTick({ runDone, commit }: { runDone?: boolean; commit?: CommitMark | null }) {
+ * as a branch icon when the commit sits on a worktree branch (not landed yet) and the tick otherwise. On your turn it
+ * takes the dot's amber, since the dot it stands in for would. */
+export function CommitTick({
+    runDone,
+    commit,
+    yourTurn,
+}: {
+    runDone?: boolean;
+    commit?: CommitMark | null;
+    yourTurn?: boolean;
+}) {
+    const turn = yourTurn && !runDone;
+    const lead = turn ? "Your turn" : "Done";
     if (!runDone && commit?.kind === "branch") {
-        const title = `Done, committed on ${commit.branch}`;
+        const title = `${lead}, committed on ${commit.branch}`;
         return (
             <span title={title} className="flex shrink-0 items-center">
-                <GitBranch size={12} strokeWidth={2.4} aria-label={title} className="text-accent" />
+                <GitBranch
+                    size={12}
+                    strokeWidth={2.4}
+                    aria-label={title}
+                    className={turn ? "text-warning" : "text-accent"}
+                />
             </span>
         );
     }
-    const title = runDone ? "Done, its run finished" : "Done, latest work committed";
+    const title = runDone ? "Done, its run finished" : `${lead}, latest work committed`;
     return (
         <span title={title} className="flex shrink-0 items-center">
-            <Check size={12} strokeWidth={2.4} aria-label={title} className="text-success" />
+            <Check size={12} strokeWidth={2.4} aria-label={title} className={turn ? "text-warning" : "text-success"} />
         </span>
     );
 }

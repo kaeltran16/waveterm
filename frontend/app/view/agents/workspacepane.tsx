@@ -58,12 +58,13 @@ import { RecordTab } from "../jarvis/hubrecordtab";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { dismissWorkspaceTab } from "./autoopen";
+import { brainstormAsks } from "./brainstormmodel";
 import { BrainstormPane } from "./brainstormpane";
-import { brainstormAtom, brainstormWaitOf, type BrainstormState } from "./brainstormstore";
+import { brainstormAtom, type BrainstormState } from "./brainstormstore";
 import { canvasStateAtom } from "./canvasstore";
 import { childAsksAtom } from "./childaskstore";
 import type { RunWait } from "./cockpitsessionmodel";
-import { runWaitAtom } from "./cockpitsessionstore";
+import { needsYouAtomFor, runWaitAtom } from "./cockpitsessionstore";
 import { runTabDot, tabNeeds, type TabDot } from "./cockpitzoommodel";
 import { conductorsAtom } from "./conductorstore";
 import { ConductorTab } from "./conductortab";
@@ -335,10 +336,10 @@ function useWaitInput(model: AgentsViewModel, agent: AgentVM | null): WaitInput 
     const runAsks = useAtomValue(childAsksAtom);
     const brainstorm = useAtomValue(agent ? brainstormAtom(agent.id) : NO_BRAINSTORM);
     const runs = useAtomValue(model.lineageAtom).runs;
-    // the header's rule: the brainstorm asks while the agent waits on a question or press its file holds
     const conducted = useAtomValue(conductorsAtom)[agent?.id];
-    const autonomy = conducted?.autonomy?.state;
-    const brainstormAsking = agent?.state === "asking" && brainstormWaitOf(brainstorm, agent, autonomy) != null;
+    // the header's rule: the agent's one wait is its brainstorm's, not a prompt of its own
+    const needsYou = useAtomValue(needsYouAtomFor(model));
+    const brainstormAsking = agent != null && brainstormAsks(needsYou, agent.id);
     const failedFinals = Object.values(runs)
         .filter((r) => r.dag?.final?.state === "failed")
         .map((r) => r.runId);

@@ -6,6 +6,7 @@ import type { AgentVM } from "./agentsviewmodel";
 import { finalStageId } from "./finalstage";
 import {
     agentProject,
+    agentTitle,
     allEndedPlanReviewers,
     endedPlanReviewers,
     endedReviewerId,
@@ -26,7 +27,6 @@ import {
     leadAgentOf,
     leadDisplayName,
     leadRunTabIds,
-    leadStandingBy,
     lineageOf,
     mergeGateLine,
     planReviewerOf,
@@ -135,6 +135,33 @@ describe("lineageOf", () => {
         );
         expect(got.conducted).toEqual({ q: "e-1" });
     });
+
+    // W1-33: a held run whose tabs are closed still waits on someone, and its ended workers still open from its rows
+    it("keeps a landing run with no tab in the roster, with its ended workers' roles", () => {
+        const held = { ...leadRun, status: "done", channeloid: "ch-1", land: { state: "held" } } as Run;
+        const doneDag = { ...dag, tasks: [{ id: "t-1", runid: "child-run", state: "done" }] } as TaskGroup;
+        const got = lineageOf([], { ...reads([held]), dag: () => doneDag, landing: ["lead-run", "gone-run"] });
+        expect(got.landing).toEqual(["lead-run"]);
+        expect(got.runs["lead-run"]).toMatchObject({ project: "tally", land: { state: "held" }, dag: doneDag });
+        expect(got.roles["ended:lead-run:t-1"]).toEqual(workerRole);
+    });
+});
+
+describe("agentTitle", () => {
+    const agent = { id: "a", name: "Build Tally" };
+    const run = { runId: "lead-run", title: "Category totals", planTitled: true } as RunInfo;
+    const roles = { a: { kind: "lead" as const, runId: "lead-run" } };
+    it.each<[string, Lineage, string]>([
+        ["a lead by its plan's title", { roles, runs: { "lead-run": run } }, "Category totals"],
+        [
+            "a lead with no plan in by its own name",
+            { roles, runs: { "lead-run": { ...run, planTitled: false } } },
+            "Build Tally",
+        ],
+        ["any other agent by its own name", { roles: {}, runs: {} }, "Build Tally"],
+    ])("names %s", (_name, lineage, want) => {
+        expect(agentTitle(lineage, agent)).toBe(want);
+    });
 });
 
 const EFFORT = "89d8c1f2-3a4b-4c5d-8e9f-0a1b2c3d4e5f";
@@ -203,7 +230,7 @@ describe("run facts", () => {
         );
         expect(workerSubtext({ taskId: "t-3", ask: { owner: "you" }, age: "3m" })).toBe("t-3 · asks you · 3m");
         expect(workerSubtext({ taskId: "t-2", age: "6m" })).toBe("t-2 · 6m");
-        expect(workerSubtext({ taskId: "t-1", age: "", outcome: "landed" })).toBe("t-1 · landed");
+        expect(workerSubtext({ taskId: "t-1", age: "", outcome: "merged" })).toBe("t-1 · merged");
         expect(workerSubtext({ taskId: "t-4", age: "", waits: ["t-2", "t-3"] })).toBe("t-4 · waits on t-2, t-3");
         expect(workerSubtext({ taskId: "t-4", age: "", waits: [] })).toBe("t-4 · queued");
         expect(formatLeft(59_000)).toBe("<1m left");
@@ -528,32 +555,6 @@ describe("runRoleOf for a reviewer", () => {
             { id: "live", runId: "child-run" },
         ];
         expect(taskAgentOf({ roles, runs: { "lead-run": info } }, agents, "lead-run", "t-1")?.id).toBe("live");
-    });
-});
-
-describe("leadStandingBy", () => {
-    const run = {
-        runId: "lead-run",
-        channelId: "c",
-        title: "",
-        project: "",
-        dag: { ...dag, status: "running" } as TaskGroup,
-    };
-
-    it("reads a lead at its prompt while the plan executes as standing by", () => {
-        expect(leadStandingBy({ atPrompt: true }, run)).toBe(true);
-    });
-
-    it("keeps a busy lead, a finished run and a run with no plan as they are", () => {
-        expect(leadStandingBy({ atPrompt: undefined }, run)).toBe(false);
-        expect(leadStandingBy({ atPrompt: true }, { ...run, dag: { ...dag, status: "done" } as TaskGroup })).toBe(
-            false
-        );
-        expect(leadStandingBy({ atPrompt: true }, { ...run, dag: undefined })).toBe(false);
-    });
-
-    it("never reads an asking lead as standing by: it waits on you, not the engine", () => {
-        expect(leadStandingBy({ atPrompt: true, state: "asking" }, run)).toBe(false);
     });
 });
 

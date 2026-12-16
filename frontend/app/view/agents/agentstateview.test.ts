@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { agentStateView } from "./agentstateview";
+import { agentEndWord, agentStateView, standingLabel, type StateViewInput } from "./agentstateview";
 import type { StoppedAgent } from "./runstopped";
+import type { AgentStanding } from "./statuswords";
 
-const agent = { state: "idle" as const, kind: "agent" as const, agent: "claude", startError: undefined };
-const base = {
+const agent = { kind: "agent" as const, startError: undefined as string | undefined, stopped: false };
+const base: StateViewInput = {
     agent,
-    ended: false,
-    landed: false,
+    standing: "idle",
+    end: null,
     runDone: false,
-    standingBy: false,
     silentMs: null,
     runStopped: null,
 };
@@ -25,61 +25,79 @@ const leadExited: StoppedAgent = {
 };
 
 describe("agentStateView", () => {
-    it("terminal has no state view", () => {
-        expect(agentStateView({ ...base, agent: { ...agent, kind: "terminal" } })).toBeNull();
+    it.each<[AgentStanding, string, string]>([
+        ["asking", "asking", "warning"],
+        ["your-turn", "your turn", "warning"],
+        ["watching", "watching", "muted"],
+        ["working", "working", "working"],
+        ["idle", "idle", "muted"],
+    ])("a standing of %s reads %s, %s", (standing, text, tone) => {
+        expect(agentStateView({ ...base, standing })).toEqual({ text, tone });
     });
-    it("quiet wins over working", () => {
-        const working = { ...agent, state: "working" as const };
-        expect(agentStateView({ ...base, agent: working, silentMs: 4 * 60_000 + 5_000 })).toEqual({
-            text: "quiet 4m",
-            tone: "warning",
-        });
+
+    // what its last state left behind never shows over what became of the session
+    it.each<[string, Partial<StateViewInput>, { text: string; tone: string } | null]>([
+        ["a terminal has no state", { agent: { ...agent, kind: "terminal" } }, null],
+        ["quiet wins over working", { standing: "working", silentMs: 245_000 }, { text: "quiet 4m", tone: "warning" }],
+        [
+            "failed to start wins over its standing and who stopped",
+            { agent: { ...agent, startError: "refused" }, standing: "watching", runStopped: leadExited },
+            { text: "failed to start", tone: "error" },
+        ],
+        [
+            "a finished quick run reads done over your turn",
+            { runDone: true, standing: "your-turn" },
+            { text: "done", tone: "success" },
+        ],
+        [
+            "an ended session reads what it came to",
+            { end: { text: "failed", tone: "error" }, runDone: true },
+            { text: "failed", tone: "error" },
+        ],
+        [
+            "a stopped worker reads stopped over watching and quiet",
+            { agent: { ...agent, stopped: true }, standing: "watching", silentMs: 300_000 },
+            { text: "stopped", tone: "muted" },
+        ],
+        [
+            "a run's stopped lead says who stopped over working and quiet",
+            { standing: "working", silentMs: 300_000, runStopped: leadExited },
+            { text: "lead exited", tone: "warning" },
+        ],
+        [
+            "a lead Arc brings back says so, muted",
+            { runStopped: { ...leadExited, returning: true, wayBack: null } },
+            { text: "lead exited · restarting", tone: "muted" },
+        ],
+        [
+            "an open question outranks who stopped",
+            { standing: "asking", runStopped: leadExited },
+            { text: "asking", tone: "warning" },
+        ],
+    ])("%s", (_name, over, want) => {
+        expect(agentStateView({ ...base, ...over })).toEqual(want);
     });
-    it("failed to start wins over standing by", () => {
-        const failed = { ...agent, startError: "refused" };
-        expect(agentStateView({ ...base, agent: failed, standingBy: true })).toEqual({
-            text: "failed to start",
-            tone: "error",
-        });
+});
+
+describe("agentEndWord", () => {
+    const task = (over: Partial<TaskNode>) => ({ id: "t-1", state: "done", ...over }) as TaskNode;
+    it.each<[string, string, TaskNode | undefined, { text: string; tone: string } | null]>([
+        ["a live worker has none", "w1", task({}), null],
+        ["a merged task's", "ended:r:t-1", task({ merged: true }), { text: "merged", tone: "success" }],
+        ["a task done with no merge", "ended:r:t-1", task({}), { text: "done", tone: "success" }],
+        ["a failed task's", "ended:r:t-1", task({ state: "failed" }), { text: "failed", tone: "error" }],
+        ["a stage session's, which has no task", "ended:r:review:x", undefined, { text: "done", tone: "success" }],
+    ])("%s", (_name, id, t, want) => {
+        expect(agentEndWord(id, t)).toEqual(want);
     });
-    it("done and landed", () => {
-        expect(agentStateView({ ...base, runDone: true })).toEqual({ text: "done", tone: "success" });
-        expect(agentStateView({ ...base, ended: true })).toEqual({ text: "done", tone: "success" });
-        expect(agentStateView({ ...base, ended: true, landed: true })).toEqual({ text: "landed", tone: "success" });
-    });
-    it("standing by is accent", () => {
-        expect(agentStateView({ ...base, standingBy: true })).toEqual({ text: "standing by", tone: "accent" });
-    });
-    it("a stopped worker reads stopped in the muted tone, over standing by and quiet", () => {
-        expect(
-            agentStateView({ ...base, agent: { ...agent, stopped: true }, standingBy: true, silentMs: 5 * 60_000 })
-        ).toEqual({ text: "stopped", tone: "idle" });
-    });
-    it("a run's stopped lead or worker says who stopped, in the warning tone", () => {
-        expect(agentStateView({ ...base, runStopped: leadExited })).toEqual({ text: "lead exited", tone: "warning" });
-    });
-    it("says who stopped over what its last state left behind: working, quiet, standing by", () => {
-        const working = { ...agent, state: "working" as const };
-        const last = { agent: working, standingBy: true, silentMs: 5 * 60_000 };
-        expect(agentStateView({ ...base, ...last, runStopped: leadExited })?.text).toBe("lead exited");
-    });
-    it("adds restarting, muted, while Arc brings the lead back", () => {
-        expect(agentStateView({ ...base, runStopped: { ...leadExited, returning: true, wayBack: null } })).toEqual({
-            text: "lead exited · restarting",
-            tone: "idle",
-        });
-    });
-    it("a question still open with you, and a refused start's own error, outrank who stopped", () => {
-        const asking = { ...agent, state: "asking" as const };
-        expect(agentStateView({ ...base, agent: asking, runStopped: leadExited })?.text).toBe("asking");
-        const refused = { ...agent, startError: "refused" };
-        expect(agentStateView({ ...base, agent: refused, runStopped: leadExited })?.text).toBe("failed to start");
-    });
-    it("plain idle and asking", () => {
-        expect(agentStateView(base)).toEqual({ text: "idle", tone: "idle" });
-        expect(agentStateView({ ...base, agent: { ...agent, state: "asking" } })).toEqual({
-            text: "asking",
-            tone: "asking",
-        });
+});
+
+describe("standingLabel", () => {
+    it.each<[string, boolean, AgentStanding, string]>([
+        ["a finished quick run", true, "idle", "done"],
+        ["a session on your turn", false, "your-turn", "your turn"],
+        ["a watching session whose quick run is done", true, "watching", "watching"],
+    ])("%s", (_name, runDone, standing, want) => {
+        expect(standingLabel({ state: "idle", runDone }, standing)).toBe(want);
     });
 });

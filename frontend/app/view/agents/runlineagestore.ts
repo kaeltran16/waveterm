@@ -10,11 +10,13 @@ import * as WOS from "@/app/store/wos";
 import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
-import { fireAndForget } from "@/util/util";
+import { fireAndForget, jsonDeepEqual } from "@/util/util";
 import { atom, useAtomValue, type Atom, type PrimitiveAtom } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { useEffect } from "react";
 import { type AgentVM } from "./agentsviewmodel";
 import { taskFoldKey, type TreeFolds } from "./agenttreemodel";
+import { runIndexAtom } from "./cockpitsessionstore";
 import { finalStageRunId } from "./finalstage";
 import { runProject } from "./projectlabel";
 import { projectsAtom } from "./projectsstore";
@@ -32,6 +34,8 @@ import {
     type Lineage,
     type RunInfo,
 } from "./runlineage";
+import { isOrchestrator, isTerminal } from "./runmodel";
+import { runUnfinished } from "./statuswords";
 
 export const runDigestsAtom = atom<Record<string, DagStatusDigest>>({}) as PrimitiveAtom<
     Record<string, DagStatusDigest>
@@ -113,8 +117,25 @@ export function channelPathAtom(channelId: string | undefined): Atom<string | un
     return a;
 }
 
-// lineageAtomFor derives the lineage of the agents in agentsAtom. Reading a run or dag atom loads it on
-// first use, so an agent nests as soon as its run and dag arrive.
+// landingRunsAtom is the orchestrator runs whose land is pending or held, which keep a row in the tree with no tab in
+// the roster. The polled index says which runs to look at, every unfinished one, and the run object whether it is
+// landing now: so a run gets its row as it ends and loses it as it lands, not at the next poll.
+const landingRunsAtom = selectAtom(
+    atom((get) =>
+        get(runIndexAtom)
+            .runs.filter((r) => isOrchestrator(r) && runUnfinished(r))
+            .map((r) => r.id)
+            .filter((id) => {
+                const run = get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id)));
+                return run != null && isTerminal(run.status) && runUnfinished(run);
+            })
+    ),
+    (ids) => ids,
+    jsonDeepEqual
+);
+
+// lineageAtomFor derives the lineage of the agents in agentsAtom, and of the runs still landing. Reading a run or dag
+// atom loads it on first use, so an agent nests as soon as its run and dag arrive.
 export function lineageAtomFor(agentsAtom: Atom<AgentVM[]>): Atom<Lineage> {
     return atom((get) =>
         lineageOf(get(agentsAtom), {
@@ -125,6 +146,7 @@ export function lineageAtomFor(agentsAtom: Atom<AgentVM[]>): Atom<Lineage> {
             digests: get(runDigestsAtom),
             channelPath: (id) => get(channelPathAtom(id)),
             projects: get(projectsAtom),
+            landing: get(landingRunsAtom),
         })
     );
 }

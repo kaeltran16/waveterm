@@ -170,13 +170,15 @@ function routeAnswers(route: BrainstormRoute | null): string | null {
 // the message box's state from the agent's: which placeholder, whether Send is held, whether a turn can be stopped.
 // bash: the box is in ! bash mode, which changes only the placeholder and the Send label (the text runs as a command,
 // not a steer, whatever the agent's state) and drops the brainstorm route. route: brainstormRoute's. askQi: the ask
-// card's active question, which a line typed while the card is shown answers
+// card's active question, which a line typed while the card is shown answers. name: what the agent is called
+// (agentTitle), a lead by its run's title
 export function composerBox(
     agent: AgentVM,
     hasTranscript: boolean,
     bash = false,
     brainstorm: BrainstormRoute | null = null,
-    askQi = 0
+    askQi = 0,
+    name = agent.name
 ): ComposerBox {
     const docked = askDocked(agent);
     const askAnswer = docked && !bash;
@@ -193,8 +195,8 @@ export function composerBox(
             (kind === "working"
                 ? "Steer the agent; it reads this before its next step"
                 : kind === "idle"
-                  ? `Reply to ${agent.name}, @ to mention, / for commands`
-                  : `Message ${agent.name}, @ to mention, / for commands`));
+                  ? `Reply to ${name}, @ to mention, / for commands`
+                  : `Message ${name}, @ to mention, / for commands`));
     const sendLabel = bash ? "Run" : working ? "Steer" : "Send";
     const hint = route?.kind === "line" && route.hint ? LINE_HINT : null;
     return {

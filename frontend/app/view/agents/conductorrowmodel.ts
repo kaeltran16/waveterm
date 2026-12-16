@@ -5,7 +5,7 @@
 // it, per the initiative's autonomy state. The tree's ParentRow draws them (conductorrow.tsx). Pure: no React.
 
 import { gateWaitText } from "@/app/view/jarvis/autonomymodel";
-import type { AgentVM } from "./agentsviewmodel";
+import { chunkCount, type AgentStanding } from "./statuswords";
 
 type MarkTone = "accent" | "warning" | "muted" | "success";
 
@@ -22,34 +22,37 @@ export type ConductorRowView = {
 
 const STILL_MUTED = { tone: "muted", pulse: false } as const;
 
-// kickoff and auto follow the session, the way leadMark tones a lead
-function sessionMark(
-    session: { state: AgentVM["state"]; acting: boolean },
-    runsLive: boolean
-): ConductorRowView["mark"] {
-    if (session.state === "asking") {
-        return { tone: "warning", pulse: true };
+export interface ConductorSession {
+    // standingsAtomFor's: a conductor works while its runs or agents do, and asks while it has a check-in open
+    standing: AgentStanding;
+    // the conductor's own session is in a turn
+    acting: boolean;
+    // the conductor's own question or prompt is open
+    asks: boolean;
+}
+
+// kickoff and auto follow the standing, as leadMark does a lead's; the pulse is the conductor's own turn or an ask
+function sessionMark({ standing, acting }: ConductorSession, runsLive: boolean): ConductorRowView["mark"] {
+    if (standing === "asking" || standing === "your-turn") {
+        return { tone: "warning", pulse: standing === "asking" };
     }
-    if (session.acting) {
+    if (acting) {
         return { tone: "accent", pulse: true };
     }
-    return runsLive ? { tone: "accent", pulse: false } : STILL_MUTED;
+    return standing !== "idle" || runsLive ? { tone: "accent", pulse: false } : STILL_MUTED;
+}
+
+function chunksText(effort: EffortSummary): string {
+    const { done, total } = chunkCount(effort);
+    return `${done}/${total} chunks`;
 }
 
 function chunksLine(effort: EffortSummary): ConductorRowView["line"] {
-    const line: ConductorRowView["line"] = {
-        text: `${effort.done}/${effort.total} chunks`,
-        tone: "muted",
-        done: false,
-    };
+    const line: ConductorRowView["line"] = { text: chunksText(effort), tone: "muted", done: false };
     return effort.activechunk ? { ...line, detail: effort.activechunk } : line;
 }
 
-export function conductorRow(
-    effort: EffortSummary,
-    session: { state: AgentVM["state"]; acting: boolean },
-    runsLive: boolean
-): ConductorRowView {
+export function conductorRow(effort: EffortSummary, session: ConductorSession, runsLive: boolean): ConductorRowView {
     const state = effort.autonomy?.state;
     switch (state) {
         case "kickoff":
@@ -62,7 +65,7 @@ export function conductorRow(
             return {
                 mark: { tone: "warning", pulse: false },
                 // the conductor's own question wins over the check-in word
-                ...(session.state === "asking" ? {} : { word: { text: "check-in", tone: "warning" as const } }),
+                ...(session.asks ? {} : { word: { text: "check-in", tone: "warning" as const } }),
                 line: {
                     text: `plan grew from ${effort.autonomy?.baseline ?? 0} to ${effort.total} chunks`,
                     tone: "warning",
@@ -73,7 +76,7 @@ export function conductorRow(
         case "done":
             return {
                 mark: { tone: "success", pulse: false },
-                line: { text: `${effort.done}/${effort.total} chunks done`, tone: "success", done: true },
+                line: { text: `${chunksText(effort)} done`, tone: "success", done: true },
                 tint: false,
             };
     }
@@ -82,8 +85,9 @@ export function conductorRow(
     if (state === "paused" || state === "usage" || state === "stopped" || state === "review") {
         return { mark: STILL_MUTED, line: chunksLine(effort), tint: false };
     }
-    // a conductor at rest with a start refused waits for room; at work, its row reads as ever
-    const gate = session.state === "working" || session.state === "asking" ? null : gateWaitText(effort.autonomy);
+    // a conductor with a start refused waits for room only while nothing of it works; else its row reads as ever
+    const busy = session.standing === "working" || session.standing === "asking";
+    const gate = busy ? null : gateWaitText(effort.autonomy);
     const chunks = chunksLine(effort);
     const line: ConductorRowView["line"] =
         gate != null ? { text: gate, tone: "muted", done: false, detail: chunks.text } : chunks;
