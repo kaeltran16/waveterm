@@ -19,12 +19,14 @@
 
 import { CrossFade } from "@/app/element/crossfade";
 import { useLastShown } from "@/app/element/motionhooks";
-import { errorNudge, microFade, morphTransition, viewFade } from "@/app/element/motiontokens";
+import { composerReveal, errorNudge, microFade, morphTransition, viewFade } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { DialogButton } from "@/app/modals/dialogbutton";
 import { ModalShell } from "@/app/modals/modalshell";
 import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
+import { RpcApi } from "@/app/store/wshclientapi";
+import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { harnessPreferenceAtom } from "@/app/view/agents/harnessstore";
 import { formatChordString } from "@/util/keysym";
 import { cn, fireAndForget } from "@/util/util";
@@ -83,6 +85,7 @@ import {
     workerRouteAtom,
 } from "../agents/runconfigstore";
 import { ApprovalsSection, EYEBROW, LauncherSegmented, WorkerStepper, usePlanPreview } from "../agents/runlauncher";
+import { isTerminal } from "../agents/runmodel";
 import { planShapeText, planWarnings } from "../orchestrate/dagdigest";
 import {
     initialPick,
@@ -95,6 +98,7 @@ import {
 import { planMixLine, planModelRows, workersModelName, type PlanModelTone, type WorkersSetting } from "./newrunplan";
 import { openTarget } from "./openref";
 import { ProjectPicker } from "./projectpickerview";
+import { launcherReading } from "./runsheetmodel";
 
 // Module scope, not component state: NewRunModalHost unmounts the modal on close, so a project picked for
 // one launch was gone by the next one and every run started by re-picking the same project. Not persisted
@@ -158,11 +162,13 @@ function ModelsSection({ orchestrator }: { orchestrator: boolean }) {
     const reviewerPicks = useAtomValue(reviewerPicksAtom);
     const reviewerRoute = useAtomValue(reviewerRouteAtom);
     const lightReviewerRoute = useAtomValue(lightReviewerRouteAtom);
+    // a quick run has no workers, so the one session it starts is the agent, not a lead
+    const first = orchestrator ? "Lead" : "Agent";
     return (
         <div className="flex flex-col gap-2">
             <span className={EYEBROW}>Models</span>
-            <ModelRow label="Lead">
-                <RoutePicker value={route} onChange={setRunRoute} placement="bottom-start" title="Lead model" />
+            <ModelRow label={first} attrs={{ "data-new-run-first-model": "" }}>
+                <RoutePicker value={route} onChange={setRunRoute} placement="bottom-start" title={`${first} model`} />
             </ModelRow>
             <PaneReveal open={orchestrator}>
                 <div className="flex flex-col gap-2">
@@ -443,6 +449,30 @@ function PlanPane({
     );
 }
 
+// The picked project's runs, read for the line that warns a run is still live there. Keyed by the channel it was
+// read for, so a read that returns after another project was picked is never shown for it; a project with no
+// channel has no runs.
+function usePickedRuns(channelId: string | null): Run[] {
+    const [read, setRead] = useState<{ channelId: string; runs: Run[] } | null>(null);
+    useEffect(() => {
+        if (channelId == null) {
+            return;
+        }
+        let current = true;
+        RpcApi.ListChannelRunsCommand(TabRpcClient, { channelid: channelId })
+            .then((rtn) => {
+                if (current) {
+                    setRead({ channelId, runs: rtn.runs ?? [] });
+                }
+            })
+            .catch((e) => console.warn("new run: reading the project's runs failed", channelId, e));
+        return () => {
+            current = false;
+        };
+    }, [channelId]);
+    return read != null && read.channelId === channelId ? read.runs : [];
+}
+
 function NewRunModal({ model, onClose }: { model: AgentsViewModel; onClose: () => void }) {
     const rows = useAtomValue(projectListAtom);
     const recent = useAtomValue(recentProjectsAtom);
@@ -481,6 +511,7 @@ function NewRunModal({ model, onClose }: { model: AgentsViewModel; onClose: () =
     const goalRef = useRef<HTMLTextAreaElement>(null);
     const planRef = useRef<HTMLInputElement>(null);
     const onStartedRef = useRef<((runId: string) => void) | null>(null);
+    const originBlockRef = useRef<string | null>(null);
     const { attachments, addPaths, remove, retry, onPaste } = useComposerAttachments();
     const hasDesign = spec !== "" || prototype !== "";
     const startFrom = effectiveStart(startAtomValue, hasDesign);
@@ -512,6 +543,10 @@ function NewRunModal({ model, onClose }: { model: AgentsViewModel; onClose: () =
     // for a project that has never said otherwise.
     const target = picked != null ? resolveChannelTarget(channels, picked, projectPath) : null;
     const pickedOid = target?.kind === "existing" ? target.oid : null;
+    const pickedRuns = usePickedRuns(pickedOid);
+    // only a live run is worth a line here: "Nothing running" adds nothing to a window whose job is starting one
+    const liveLine = pickedRuns.some((r) => !isTerminal(r.status)) ? launcherReading(pickedRuns, Date.now()).sub : null;
+    const shownLiveLine = useLastShown(liveLine);
     // first, so the channel and profile effects below start from it
     useEffect(() => {
         beginRunConfigDraft();
@@ -545,6 +580,7 @@ function NewRunModal({ model, onClose }: { model: AgentsViewModel; onClose: () =
         }
         globalStore.set(newRunPrefillAtom, null);
         onStartedRef.current = prefill.onStarted ?? null;
+        originBlockRef.current = prefill.originBlockId ?? null;
         const p = prefillToLaunch(prefill, names);
         if (p.picked != null) {
             setPicked(p.picked);
@@ -605,7 +641,10 @@ function NewRunModal({ model, onClose }: { model: AgentsViewModel; onClose: () =
                 // a route the user picked in the Models section is the answer; otherwise resolve the
                 // project's own, which also validates that the route is actually available right now
                 const route = routeTouched && runRoute != null ? runRoute : await resolveChannelLaunchRoute(oid);
-                run = await createRun(oid, launchGoal(config, goal, attachments), route, launchOptsFromConfig(config));
+                run = await createRun(oid, launchGoal(config, goal, attachments), route, {
+                    ...launchOptsFromConfig(config),
+                    ...(originBlockRef.current != null ? { originBlockId: originBlockRef.current } : {}),
+                });
             } catch (e) {
                 // only a failure BEFORE the run exists keeps this modal: there is still a launch to retry
                 setError(String(e));
@@ -674,6 +713,11 @@ function NewRunModal({ model, onClose }: { model: AgentsViewModel; onClose: () =
                                     onPick={select}
                                     onRegister={register}
                                 />
+                                <PaneReveal open={liveLine != null} variants={composerReveal}>
+                                    <span data-new-run-live className="block text-[11.5px] text-muted">
+                                        {shownLiveLine}
+                                    </span>
+                                </PaneReveal>
                             </Field>
                             <ShapeRows shape={shape} parallelism={parallelism} />
                             <ModelsSection orchestrator={orchestrator} />

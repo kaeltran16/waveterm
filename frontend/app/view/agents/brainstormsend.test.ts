@@ -505,6 +505,11 @@ describe("openRunLauncher", () => {
         expect(io.sent).toEqual([]);
     });
 
+    it("names the brainstorm's block as the run's origin", () => {
+        openRunLauncher(fakeModel(), AGENT, STATE, fakeIO());
+        expect(globalStore.get(newRunPrefillAtom)?.originBlockId).toBe("blk-1");
+    });
+
     it("tells the agent the id of the run the launcher starts", async () => {
         const io = fakeIO();
         openRunLauncher(fakeModel(), AGENT, STATE, io);

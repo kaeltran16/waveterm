@@ -11,14 +11,13 @@ import { computeEntrances, initialEntranceState, viewFade } from "@/app/element/
 import { PaneReveal } from "@/app/element/panereveal";
 import { SkeletonLine } from "@/app/element/skeleton";
 import { globalStore } from "@/app/store/jotaiStore";
-import { RpcApi } from "@/app/store/wshclientapi";
-import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { openTarget } from "@/app/view/jarvis/openref";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtom, useAtomValue } from "jotai";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { relaunchLead } from "../agents/runactions";
 import { retryRunEvents, useRunEventsState, type RunEventsStatus } from "../agents/runeventstore";
 import {
     eventTitle,
@@ -118,16 +117,11 @@ export function TimelineRail({ channelId, runId, layout, ended }: TimelineRailPr
     const showNow = !ended && (filter !== "task" || shown.length > 0);
     const withDate = needsDate(events, nowMs);
 
-    const relaunchLead = async () => {
+    const relaunch = async () => {
         setRelaunching(true);
         setRelaunchError(null);
         try {
-            await RpcApi.DagActionCommand(TabRpcClient, {
-                channelid: channelId,
-                runid: runId,
-                taskid: "",
-                action: "relaunch-lead",
-            });
+            await relaunchLead(channelId, runId);
         } catch (err) {
             setRelaunchError(err instanceof Error ? err.message : String(err));
         } finally {
@@ -194,7 +188,7 @@ export function TimelineRail({ channelId, runId, layout, ended }: TimelineRailPr
                                             selected={selectedTaskId != null && row.group.taskId === selectedTaskId}
                                             graphHovered={graphHoverId != null && row.group.taskId === graphHoverId}
                                             relaunchError={relaunchError}
-                                            onRelaunch={() => void relaunchLead()}
+                                            onRelaunch={() => void relaunch()}
                                             onClick={(expandable) => {
                                                 if (expandable) {
                                                     setOpenGroupId((id) => (id === row.group.id ? null : row.group.id));

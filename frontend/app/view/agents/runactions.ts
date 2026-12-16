@@ -63,6 +63,8 @@ export interface CreateRunOpts {
     prototype?: string;
     designFirst?: string;
     autonomous?: boolean;
+    // the agent session the launch was opened from, which the run is joined to (its transcript is stored on the run)
+    originBlockId?: string;
 }
 
 export function createRunPayload(
@@ -92,6 +94,7 @@ export function createRunPayload(
         ...(orchestrator && opts.designFirst ? { designfirst: opts.designFirst } : {}),
         // false is sent too, as reviewerpicks is; the server refuses an explicit autonomous on a quick run
         ...(orchestrator && opts.autonomous != null ? { autonomous: opts.autonomous } : {}),
+        ...(opts?.originBlockId ? { originblockid: opts.originBlockId } : {}),
         mode: opts?.mode,
         deferstart: opts?.deferStart,
     };
@@ -112,19 +115,18 @@ export async function createRun(channelId: string, goal: string, route: RoutePin
     return rtn.run;
 }
 
+// a relaunch or a resume starts the new process before it returns, which outlasts the default 5s
+const RELAUNCH_LEAD_TIMEOUT_MS = 60_000;
+
 // Restart a failed phase's stopped worker in its own session and tab; the backend refuses, with the reason,
 // a run it cannot resume.
 export async function resumeRun(channelId: string, runId: string, phaseIdx: number): Promise<void> {
-    await RpcApi.AdvanceRunCommand(TabRpcClient, {
-        channelid: channelId,
-        runid: runId,
-        phaseidx: phaseIdx,
-        action: "resume",
-    });
+    await RpcApi.AdvanceRunCommand(
+        TabRpcClient,
+        { channelid: channelId, runid: runId, phaseidx: phaseIdx, action: "resume" },
+        { timeout: RELAUNCH_LEAD_TIMEOUT_MS }
+    );
 }
-
-// a relaunch starts the new lead's process before it returns, which outlasts the default 5s
-const RELAUNCH_LEAD_TIMEOUT_MS = 60_000;
 
 // Start a new lead for a dag run whose lead is down; the backend refuses, with the reason, one that is still running.
 export function relaunchLead(channelId: string, runId: string): Promise<void> {

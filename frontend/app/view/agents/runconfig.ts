@@ -145,7 +145,7 @@ export function launchBlocker(input: LaunchBlockerInput): string | null {
     if (input.shape === "orchestrator" && input.start === "plan") {
         const path = input.planPath.trim();
         if (path === "") {
-            return "Give the plan's absolute path";
+            return "Give the plan's path";
         }
         if (input.preview == null || input.preview.path !== path) {
             return "Reading the plan…";

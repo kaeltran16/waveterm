@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const stopRunWorkerCommand = vi.fn();
 const cancelRunCommand = vi.fn();
 const createRunCommand = vi.fn();
+const dagActionCommand = vi.fn();
+const advanceRunCommand = vi.fn();
 const pushModal = vi.fn();
 
 vi.mock("@/app/store/global-atoms", async () => {
@@ -16,6 +18,8 @@ vi.mock("@/app/store/wshclientapi", () => ({
         StopRunWorkerCommand: (...args: any[]) => stopRunWorkerCommand(...args),
         CancelRunCommand: (...args: any[]) => cancelRunCommand(...args),
         CreateRunCommand: (...args: any[]) => createRunCommand(...args),
+        DagActionCommand: (...args: any[]) => dagActionCommand(...args),
+        AdvanceRunCommand: (...args: any[]) => advanceRunCommand(...args),
     },
 }));
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
@@ -31,7 +35,9 @@ import {
     confirmCancelRun,
     createRun,
     createRunPayload,
+    relaunchLead,
     resolvedProfileAtom,
+    resumeRun,
     stopRunWorker,
     stoppingWorkerIdsAtom,
 } from "./runactions";
@@ -129,6 +135,13 @@ describe("createRunPayload", () => {
                 designFirst: "canvas",
             })
         ).toStrictEqual({ ...base, mode: "orchestrator", designfirst: "canvas" });
+    });
+
+    // the server joins the run to the session that started it, whatever the shape
+    it.each([undefined, "quick", "orchestrator"])("sends the opener's block as originblockid for mode %s", (mode) => {
+        expect(
+            createRunPayload("w", "c", "g", { runtime: "pi" } as RoutePin, { mode, originBlockId: "block-7" })
+        ).toStrictEqual({ ...base, mode, originblockid: "block-7" });
     });
 
     // the server refuses both on a quick run
@@ -258,6 +271,29 @@ describe("createRun", () => {
     it("throws a clear error when the server returns no run", async () => {
         createRunCommand.mockResolvedValueOnce({ run: null });
         await expect(createRun("ch-1", "goal", { runtime: "claude" })).rejects.toThrow("returned no run");
+    });
+});
+
+// both start a process before they return, which outlasts the default 5s
+describe("actions that wait on a started process", () => {
+    it.each([
+        [
+            "relaunchLead",
+            () => relaunchLead("c1", "r1"),
+            dagActionCommand,
+            { channelid: "c1", runid: "r1", taskid: "", action: "relaunch-lead" },
+        ],
+        [
+            "resumeRun",
+            () => resumeRun("c1", "r1", 2),
+            advanceRunCommand,
+            { channelid: "c1", runid: "r1", phaseidx: 2, action: "resume" },
+        ],
+    ])("%s waits up to a minute", async (_name, act, command, data) => {
+        command.mockReset();
+        command.mockResolvedValueOnce(undefined);
+        await act();
+        expect(command).toHaveBeenCalledWith(expect.anything(), data, { timeout: 60_000 });
     });
 });
 
