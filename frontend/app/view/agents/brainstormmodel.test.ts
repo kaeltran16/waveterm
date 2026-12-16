@@ -780,7 +780,7 @@ describe("treeLine", () => {
     });
 
     it("says what Arc knows of the run, even while asking", () => {
-        const wait = { key: "1", text: "?", reason: "Question 1", line: "asking question 1" };
+        const wait = { key: "1", text: "?", reason: "Question 1", line: "question 1" };
         expect(treeLine(f, wait, "merged · run abcdef01")).toEqual({
             text: "merged · run abcdef01",
             runId: "abcdef0123456789",
@@ -790,7 +790,7 @@ describe("treeLine", () => {
     it("names asking, the builder check, working and the default", () => {
         const q = { n: 4, text: "?", part: "a" };
         const asking = file({ question: q });
-        expect(treeLine(asking, brainstormWait(asking, NO_CHECK))).toEqual({ text: "asking question 4" });
+        expect(treeLine(asking, brainstormWait(asking, NO_CHECK))).toEqual({ text: "question 4" });
         expect(treeLine(file({ check: { yours: [], calls: [], answered: [] } }), null).text).toBe("builder check");
         expect(treeLine(file({ working: "Writing" }), null).text).toBe("writing up your answer");
         expect(treeLine(file(), null)).toEqual({ text: "in progress" });

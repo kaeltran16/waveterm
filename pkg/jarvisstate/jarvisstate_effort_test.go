@@ -36,7 +36,7 @@ func TestEffortSummaryCarriesNewestNoteAcrossChunks(t *testing.T) {
 	eff := &waveobj.Effort{
 		OID:   "eff-2",
 		Title: "Anomaly-driven hypothesis system",
-		Notes: []waveobj.EffortNote{{Ts: 100, Text: "effort created"}},
+		Notes: []waveobj.EffortNote{{Ts: 100, Text: EffortCreatedNote}},
 		Chunks: []waveobj.EffortChunk{
 			{Label: "A1", Status: "done", Notes: []waveobj.EffortNote{{Ts: 300, Text: "older", Author: "agent"}}},
 			{Label: "C0", Status: "active", Notes: []waveobj.EffortNote{
@@ -66,8 +66,19 @@ func TestEffortSummaryLastNoteIsCapped(t *testing.T) {
 }
 
 func TestEffortSummaryWithoutNotesHasNoLastNote(t *testing.T) {
-	if got := EffortSummaryOf(&waveobj.Effort{OID: "eff-4"}).LastNote; got != nil {
-		t.Fatalf("last note = %+v, want nil", got)
+	cases := []struct {
+		name  string
+		notes []waveobj.EffortNote
+	}{
+		{"no notes", nil},
+		{"only Arc's creation note", []waveobj.EffortNote{{Ts: 100, Text: EffortCreatedNote}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EffortSummaryOf(&waveobj.Effort{OID: "eff-4", Notes: tc.notes}).LastNote; got != nil {
+				t.Fatalf("last note = %+v, want nil", got)
+			}
+		})
 	}
 }
 

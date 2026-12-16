@@ -151,6 +151,44 @@ describe("autonomyFace", () => {
         expect([face?.state, face?.text]).toEqual(["paused", "nothing new starts"]);
     });
 
+    // the conductor's tab:con writes as agent:con
+    it.each<[string, EffortAutonomy, EffortLastNote, string]>([
+        ["you, for your note", { state: "auto", conductor: "tab:con" }, { ...NOTE, author: "you" }, "you"],
+        [
+            "agent, for another agent's session",
+            { state: "auto", conductor: "tab:con" },
+            { ...NOTE, author: "agent", session: "agent:other" },
+            "agent",
+        ],
+        [
+            "conductor, for its own session",
+            { state: "auto", conductor: "tab:con" },
+            { ...NOTE, author: "agent", session: "agent:con" },
+            "conductor",
+        ],
+        [
+            "conductor, for an agent note Arc wrote with no session",
+            { state: "auto", conductor: "tab:con" },
+            { ...NOTE, author: "agent" },
+            "conductor",
+        ],
+        ["conductor, for a note with no author", { state: "auto", conductor: "tab:con" }, NOTE, "conductor"],
+        [
+            "agent, for a closed conductor's own note",
+            { state: "stopped", workspace: "ws-1" },
+            { ...NOTE, author: "agent", session: "agent:con" },
+            "agent",
+        ],
+        [
+            "conductor, when done: the line is its summary",
+            { state: "done", conductor: "tab:con", summary: "landed on main" },
+            { ...NOTE, author: "you" },
+            "conductor",
+        ],
+    ])("names who wrote the last note: %s", (_, a, lastnote, who) => {
+        expect(autonomyFace(a, { lastnote, waits: [], wake: null, now: NOW })?.who).toBe(who);
+    });
+
     it("says the kickoff is with you before the conductor has written a note", () => {
         const face = autonomyFace({ state: "kickoff" }, { waits: [], wake: null, now: NOW });
         expect([face?.who, face?.when, face?.text]).toEqual(["conductor", "", "kickoff with you"]);

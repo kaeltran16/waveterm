@@ -119,10 +119,13 @@ function cropPng(w = 300, h = 76) {
 }
 
 const SHOT = (n, what) => `cdp-shots/rendered-bs-rows-${n}-${what}.png`;
+// about the transcript column beside an open pane in a 1000px window, where a fixed origin note cut a question to a letter
+const TIGHT_PX = 360;
 
 export default (kit) => {
     const { scenario, agentPage, polishWaitFor, polishNap, narrow, widen, closePaneTabs, RV, WAIT_MS } = kit;
     const FEED = `${RV}?.querySelector("[data-rendered-feed]")`;
+    const COLUMN = `${RV}?.querySelector("[data-rendered-column]")`;
 
     // every brainstorm row the feed draws, in order: its kind, flat text, origin, and the answer's font size
     const readRows = (h) =>
@@ -362,6 +365,27 @@ export default (kit) => {
                         parseFloat(q1?.size ?? "0") < parseFloat(q1Wide?.size ?? "0"),
                     { wide: q1Wide?.size, narrow: q1?.size, compact: rows.map((r) => `${r.kind}:${r.compact}`) },
                 ];
+            });
+
+            await step(`a column ${TIGHT_PX}px wide: each folded answer's question shows more than its first letter`, async () => {
+                const narrowed = await narrow(h);
+                await h.ev(`(() => { const c = ${COLUMN}; if (c) c.style.maxWidth = "${TIGHT_PX}px"; return true; })()`);
+                await polishWaitFor(h, `(${COLUMN}?.getBoundingClientRect().width ?? 0) <= ${TIGHT_PX}`, WAIT_MS);
+                // the question's span is found by its text; it shows more than a letter when it fits its first two and the ellipsis
+                const seen = await h.ev(`(() => {
+                    const qs = ${JSON.stringify([Q1.q, Q2.q, Q4.q, BUILDER_Q])};
+                    const rows = [...(${FEED}?.querySelectorAll("[data-rbs-row='answer']") ?? [])];
+                    const pen = document.createElement("canvas").getContext("2d");
+                    return qs.map((q) => {
+                        const span = rows.map((r) => [...r.querySelectorAll("button span")].find((s) => s.textContent === q)).find(Boolean);
+                        if (!span) return { q, found: false };
+                        pen.font = getComputedStyle(span).font;
+                        return { q, found: true, shown: span.clientWidth, twoLetters: pen.measureText(q.slice(0, 2) + "\\u2026").width };
+                    });
+                })()`);
+                await h.shot(SHOT(8, "narrow-questions"));
+                const widened = await widen(h);
+                return [narrowed && widened && seen.every((s) => s.found && s.shown > s.twoLetters), seen];
             });
         }),
     ];

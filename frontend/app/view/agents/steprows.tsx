@@ -715,7 +715,7 @@ function ImageReadsRow({
                 <div className={cn("border-t border-edge-faint", compact ? "pl-2.5" : "pl-3.5")}>
                     {steps.map((step) => (
                         <StepRow
-                            key={step.index}
+                            key={base + step.index}
                             step={step}
                             renderers={renderers}
                             latest={latest}
@@ -752,7 +752,8 @@ export function StepBox({
     latest: boolean;
     ctx: TranscriptContext;
     compact: boolean;
-    // the stream's head trim (entryBase), so a row's transcript cursor stop keeps its key as the timeline's rows do
+    // the stream's head trim (entryBase), so a row's key and transcript cursor stop survive a trim as the timeline's rows
+    // do: a remounted row drops the step a reader opened
     base?: number;
 }) {
     return (
@@ -768,7 +769,11 @@ export function StepBox({
             <AnimatePresence initial={false}>
                 {stepRows(steps, thoughts).map((row) => (
                     <motion.div
-                        key={row.kind === "thought" ? "t" + row.index : row.kind === "images" ? row.steps[0].index : row.step.index}
+                        key={
+                            row.kind === "thought"
+                                ? "t" + (base + row.index)
+                                : base + (row.kind === "images" ? row.steps[0].index : row.step.index)
+                        }
                         variants={composerReveal}
                         initial="initial"
                         animate="animate"

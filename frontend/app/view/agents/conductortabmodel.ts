@@ -82,6 +82,9 @@ const NEXT_MAX = 60;
 // past this many live runs and workers the line counts them instead of naming them
 const NAMED_MAX = 2;
 const NOTHING_LIVE = "nothing working yet";
+const ALL_DONE = "all chunks done";
+// statuses a chunk is finished in, as the bar's count reads them
+const FINISHED = new Set(["done", "skipped"]);
 const UNDER_FEED = "Newer events are under Since you looked.";
 const CONDUCTOR = "Conductor";
 const DONE_TASK = "done";
@@ -154,8 +157,9 @@ type Happening = { key: string; weight: number; one: string; many: (n: number) =
 
 const clipNext = (s: string) => (s.length > NEXT_MAX ? `${s.slice(0, NEXT_MAX).trimEnd()}…` : s);
 
-// a chunk's number names its run or worker, as the board's "50 started" does
-const byChunk = (chunk: number | null, noun: string, id: string) => (chunk != null ? `${chunk}` : `${noun} ${id}`);
+// a chunk's number names its run or worker, as a chunk: a bare "5 held" reads as five holds
+const byChunk = (chunk: number | null, noun: string, id: string) =>
+    chunk != null ? `chunk ${chunk}` : `${noun} ${id}`;
 
 function happening(e: TimelineEntry): Happening {
     switch (e.kind) {
@@ -174,11 +178,16 @@ function happening(e: TimelineEntry): Happening {
             return { key: "ask", weight: 1, one, many: (n) => `${plural(n, "worker")} were answered` };
         }
         case "parked":
-            return { key: "parked", weight: 1, one: `${e.chunk} parked`, many: (n) => `${plural(n, "chunk")} parked` };
+            return {
+                key: "parked",
+                weight: 1,
+                one: `chunk ${e.chunk} parked`,
+                many: (n) => `${plural(n, "chunk")} parked`,
+            };
         case "chunks-added":
             return { key: "added", weight: e.count, one: "a chunk added", many: (n) => `${plural(n, "chunk")} added` };
         case "done-line":
-            return { key: "done-line", weight: 1, one: "the done line moved", many: () => "the done line moved" };
+            return { key: "done-line", weight: 1, one: "a chunk done", many: (n) => `${plural(n, "chunk")} done` };
         case "checkin": {
             if (e.answer === "cleared") {
                 const many = (n: number) => `${plural(n, "check-in")} cleared`;
@@ -246,10 +255,12 @@ function standingOf(i: ConductorTabInput): ConductorStanding {
 }
 
 function footerOf(i: ConductorTabInput): ConductorFooter {
+    const chunks = i.effort.chunks;
+    const allDone = chunks.length > 0 && chunks.every((c) => FINISHED.has(c.status));
     return {
-        segments: i.effort.chunks.map((c) => chunkTone(c.status)),
+        segments: chunks.map((c) => chunkTone(c.status)),
         progress: i.overview.progress,
-        live: i.overview.live || NOTHING_LIVE,
+        live: i.overview.live || (allDone ? ALL_DONE : NOTHING_LIVE),
         branch: i.overview.branch,
     };
 }

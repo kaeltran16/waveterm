@@ -10,12 +10,11 @@ const MIN_EARLIER_DAYS = 5;
 const FINISHED = 3;
 const UNVERIFIED = 4;
 const MOVED = 3;
-const TODAY = 5;
-const WEEK = 14;
-const EARLIER_TODAY = 2;
 // three initiative digests, three runs and a decision
 const SINCE_ROWS = 7;
-const DAY_COUNTS = [2, 2, 1, 1, 2, 1];
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+// a fixed 600 ms caught the day a chip replaced still leaving, with check:ts running beside
+const DAY_OPEN_WAIT_MS = 5000;
 const LATEST = "chose a stored state time over deriving it";
 // a run finished yesterday (HUB_SHIPPED), listed under its day until the cursor is set before it
 const OTHER_DAY_RUN = "r-hub-sh-day1";
@@ -31,6 +30,51 @@ const BEHIND_LIB = `
     const part = (name) => document.querySelector('[data-jarvis-behind="' + name + '"]');
     const historyEl = () => document.querySelector('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history]');
     const rows = () => [...(historyEl()?.querySelectorAll("[data-jarvis-brief-row]") ?? [])];
+`;
+
+// what the Hub should count from the hub fixture's own run dates at the page's clock. The fixture dates its rows when
+// the app loads, so an app loaded before midnight holds none of today's after it.
+const WANT_LIB = `
+    const want = await (async () => {
+        const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const snap = BRIEFING_FIXTURES.hub.load.snapshot;
+        const now = Date.now();
+        const midnight = new Date(now).setHours(0, 0, 0, 0);
+        const week = snap.state.projects
+            .flatMap((p) => p.shipped ?? [])
+            .filter((s) => s.completedts >= now - ${WEEK_MS})
+            .sort((a, b) => b.completedts - a.completedts);
+        const before = week.filter((s) => s.completedts < snap.actualCursor);
+        const days = new Map();
+        for (const s of before.filter((s) => s.completedts < midnight)) {
+            const day = new Date(s.completedts).toDateString();
+            days.set(day, [...(days.get(day) ?? []), s.goal]);
+        }
+        return {
+            today: week.filter((s) => s.completedts >= midnight).length,
+            week: week.length,
+            earlierToday: before.filter((s) => s.completedts >= midnight).length,
+            // each earlier day's run goals, newest day first
+            days: [...days.values()],
+            sinceDay: new Date(snap.actualCursor).toDateString() === new Date(now).toDateString() ? "today" : "yesterday",
+        };
+    })();
+`;
+
+// History's head, groups and day chips hold the counts the fixture's dates give
+const historyCounts = (open, want) =>
+    open.head.includes(`${want.today} today · ${want.week} this week`) &&
+    open.groups.length === (want.earlierToday > 0 ? 2 : 1) &&
+    /^Since you looked/.test(open.groups[0]) &&
+    (want.earlierToday === 0 || new RegExp(`^Earlier today ?${want.earlierToday} runs?$`).test(open.groups[1])) &&
+    open.chips.length === want.days.length &&
+    open.chips.every((c, i) => /^\d\d-\d\d \d+$/.test(c) && c.endsWith(` ${want.days[i].length}`));
+
+// History as it stands: its head, groups and day chips
+const HISTORY_READ = `
+    head: flat(historyEl()?.querySelector("[data-jarvis-history-head]")),
+    groups: [...(historyEl()?.querySelectorAll("[data-jarvis-history-group]") ?? [])].map(flat),
+    chips: [...(historyEl()?.querySelectorAll("[data-jarvis-history-day]") ?? [])].map(flat),
 `;
 
 async function columnStep(h) {
@@ -75,7 +119,7 @@ async function columnStep(h) {
 }
 
 async function lineStep(h) {
-    const got = await lookEval(h, `${BEHIND_LIB}
+    const got = await lookEval(h, `${BEHIND_LIB} ${WANT_LIB}
         const { briefTrayOpenAtom } = await mod("app/view/jarvis/briefbehind.tsx");
         const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
         const cursor = new Date(BRIEFING_FIXTURES.hub.load.snapshot.actualCursor);
@@ -87,7 +131,8 @@ async function lineStep(h) {
         probe.remove();
         const before = globalStore.get(briefTrayOpenAtom);
         const out = {
-            cursor: "since today " + two(cursor.getHours()) + ":" + two(cursor.getMinutes()),
+            want,
+            cursor: "since " + want.sinceDay + " " + two(cursor.getHours()) + ":" + two(cursor.getMinutes()),
             since: flat(part("since")),
             finished: flat(part("finished")),
             unverified: flat(part("unverified")),
@@ -113,7 +158,7 @@ async function lineStep(h) {
             got.moved === `${MOVED} initiatives moved` &&
             /^latest \d\d:\d\d/.test(got.latest) &&
             got.latest.endsWith(LATEST) &&
-            got.counts === `today ${TODAY} · week ${WEEK}` &&
+            got.counts === `today ${got.want.today} · week ${got.want.week}` &&
             got.tray[0] === false &&
             got.tray[1] === true,
         detail: JSON.stringify(got),
@@ -121,20 +166,17 @@ async function lineStep(h) {
 }
 
 async function historyStep(h) {
-    const open = await lookEval(h, `${BEHIND_LIB}
+    const open = await lookEval(h, `${BEHIND_LIB} ${WANT_LIB}
         part("history")?.click();
         await until(() => historyEl() != null, 3000);
         await nap(600);
         const r = historyEl()?.getBoundingClientRect();
-        const groups = [...(historyEl()?.querySelectorAll("[data-jarvis-history-group]") ?? [])].map(flat);
-        const chips = [...(historyEl()?.querySelectorAll("[data-jarvis-history-day]") ?? [])].map(flat);
         return {
+            want,
             pressed: part("history")?.getAttribute("aria-pressed") ?? null,
             inWindow: r != null && r.width > 0 && r.left >= 0 && r.right <= window.innerWidth && r.top < window.innerHeight,
-            head: flat(historyEl()?.querySelector("[data-jarvis-history-head]")),
             markSeen: historyEl()?.querySelector("[data-jarvis-history-head] [data-jarvis-brief-mark-seen]") != null,
-            groups,
-            chips,
+            ${HISTORY_READ}
             rows: rows().length,
             unverified: rows().filter((x) => /unverified$/.test(flat(x))).length,
         };
@@ -142,12 +184,16 @@ async function historyStep(h) {
     await h.shot("cdp-shots/hub-layout-4-history.png");
     const day = await lookEval(h, `${BEHIND_LIB}
         const before = rows().length;
-        historyEl()?.querySelector("[data-jarvis-history-day]")?.click();
-        await nap(600);
-        const opened = rows().slice(before).map(flat);
-        historyEl()?.querySelectorAll("[data-jarvis-history-day]")[2]?.click();
-        await nap(600);
-        return { opened, next: rows().slice(before).map(flat) };
+        // a day's rows are in once the list holds as many as its chip counts, the day it replaced gone
+        const openDay = async (i) => {
+            const chip = historyEl()?.querySelectorAll("[data-jarvis-history-day]")[i];
+            chip?.click();
+            const n = Number(flat(chip).split(" ").pop());
+            await until(() => rows().length - before === n, ${DAY_OPEN_WAIT_MS});
+            return rows().slice(before).map(flat);
+        };
+        const opened = await openDay(0);
+        return { opened, next: await openDay(2) };
     `);
     await h.shot("cdp-shots/hub-layout-5-history-day.png");
     return {
@@ -155,18 +201,14 @@ async function historyStep(h) {
         ok:
             open.pressed === "true" &&
             open.inWindow &&
-            open.head.includes(`${TODAY} today · ${WEEK} this week`) &&
             open.markSeen &&
-            open.groups.length === 2 &&
+            historyCounts(open, open.want) &&
             /^Since you looked ?\d\d:\d\d$/.test(open.groups[0]) &&
-            new RegExp(`^Earlier today ?${EARLIER_TODAY} runs$`).test(open.groups[1]) &&
-            open.chips.length === DAY_COUNTS.length &&
-            open.chips.every((c, i) => /^\d\d-\d\d \d+$/.test(c) && c.endsWith(` ${DAY_COUNTS[i]}`)) &&
-            open.rows === SINCE_ROWS + EARLIER_TODAY &&
-            day.opened.length === DAY_COUNTS[0] &&
-            day.opened.some((r) => r.includes("Cockpit thumbs flake")) &&
-            day.next.length === DAY_COUNTS[2] &&
-            day.next[0].includes("Vault sync retry"),
+            open.rows === SINCE_ROWS + open.want.earlierToday &&
+            day.opened.length === open.want.days[0].length &&
+            open.want.days[0].some((goal) => day.opened.some((r) => r.includes(goal))) &&
+            day.next.length === open.want.days[2].length &&
+            day.next[0].includes(open.want.days[2][0]),
         detail: JSON.stringify({ open, day }),
     };
 }
@@ -251,6 +293,69 @@ async function otherDayStep(h) {
     };
 }
 
+// the page's Date back to the real one, after midnightStep moved it
+const restoreClock = (h) =>
+    lookEval(h, `
+        if (window.__hubLayoutRealDate == null) return false;
+        window.Date = window.__hubLayoutRealDate;
+        delete window.__hubLayoutRealDate;
+        return true;
+    `);
+
+// the page's clock at 00:30 after the day the fixture was dated on, as an app loaded the evening before reads it: the
+// counts and History hold the fixture's runs on their own days, none of them today's
+async function midnightStep(h) {
+    let got;
+    try {
+        got = await lookEval(h, `${BEHIND_LIB}
+            const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
+            const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+            const Real = Date;
+            const at = new Real(BRIEFING_FIXTURES.hub.load.snapshot.queryStartedAt);
+            at.setDate(at.getDate() + 1);
+            at.setHours(0, 30, 0, 0);
+            const shift = at.getTime() - Real.now();
+            window.__hubLayoutRealDate = Real;
+            window.Date = class extends Real {
+                constructor(...args) {
+                    if (args.length === 0) super(Real.now() + shift);
+                    else super(...args);
+                }
+                static now() {
+                    return Real.now() + shift;
+                }
+            };
+            ${WANT_LIB}
+            globalStore.set(briefingFixtureAtom, "empty");
+            await nap(100);
+            globalStore.set(briefingFixtureAtom, "hub");
+            await until(() => flat(part("counts")) === "today " + want.today + " · week " + want.week, 5000);
+            if (historyEl() == null) part("history")?.click();
+            await until(() => historyEl()?.querySelector("[data-jarvis-history-head]") != null, 5000);
+            await nap(600);
+            return {
+                clock: new Date().toString(),
+                want,
+                counts: flat(part("counts")),
+                ${HISTORY_READ}
+            };
+        `);
+        await h.shot("cdp-shots/hub-layout-6-midnight.png");
+    } finally {
+        await restoreClock(h);
+    }
+    return {
+        step: "the page's clock at 00:30 the next day: today's count and History's groups and days come from the runs' own dates",
+        ok:
+            / 00:3\d:/.test(got.clock) &&
+            got.want.today === 0 &&
+            got.want.earlierToday === 0 &&
+            got.counts === `today ${got.want.today} · week ${got.want.week}` &&
+            historyCounts(got, got.want),
+        detail: JSON.stringify(got),
+    };
+}
+
 async function nothingNewStep(h) {
     const got = await lookEval(h, `${BEHIND_LIB}
         const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
@@ -311,10 +416,12 @@ export const hubLayout = {
         steps.push(await lineStep(h));
         steps.push(await historyStep(h));
         steps.push(await otherDayStep(h));
+        steps.push(await midnightStep(h));
         steps.push(await nothingNewStep(h));
         return steps;
     },
     async teardown(h) {
+        await restoreClock(h);
         await restoreOtherDay(h);
         await leaveHub(h);
     },

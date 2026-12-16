@@ -33,6 +33,8 @@ import {
 
 const MIN_WIDTH = 1384;
 const MIN_UNVERIFIED = 4;
+// the tray act steps wait on what they look for this long: 2 s failed with the machine at full load
+const TRAY_WAIT_MS = 15000;
 
 // what the hub fixture has waiting. Its other blocked run is its lead's, so the list leaves it out
 const WAITING = 10;
@@ -174,7 +176,7 @@ async function actStep(h) {
     await holdRpc(h, "AckRunCommand");
     const acked = await lookEval(h, `${TRAY_LIB}
         row(${JSON.stringify(ACKED)})?.querySelector('[data-jarvis-queue-act="ack-run"]')?.click();
-        const gone = await until(() => row(${JSON.stringify(ACKED)}) == null, 2000);
+        const gone = await until(() => row(${JSON.stringify(ACKED)}) == null, ${TRAY_WAIT_MS});
         await nap(400);
         return { gone, open: trayEl() != null, chip: flat(chip()), rows: rows().length };
     `);
@@ -193,11 +195,11 @@ async function actStep(h) {
     `);
     await h.shot("cdp-shots/hub-waiting-5-cursor.png");
     const closes = await lookEval(h, `${TRAY_LIB}
-        const gone = () => until(() => trayEl() == null, 2000);
+        const gone = () => until(() => trayEl() == null, ${TRAY_WAIT_MS});
         await press("Escape", "Escape");
         const escape = { gone: await gone(), onHub: document.querySelector('[data-jarvis-region="brief"]') != null };
         document.querySelector('[data-jarvis-behind="unverified"]')?.click();
-        const fromLine = await until(() => trayEl() != null, 2000);
+        const fromLine = await until(() => trayEl() != null, ${TRAY_WAIT_MS});
         await nap(500);
         // a press inside is not one outside
         trayEl().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
@@ -210,7 +212,7 @@ async function actStep(h) {
     const opened = await lookEval(h, `${TRAY_LIB}
         row(${JSON.stringify(BLOCKED)})?.querySelector('[data-jarvis-queue-act="open"]')?.click();
         const tab = await until(() => ${HUB_RUN} != null, 8000);
-        return { tab, text: flat(${HUB_RUN}).slice(0, 200), gone: await until(() => trayEl() == null, 2000) };
+        return { tab, text: flat(${HUB_RUN}).slice(0, 200), gone: await until(() => trayEl() == null, ${TRAY_WAIT_MS}) };
     `);
     await h.shot("cdp-shots/hub-waiting-6-run-tab.png");
     await hubRest(h);

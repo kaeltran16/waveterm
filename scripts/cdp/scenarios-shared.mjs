@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { waitFor } from "./attach.mjs";
 import { formatResults } from "./report.mjs";
 
 // A step this profile cannot run: no record holding a decision, no pi session focused. Neither a pass nor a
@@ -54,17 +55,69 @@ export const git = (dir, ...args) =>
         },
     });
 
-// the app's own reload, waited out until the shell is back up
+// how long a reloaded app may take to bring its shell back: 30 s ran out at 100% CPU (diff-comments' start)
+export const RELOAD_BOOT_MS = 120_000;
+
+// the app's own reload, waited out until the shell is back up. The marker goes with the old page, so its nav is
+// never read as the new one's
 export async function reloadApp(h) {
     try {
-        await h.ev("location.reload()");
+        await h.ev("window.__cdpReloading = true; location.reload()");
     } catch {
         /* the evaluate is cut off by the navigation it just started */
     }
-    for (let waited = 0; waited < 30000; waited += 500) {
-        const up = await h.ev("!!window.TabRpcClient && !!document.querySelector('nav button')").catch(() => false);
-        if (up) break;
-        await new Promise((r) => setTimeout(r, 500));
+    const up = await waitFor(h.ev, "!window.__cdpReloading && !!window.TabRpcClient && !!document.querySelector('nav button')", RELOAD_BOOT_MS);
+    if (!up) throw new Error(`the app did not render its nav and set its rpc client within ${RELOAD_BOOT_MS / 1000}s of a reload`);
+}
+
+// a sampled transition runs this many times its speed, so a busy machine's few frames still land inside it
+const SLOW_RATE = 0.1;
+// how long a step waits for a transition to come to rest, slowed (the longest sampled, 360 ms, takes 3.6 s) or on a
+// busy machine
+export const REST_WAIT_MS = 15_000;
+// the slowed timeline trails the real clock once a sample ends; it runs this fast until it is back
+const CATCH_UP_RATE = 2;
+const CATCH_UP_MS = 30_000;
+const CATCH_UP_POLL_MS = 10;
+// motion's JS frames read performance.now (motion-dom's frameloop) and it stamps a WAAPI animation's start with it, so
+// while slowed the page clock is the document timeline's own time, as is a frame loop's requestAnimationFrame stamp
+const SLOW_CLOCK = `(() => {
+    if (window.__slowClock) return false;
+    window.__slowClock = { raf: window.requestAnimationFrame, now: performance.now.bind(performance) };
+    performance.now = () => document.timeline.currentTime;
+    window.requestAnimationFrame = (cb) => window.__slowClock.raf.call(window, () => cb(document.timeline.currentTime));
+    return true;
+})()`;
+const CAUGHT_UP = `!window.__slowClock || document.timeline.currentTime >= window.__slowClock.now()`;
+const REAL_CLOCK = `(() => {
+    const c = window.__slowClock;
+    if (!c) return false;
+    delete performance.now;
+    window.requestAnimationFrame = c.raf;
+    delete window.__slowClock;
+    return true;
+})()`;
+
+// the timeline run level with the real clock, then both at real speed: left behind, every later motion animation
+// would start late by the gap
+async function realSpeed(h) {
+    await h.cdp("Animation.setPlaybackRate", { playbackRate: CATCH_UP_RATE });
+    const caught = await waitFor(h.ev, CAUGHT_UP, CATCH_UP_MS, CATCH_UP_POLL_MS);
+    await h.cdp("Animation.setPlaybackRate", { playbackRate: 1 });
+    await h.ev(REAL_CLOCK);
+    if (!caught) throw new Error(`the slowed animation timeline did not catch up with the clock within ${CATCH_UP_MS / 1000}s`);
+}
+
+// runs sample with the page's animations slowed to SLOW_RATE: CSS transitions and WAAPI ones (motion's opacity) through
+// the document timeline's rate, motion's JS ones (height, x/y, layoutId) through the page clock. Both are put back
+// however sample ends, so later steps see real speed
+export async function slowed(h, sample) {
+    await h.cdp("Animation.setPlaybackRate", { playbackRate: SLOW_RATE });
+    try {
+        await h.ev(SLOW_CLOCK);
+        return await sample();
+    } finally {
+        await realSpeed(h);
     }
 }
 

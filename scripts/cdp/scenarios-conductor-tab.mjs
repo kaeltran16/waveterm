@@ -7,7 +7,7 @@
 // landings, the live run's start, the call with its why and the answered ask are fresh; teardown puts it back.
 //
 // Steps: main, waits, stale, none, open-work, chunk-link, unblock (its writes answered in the page), hub, zoom, paused,
-// stop (its write answered in the page), happened, other-day, checkin, done, strip.
+// stop (its write answered in the page), happened, other-day, checkin, done, finished, strip.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, pinDefaultView, restoreDefaultView, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -478,7 +478,7 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                 return [ok, { drawn, line, acting }];
             });
 
-            await step("stale: a status older than its newest events dims its headline and points and shows its note first; the parked card stays, so the dot stays amber", async () => {
+            await step("stale: a status older than its newest events dims its headline and points and shows its note first, naming the ticked chunks as chunks done and the parked and answered chunks by number; the parked card stays, so the dot stays amber", async () => {
                 await seedDetail(h, stale(f, now));
                 const drawn = await waitRead(h, `(o) => o.body?.staleNote != null`);
                 await settle(h);
@@ -489,6 +489,10 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                     drawn &&
                     b.staleNote.startsWith("Written before ") &&
                     b.staleNote.endsWith("Newer events are under Since you looked.") &&
+                    b.staleNote.includes(`${LANDED_TITLES.length} chunks done`) &&
+                    b.staleNote.includes(`chunk ${N.parked} parked`) &&
+                    b.staleNote.includes(`chunk ${N.ask} was answered`) &&
+                    !b.staleNote.includes("done line") &&
                     b.staleFirst &&
                     b.dim &&
                     b.points.every((p) => p.dim) &&
@@ -838,6 +842,18 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                 const ok = drawn && o.body.line.badge === "done" && o.body.report.includes(SUMMARY) && o.body.cards.length === 0 && !o.tabs[0].waiting;
                 await seedDetail(h, main(f, now));
                 return [ok, { drawn, o }];
+            });
+
+            await step("finished: every chunk done while the conductor is still in auto, nothing live: the footer reads all chunks done", async () => {
+                const e = main(f, now);
+                await seedDetail(h, { ...e, chunks: e.chunks.map((c) => ({ ...c, status: "done", workrefs: [], wakets: undefined })) });
+                const drawn = await waitRead(h, `(o) => o.body?.progress === "8 of 8 chunks done"`);
+                await settle(h);
+                const o = await read(h);
+                await h.shot(SHOT(9, "finished"));
+                await seedDetail(h, main(f, now));
+                const ok = drawn && o.body.line.badge === "auto" && o.body.live === "all chunks done";
+                return [ok, { drawn, badge: o?.body?.line.badge, progress: o?.body?.progress, live: o?.body?.live }];
             });
 
             await step("strip: the collapsed strip's waiting count includes the parked card", async () => {

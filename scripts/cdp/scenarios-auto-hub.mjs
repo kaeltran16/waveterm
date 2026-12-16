@@ -142,6 +142,37 @@ export const autoHub = {
             detail: JSON.stringify(initiatives),
         });
         await h.shot("cdp-shots/auto-hub-2-initiatives.png");
+
+        // 2b. the auto row's last note written by an agent other than its conductor reads "agent": the note is set on
+        // the fixture's own row in the page, and put back after, so no other scenario counts another row
+        const otherWriter = await lookEval(h, `
+            const fx = ${FIXTURE};
+            const F = await mod("app/view/jarvis/briefingfixtures.ts");
+            const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const orig = F.BRIEFING_FIXTURES.autonomy;
+            const snap = orig.load.snapshot;
+            const efforts = snap.state.efforts.map((e) =>
+                e.title === fx.auto ? { ...e, lastnote: { ...e.lastnote, author: "agent", session: "agent:auto-hub-other-agent" } } : e
+            );
+            const reload = (fixture) => {
+                F.BRIEFING_FIXTURES.autonomy = fixture;
+                globalStore.set(briefingFixtureAtom, null);
+                globalStore.set(briefingFixtureAtom, "autonomy");
+            };
+            const line = () => flat(${rowsExpr}.find((el) => flat(el).includes(fx.auto))?.querySelector("[data-jarvis-autonomy-line]"));
+            reload({ ...orig, load: { ...orig.load, snapshot: { ...snap, state: { ...snap.state, efforts } } } });
+            const drawn = await until(() => line().startsWith("agent"), 4000);
+            const seen = line();
+            reload(orig);
+            const back = await until(() => line().startsWith("conductor"), 4000);
+            return { drawn, seen, back };
+        `);
+        steps.push({
+            step: "2b. an auto row whose last note another agent wrote names agent as its writer, not the conductor",
+            ok: otherWriter.drawn && otherWriter.seen.includes(fx.latest) && otherWriter.back,
+            detail: JSON.stringify(otherWriter),
+        });
         await moreInitiatives("less");
         await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
 

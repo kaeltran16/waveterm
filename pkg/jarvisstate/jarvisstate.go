@@ -312,11 +312,18 @@ func EffortSummaryOf(e *waveobj.Effort) wshrpc.EffortSummary {
 // summary ships in every ledger snapshot; the Brief shows one truncated line of it.
 const LastNoteMaxChars = 240
 
+// EffortCreatedNote is the note Arc writes, with no author, on a new initiative's trail. It records the creation, so it
+// is no note to pick up from.
+const EffortCreatedNote = "effort created"
+
 func lastNoteOf(e *waveobj.Effort) *wshrpc.EffortLastNote {
 	var newest *waveobj.EffortNote
 	chunk := ""
 	consider := func(notes []waveobj.EffortNote, label string) {
 		for i := range notes {
+			if notes[i].Text == EffortCreatedNote && notes[i].Author == "" {
+				continue
+			}
 			if newest == nil || notes[i].Ts > newest.Ts {
 				newest = &notes[i]
 				chunk = label
@@ -385,21 +392,10 @@ func Efforts(es []*waveobj.Effort) []wshrpc.EffortSummary {
 	return out
 }
 
-// nextChunkLabel is the chunk an initiative picks up next: the active one, else the first open one, a deferred one only
-// when nothing else is open. nextChunk in frontend/app/view/jarvis/effortmodel.ts applies the same rule.
+// nextChunkLabel is the chunk an initiative picks up next (jarvis.NextChunk).
 func nextChunkLabel(chunks []waveobj.EffortChunk) string {
-	open := func(c waveobj.EffortChunk) bool { return c.Status != "done" && c.Status != "skipped" }
-	picks := []func(waveobj.EffortChunk) bool{
-		func(c waveobj.EffortChunk) bool { return c.Status == "active" },
-		func(c waveobj.EffortChunk) bool { return open(c) && c.Status != "deferred" },
-		open,
-	}
-	for _, pick := range picks {
-		for _, c := range chunks {
-			if pick(c) {
-				return c.Label
-			}
-		}
+	if i := jarvis.NextChunk(chunks); i >= 0 {
+		return chunks[i].Label
 	}
 	return ""
 }

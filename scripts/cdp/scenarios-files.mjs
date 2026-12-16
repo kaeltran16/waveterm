@@ -1052,6 +1052,8 @@ const lineBox = (side, n) => {
 // roster agent (its block's cwd is the temp repo)
 const DC_AGENT_TOPIC = "verify-diff-comments-agent";
 const PLUS_HOVER_TRIES = 3;
+const RANGE_DRAFT_TRIES = 3;
+const RANGE_DRAFT_DEADLINE_MS = 20_000;
 const DC_POLICY_BOARD = "package retry\n\nfunc Budget() int {\n    return 8\n}\n\nfunc Floor() int {\n    return 1\n}\n";
 const DC_NOTE_RETURN = "Why 8? The incident note says five retries were enough. Put the reason in a comment above the return.";
 const DC_NOTE_FLOOR = "A floor of 1 means a zero budget can never be configured. Return 0 here and let Budget enforce the minimum.";
@@ -1104,6 +1106,8 @@ async function openDcRun(h, ctx, { until, q, rowSel }) {
             [{ ...stored, otype: "run", status: "done", report: "", evidence, landpath: tree }, false],
             FINAL_SHOTS_UICTX
         );
+        // UpdateObject publishes nothing, and a page that loaded the run before it keeps a planning run with no diff link
+        await lookEval(h, `const WOS = await mod("app/store/wos.ts"); await WOS.reloadWaveObject(${JSON.stringify(oref)});`);
         await h.goto("jarvis");
         await until(`typeof window.__openAddress === "function"`, 5000);
         await h.ev(`window.__openAddress(${JSON.stringify(oref)})`);
@@ -1405,14 +1409,49 @@ export const diffComments = {
             await clickAt(at.plus.x, at.plus.mid);
             return (await until(titleIs(`Comment on line ${n}`), 3000)) && comment(note);
         };
-        const commentOnRange = async (side, from, to, title, note) => {
-            if (!(await selectLines(side, from, to))) return false;
-            await key("m", "KeyM", 77, 0, "m");
-            return (await until(titleIs(title), 3000)) && comment(note);
+        // A drag under load can still start a row off (round 2: lines 2-3 for 1-3), so a draft naming another range is
+        // cancelled and the lines selected again. Each call's tries land in rangeTries for the step's detail.
+        const rangeTries = [];
+        const openRangeDraft = async (side, from, to, title) => {
+            const deadline = Date.now() + RANGE_DRAFT_DEADLINE_MS;
+            let tries = 0;
+            let ok = false;
+            while (!ok && tries < RANGE_DRAFT_TRIES && Date.now() < deadline) {
+                tries++;
+                if (await selectLines(side, from, to)) {
+                    await key("m", "KeyM", 77, 0, "m");
+                    ok = (await until(`!!${q(`${DRAFT} label`)}`, 3000)) && (await h.ev(titleIs(title)));
+                }
+                if (!ok && (await h.ev(`!!${q(DRAFT)}`))) {
+                    await h.ev(`${q(TEXTAREA)}?.focus()`);
+                    await key("Escape", "Escape", 27);
+                    await until(`!${q(DRAFT)}`, 3000);
+                }
+            }
+            rangeTries.push({ title, tries, ok });
+            return ok;
         };
+        const commentOnRange = async (side, from, to, title, note) =>
+            (await openRangeDraft(side, from, to, title)) && comment(note);
         const toggleSplit = async () => {
             await h.ev("document.activeElement?.blur?.()");
             await key("D", "KeyD", 68, SHIFT, "D");
+        };
+        // ⇧D is refused until the widened pane measures itself, and the split sides then align over a few frames:
+        // a drag measured mid-way starts on the wrong line, so this waits for two reads of lines 1 and 3 to agree
+        const toSplit = async () => {
+            await pin(2000);
+            const available = `${q("[data-diff-split-hint]")}?.textContent.includes("switch to split")`;
+            if (!(await until(available, 5000))) return false;
+            await toggleSplit();
+            let last = null;
+            for (let waited = 0; waited < 5000; waited += 250) {
+                const now = [await lineBox("original", 1), await lineBox("original", 3)];
+                if (now.every((b) => b != null) && JSON.stringify(now) === JSON.stringify(last)) return true;
+                last = now;
+                await sleep(250);
+            }
+            return false;
         };
 
         try {
@@ -1697,14 +1736,9 @@ export const diffComments = {
             const hintText = await h.ev(`${q("[data-diff-split-hint]")}?.textContent ?? ""`);
             await h.shot("cdp-shots/diff-comments-split-hint.png");
             // split needs a pane of SPLIT_MIN_PX (diffoptions.ts), which 1600px with history open does not leave
-            await pin(2000);
-            await sleep(500);
-            await h.ev("document.activeElement?.blur?.()");
-            await key("D", "KeyD", 68, SHIFT, "D");
-            const split = await until(`(() => { ${DIFF_LINE_LIB} return !!lineBox("original", 3); })()`, 5000);
-            const leftSelected = await selectLines("original", 1, 3);
-            await key("m", "KeyM", 77, 0, "m");
-            const leftTitled = await until(titleIs("Comment on removed lines 1–3"), 3000);
+            const split = await toSplit();
+            const leftTitled = await openRangeDraft("original", 1, 3, "Comment on removed lines 1–3");
+            const leftTries = rangeTries.at(-1).tries;
             const leftTitle = await draftTitle();
             await h.cdp("Input.insertText", { text: "Legacy() may still have callers outside this package; say where they went." });
             await ctrlEnter();
@@ -1712,8 +1746,8 @@ export const diffComments = {
             const removed = (await cards()).find((c) => c.label === "Removed lines 1–3");
             rec(
                 "5. unified view hints at split on the deleted legacy.go; after Shift+D its left side takes a comment reading Removed lines 1–3",
-                legacy && hinted && split && leftSelected && leftTitled && leftAdded && removed?.original === true,
-                `hint="${hintText}" split=${split} focusInLeft=${leftSelected} title="${leftTitle}" underLine3=${leftAdded} card=${JSON.stringify(removed)}`
+                legacy && hinted && split && leftTitled && leftAdded && removed?.original === true,
+                `hint="${hintText}" split=${split} tries=${leftTries} title="${leftTitle}" underLine3=${leftAdded} card=${JSON.stringify(removed)}`
             );
             await h.shot("cdp-shots/diff-comments-removed.png");
             await h.ev("document.activeElement?.blur?.()");
@@ -1839,10 +1873,7 @@ export const diffComments = {
             ];
             await openFile(LEGACY);
             // split needs a pane of SPLIT_MIN_PX, as in step 5
-            await pin(2000);
-            await sleep(500);
-            await toggleSplit();
-            await until(`(() => { ${DIFF_LINE_LIB} return !!lineBox("original", 3); })()`, 5000);
+            const agentSplit = await toSplit();
             onAgent.push(await commentOnRange("original", 1, 3, "Comment on removed lines 1–3", DC_NOTE_LEGACY));
             await until(`${q("[data-comment-detail]")}?.textContent === "working, joins its turn"`, 5000);
             const working = await bar();
@@ -1863,7 +1894,17 @@ export const diffComments = {
                     working.recipient === name &&
                     working.detail === "working, joins its turn" &&
                     working.send === "Send 3 comments",
-                JSON.stringify({ listed, onEdits, agentOpened, name, onAgent, bar: working, scope })
+                JSON.stringify({
+                    listed,
+                    onEdits,
+                    agentOpened,
+                    name,
+                    onAgent,
+                    split: agentSplit,
+                    tries: rangeTries.slice(-2),
+                    bar: working,
+                    scope,
+                })
             );
             await h.shot("cdp-shots/diff-comments-live-working.png");
 

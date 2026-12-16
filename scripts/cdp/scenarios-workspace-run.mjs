@@ -5,7 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setRoster, toolResult, toolUse, userText, writeTranscript } from "./agent-page-fixtures.mjs";
-import { CTRL, polishNap, polishWaitFor, timeText } from "./scenarios-shared.mjs";
+import { CTRL, polishNap, polishWaitFor, REST_WAIT_MS, slowed, timeText } from "./scenarios-shared.mjs";
 import {
     ANSWERED_Q,
     arrange,
@@ -392,24 +392,26 @@ export const workspaceRun = {
         });
 
         await step("the segmented control switches to Activity and Graph and back, the active fill moving", async () => {
-            // the fill's x on every frame of each swap: more than two distinct values is a slide, not a jump
+            // the fill's x on every frame of each swap, slowed, until it rests on its tab: more than two distinct values
+            // is a slide, not a jump
             const swap = (view) =>
                 page(
                     h,
                     `const fill = () => document.querySelector("[data-workspace-run] [data-run-view-indicator]");
+                    const tab = document.querySelector('[data-workspace-run] [data-run-view="${view}"]');
                     const xs = sampleFrames(() => { const r = fill()?.getBoundingClientRect(); return r ? Math.round(r.x) : null; });
-                    document.querySelector('[data-workspace-run] [data-run-view="${view}"]').click();
-                    await nap(${SETTLE_MS});
+                    tab.click();
+                    const rested = await until(() => Math.round(fill()?.getBoundingClientRect().x) === Math.round(tab.getBoundingClientRect().x), ${REST_WAIT_MS});
                     xs.stop();
-                    return xs.values;`
+                    return { xs: xs.values, rested };`
                 );
             const runs = [];
             for (const view of ["activity", "graph", "tasks"]) {
-                const xs = await swap(view);
+                const { xs, rested } = await slowed(h, () => swap(view));
                 const t = await readHead(h);
-                runs.push({ view, xs, shown: t.view, fill: t.indicator });
+                runs.push({ view, xs, rested, shown: t.view, fill: t.indicator });
             }
-            const ok = runs.every((r) => r.shown === r.view && r.fill === r.view && r.xs.length >= 3);
+            const ok = runs.every((r) => r.rested && r.shown === r.view && r.fill === r.view && r.xs.length >= 3);
             return [ok, runs];
         });
 

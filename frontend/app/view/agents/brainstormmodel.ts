@@ -729,7 +729,7 @@ export function brainstormWait(f: BrainstormFile, check: BuilderCheckView): Brai
     if (q != null) {
         // a question outside the design (a choice the agent needs to go on) is for no part
         const reason = q.part ? `For “${partTitle(f, q.part)}” · question ${q.n}` : `Question ${q.n}`;
-        return { key: `${q.n}`, text: q.text, reason, line: `asking question ${q.n}` };
+        return { key: `${q.n}`, text: q.text, reason, line: `question ${q.n}` };
     }
     const yours = f.check?.yours ?? [];
     const open = yours.findIndex((y) => y.a == null);

@@ -32,7 +32,7 @@
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
 import { VIEW_WIDE } from "./scenarios-cockpit-thumbs.mjs";
-import { dayTime, releaseRpc, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
+import { dayTime, releaseRpc, REST_WAIT_MS, slowed, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const NAME = "auto-tile";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -332,11 +332,6 @@ const waitTiles = (h, test) => agentPage(h, `return until(() => { const b = ${RE
 const WARNING_RGB = "rgb(230, 180, 80)";
 // past the wash's 1.2s (CHANGE_FLASH_MS)
 const FLASH_SETTLE_MS = 1600;
-// a landing is sampled on a stepped clock: each frame moves the footer's animations on by this much, however long the
-// frame took. The shortest of them is 140ms, so a busy machine's few frames cannot step over one
-const LANDS_STEP_MS = 10;
-// and the slide, roll and bar ease all finish well inside this many
-const LANDS_FRAMES = 60;
 // where a footer line can stand: leaving above, Now, Next, entering below
 const SLOT_YS = [-LINE_PX, 0, LINE_PX, 2 * LINE_PX];
 const WORK_FOOTER = `[data-cockpit-thumb="${ID.work}"] [data-conductor-footer]`;
@@ -357,28 +352,13 @@ const STOP_FLASH = `const w = window.__autoTileFlash;
     delete window.__autoTileFlash;
     return { starts: w.starts, on: w.on };`;
 
-// the working conductor's chunk `from` lands and it gives `to` its run, then each of LANDS_FRAMES frames' footer: its
-// lines (key, slot, y), the count's rolling spans and text (flat: the page helper's), and the plain bar's merged share.
-// motion times its frames by performance.now(); CSS transitions and motion's opacity fades are stepped by hand
+// the working conductor's chunk `from` lands and it gives `to` its run, then each frame's footer until it rests with
+// `to` in Now: its lines (key, slot, y), the count's rolling spans and text (flat: the page helper's), and the plain
+// bar's merged share. At rest the lines stand in Now and Next, the count holds one value and no finite animation runs
 const landChunk = (from, to) => `const D = await mod("app/view/agents/devmock.ts");
-    let clock = performance.now();
-    const held = new Set();
-    const step = (root) => {
-        clock += ${LANDS_STEP_MS};
-        for (const a of held) {
-            a.currentTime += ${LANDS_STEP_MS};
-            if (a.currentTime >= a.effect.getComputedTiming().endTime) {
-                held.delete(a);
-                a.finish();
-            }
-        }
-        for (const a of root?.getAnimations({ subtree: true }) ?? []) {
-            if (held.has(a) || a.effect.getComputedTiming().endTime === Infinity) continue;
-            a.pause();
-            a.currentTime = 0;
-            held.add(a);
-        }
-    };
+    const atRest = (f, fr) => fr.lines.length === 2 && fr.lines.every((l) => l.y === 0 || l.y === ${LINE_PX}) &&
+        fr.lines.some((l) => l.key === ${JSON.stringify(`chunk:${to}`)} && l.y === 0) && fr.rolls < 2 &&
+        !f.getAnimations({ subtree: true }).some((a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity);
     globalStore.set(D.devMockEffortsAtom, (prev) => prev.map((e) => e.autonomy?.conductor !== "tab:${ID.work}" ? e : {
         ...e,
         done: e.done + 1,
@@ -387,26 +367,21 @@ const landChunk = (from, to) => `const D = await mod("app/view/agents/devmock.ts
             : c),
     }));
     const frames = [];
-    performance.now = () => clock;
-    try {
-        for (let i = 0; i < ${LANDS_FRAMES}; i++) {
-            await new Promise((r) => requestAnimationFrame(r));
-            const f = document.querySelector('${WORK_FOOTER}');
-            step(f);
-            if (f == null) continue;
-            const bar = f.querySelector('[data-tile-bar="plain"]');
-            const merged = bar?.querySelector('[data-bar-part="merged"]');
-            frames.push({
-                lines: [...f.querySelectorAll("[data-footer-line]")].map((l) => ({ key: l.dataset.footerKey, slot: l.dataset.footerLine,
-                    y: Math.round(new DOMMatrix(getComputedStyle(l).transform).m42 * 10) / 10 })),
-                rolls: f.querySelectorAll("[data-footer-chunk-count] span span").length,
-                count: flat(f.querySelector("[data-footer-chunk-count]")),
-                merged: bar && merged ? merged.getBoundingClientRect().width / bar.getBoundingClientRect().width : null,
-            });
-        }
-    } finally {
-        delete performance.now;
-        for (const a of held) a.finish();
+    for (const end = Date.now() + ${REST_WAIT_MS}; Date.now() < end; ) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const f = document.querySelector('${WORK_FOOTER}');
+        if (f == null) continue;
+        const bar = f.querySelector('[data-tile-bar="plain"]');
+        const merged = bar?.querySelector('[data-bar-part="merged"]');
+        const fr = {
+            lines: [...f.querySelectorAll("[data-footer-line]")].map((l) => ({ key: l.dataset.footerKey, slot: l.dataset.footerLine,
+                y: Math.round(new DOMMatrix(getComputedStyle(l).transform).m42 * 10) / 10 })),
+            rolls: f.querySelectorAll("[data-footer-chunk-count] span span").length,
+            count: flat(f.querySelector("[data-footer-chunk-count]")),
+            merged: bar && merged ? merged.getBoundingClientRect().width / bar.getBoundingClientRect().width : null,
+        };
+        frames.push(fr);
+        if (atRest(f, fr)) break;
     }
     return { frames };`;
 
@@ -930,7 +905,7 @@ export const AUTO_TILE_SCENARIOS = [
 
             // chunk-lands: its chunk lands and the conductor gives First-seen events (Next) the run: First-seen slides
             // up into Now as the old Now leaves upward, the count rolls and the bar's merged part eases
-            const landed = await agentPage(h, landChunk(CHUNK.bench, CHUNK.firstSeen));
+            const landed = await slowed(h, () => agentPage(h, landChunk(CHUNK.bench, CHUNK.firstSeen)));
             const lastOf = (fr) => fr?.[fr.length - 1];
             const shareOf = (n) => n / LONG_CHUNKS.total;
             const between = (x, a, b) => x > a + 0.002 && x < b - 0.002;

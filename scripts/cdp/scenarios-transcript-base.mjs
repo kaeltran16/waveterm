@@ -8,9 +8,28 @@
 // Step rows: merged edits to one file, the duration floor, one title colour for done and running rows, a failed
 // call's error, a refused command's note, and the Raw output toggle under a wsh view.
 // Cards: a finished turn's diff and test cards draw as their header until clicked; the latest turn's draw open.
+// Trim: a step opened in a live stream stays open when the stream trims its head past 4000 records.
 
-import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript, tool, until, user, waitSeam } from "./transcript-fixture.mjs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assistantText, toolResult, toolUse, userText } from "./agent-page-fixtures.mjs";
 import { isFlexEnd } from "./scenarios-shared.mjs";
+import {
+    bash,
+    clearTranscript,
+    liveEntryBase,
+    openFolds,
+    prose,
+    ROOT,
+    settle,
+    showLiveTranscript,
+    showTranscript,
+    tool,
+    until,
+    user,
+    waitSeam,
+} from "./transcript-fixture.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1327,6 +1346,71 @@ async function notificationLabelStep(h) {
     };
 }
 
+// past the stream's retention cap (MAX_RETAINED_LINES, 4000 records in livetranscript.ts) a trim drops the head's
+// records; padding records the projection skips carry the file past it without pushing the fold past the timeline's
+// render cap, and the first turn's entries sit in the trimmed head, so every kept entry's index shifts
+const TRIM_STEP = "Build the app";
+const RETAINED_RECORDS = 4000;
+const HEAD_PAD = 800;
+const TAIL_PAD = RETAINED_RECORDS - HEAD_PAD;
+// a trim lands within one stream chunk of the write
+const TRIM_MS = 15_000;
+const iso = (ms) => new Date(T0 + ms).toISOString();
+const pad = (from, n) =>
+    Array.from({ length: n }, (_, k) => JSON.stringify({ type: "file-history-snapshot", messageId: `pad-${from + k}`, snapshot: {} }));
+const appendLines = (path, lines) => appendFileSync(path, lines.join("\n") + "\n");
+
+const TRIM_STATE = (label) => probe(`
+    const fold = root.querySelector('[data-fold]');
+    const step = [...root.querySelectorAll('[data-step]')].find((s) => s.textContent.includes(${JSON.stringify(label)}));
+    return {
+        fold: fold?.getAttribute('aria-expanded') ?? null,
+        step: step?.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded') ?? null,
+        body: step ? step.textContent.includes('built in 2.1s') : null,
+    };
+`);
+
+async function trimStep(h) {
+    const dir = mkdtempSync(join(tmpdir(), "verify-transcript-trim-"));
+    try {
+        const path = join(dir, "trim.jsonl");
+        writeFileSync(path, [userText("Open the trim fixture.", { ts: iso(0) }), assistantText("Opened.", { ts: iso(S) })].join("\n") + "\n");
+        await showLiveTranscript(h, { id: `transcript-trim-${Date.now().toString(36)}`, path, width: 736 });
+        // the stream's first read tails the file, so the padding is appended only once that read has landed
+        const opened = await until(h, probe(`return root.textContent.includes('Opened.');`), TRIM_MS);
+        appendLines(path, [
+            ...pad(0, HEAD_PAD),
+            userText("Check the build.", { ts: iso(10 * S) }),
+            toolUse("toolu_trim", "Bash", { command: "npm run build", description: TRIM_STEP }, { ts: iso(11 * S) }),
+            toolResult("toolu_trim", "built in 2.1s", { ts: iso(13 * S) }),
+            assistantText("The build passed.", { ts: iso(14 * S) }),
+            userText("Wait for the next change.", { ts: iso(20 * S) }),
+            assistantText("Waiting.", { ts: iso(21 * S) }),
+        ]);
+        await until(h, `${TRIM_STATE(TRIM_STEP)}?.fold === 'false'`, TRIM_MS);
+        await h.ev(openFold);
+        await settle(h, MOTION_MS);
+        await h.ev(openStep(TRIM_STEP));
+        await settle(h, MOTION_MS);
+        const before = { ...(await h.ev(TRIM_STATE(TRIM_STEP))), base: await liveEntryBase(h) };
+        await h.shot("cdp-shots/transcript-base-trim-before.png");
+        appendLines(path, pad(HEAD_PAD, TAIL_PAD));
+        const trimmed = await until(h, `(window.__narrationFeedLive?.base() ?? 0) > 0`, TRIM_MS);
+        await settle(h, MOTION_MS);
+        const after = { ...(await h.ev(TRIM_STATE(TRIM_STEP))), base: await liveEntryBase(h) };
+        await h.shot("cdp-shots/transcript-base-trim-after.png");
+        const open = (s) => s.fold === "true" && s.step === "true" && s.body === true;
+        return {
+            step: "Trim: a step opened inside an opened fold of a live stream stays open after the stream trims past 4000 records",
+            ok: opened && open(before) && before.base === 0 && trimmed && after.base > 0 && open(after),
+            detail: JSON.stringify({ opened, before, trimmed, after }),
+        };
+    } finally {
+        await clearTranscript(h);
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
 export const transcriptBase = {
     name: "transcript-base",
     surface: "cockpit",
@@ -1364,6 +1448,7 @@ export const transcriptBase = {
         steps.push(await colourStep(h));
         steps.push(await rawToggleStep(h));
         steps.push(...(await foldedCardSteps(h)));
+        steps.push(await trimStep(h));
         return steps;
     },
     async teardown(h) {
