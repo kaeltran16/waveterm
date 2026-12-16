@@ -8,13 +8,13 @@
 //
 // Steps: asking (R1), answer (a click sends its label, `2` focuses the second answer), writing (S1), landing (S2),
 // ready (S3, with a held and refused Hand off), handed off (S4), narrow (S5, at the 360px pane), what's left (S6, with
-// a typed answer), attached by the tab's meta (a second, live agent).
+// a typed answer), attached by the tab's meta (a second, live agent), a reveal of a kickoff no poll has read yet (a third).
 
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { focusAgent, makeTab, restoreRoster, toolUse } from "./agent-page-fixtures.mjs";
 import { RBS_KIT } from "./scenarios-rendered-brainstorm.mjs";
-import { bsPublishStatus, restoreLocalStorage } from "./scenarios-shared.mjs";
+import { bsPublishStatus, bsReveal, restoreLocalStorage } from "./scenarios-shared.mjs";
 
 const NAME = "kickoff-tab";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -236,6 +236,10 @@ const setEffort = (h, ctx, e) => store(h, ctx, `${SET_EFFORT(e)} return true;`);
 
 const patchAgent = (h, ctx, patch) =>
     agentPage(h, `window.__cockpitRosterFixture?.patch(${JSON.stringify(ctx.agentId)}, ${JSON.stringify(patch)}); return true;`);
+// the conductor ending its turn on the file's question, as Stop reports it: idle. The brainstorm reads it as asking; an
+// agent whose own status says asking is at a prompt of its own (AskUserQuestion, a permission), whose item outranks the
+// brainstorm's, so its tab would not wait on the kickoff
+const turnEnded = (h, ctx) => patchAgent(h, ctx, { state: "idle", idleSince: Date.now() });
 
 // the kickoff (or the read-only tab) as drawn
 const READ = `(() => {
@@ -408,7 +412,7 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
     });
 
     await step("kickoff-tab landing (S2): Lands on asked, each option with its detail and its + and − reasons, no box for your own words", async () => {
-        await patchAgent(h, ctx, { state: "asking" });
+        await turnEnded(h, ctx);
         write(LANDING);
         const r = await waitRead(h, (r) => r.asked === "landing");
         await polishNap(SETTLE_MS);
@@ -569,7 +573,7 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
 
     await step("kickoff-tab narrow (S5): at the 360px pane the labels stack over their text, the head reads Held to, the footer wraps, nothing clipped", async () => {
         await setEffort(h, ctx, effort(now, pending(CHUNKS), kickoff(now, ctx.agentId)));
-        await patchAgent(h, ctx, { state: "asking" });
+        await turnEnded(h, ctx);
         write(ASKING);
         await store(h, ctx, `globalStore.set(W.workspaceWidthAtom, ${NARROW_PX}); return true;`);
         await waitRead(h, (r) => r.asked === "failedif");
@@ -693,6 +697,42 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             r.handoff?.disabled === true;
         return [ok, { live, before, after, kickoff: r.kickoff, q: r.q, options: r.options.map((o) => o.label), handoff: r.handoff }];
     });
+
+    // the reveal attaches the file and shows it at once, before any poll has read it: only a read first tells it the file
+    // is a kickoff, whose way in is the Initiative tab
+    await step("kickoff-tab reveal of a kickoff not yet read: the Initiative tab opens and no Brainstorm tab, and the toast names the kickoff of the initiative", async () => {
+        write(ASKING);
+        const t = await makeTab(h, ctx, { label: `${NAME}-reveal`, blockMeta: { view: "term", controller: null, "cmd:cwd": ctx.cwd } });
+        const own = { agentId: t.tabId, blockId: t.blockId, cwd: ctx.cwd };
+        await bsPublishStatus(h, own);
+        const live = await agentPage(
+            h,
+            `return until(() => globalStore.get(agentsModel().baseRosterAtom).some((a) => a.id === ${JSON.stringify(own.agentId)}), ${WAIT_MS});`
+        );
+        await focusAgent(h, own.agentId);
+        let revealError = null;
+        try {
+            await bsReveal(h, own, ctx.topic);
+        } catch (e) {
+            revealError = String(e?.message ?? e);
+        }
+        const tabs = () =>
+            store(h, own, `return globalStore.get(W.workspaceAtom(id)).tabs.map((t) => (t.kind === "initiative" ? "initiative:" + t.effortId : t.kind));`);
+        const opened = await polishWaitFor(h, `${TAB} != null`, WAIT_MS);
+        await polishNap(SETTLE_MS);
+        const after = await tabs();
+        const toast = await h.ev(`[...document.querySelectorAll("[data-notification-toast]")].map((t) => t.innerText).join(" | ")`);
+        await h.shot(SHOT(10, "reveal-unread"));
+        await store(h, own, `W.closeWorkspaceTab(id, ${JSON.stringify(KEY)}); return true;`);
+        const ok =
+            live &&
+            revealError == null &&
+            opened &&
+            after.includes(`initiative:${EFFORT}`) &&
+            !after.includes("brainstorm") &&
+            toast.includes(`opened the kickoff of "${TITLE}"`);
+        return [ok, { live, revealError, opened, tabs: after, toast }];
+    });
 });
 
 export const kickoffTab = {
@@ -712,7 +752,7 @@ export const kickoffTab = {
                 ctx,
                 `return { atom: globalStore.get(W.workspaceWidthAtom), stored: localStorage.getItem(${JSON.stringify(WIDTH_KEY)}) };`
             );
-            await patchAgent(h, ctx, { state: "asking" });
+            await turnEnded(h, ctx);
             await store(
                 h,
                 ctx,

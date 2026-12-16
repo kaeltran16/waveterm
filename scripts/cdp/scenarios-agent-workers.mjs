@@ -6,6 +6,8 @@
 // transcript lives in a temp dir teardown removes.
 // Then a run's dead task workers, on a held run no engine tick dispatches: one whose tab stays, one whose tab is gone
 // and one its task moved on from. Their two processes are one-line node scripts that exit by themselves.
+// Last, the task's verbs by its state: Skip asks first, a blocked merge continues as a merge, and a skipped task's
+// worker box in the run's DAG says it was skipped.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +25,7 @@ import {
     userText,
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
+import { dagPeekCard, dagPeekOpen, dagPeekTaskSel, rvCloseDag, rvOpenDag } from "./scenarios-runs.mjs";
 import { arrangeHeldRun, fstWriteRun, heldStandIn, polishWaitFor, seedHeldRun, teardownHeldRuns } from "./scenarios-shared.mjs";
 
 const NAME = "agent-workers";
@@ -138,6 +141,7 @@ const DEAD_TASKS = [
 
 // as the engine labels a task's reviewer tab
 const REVIEWER = "review t-3";
+const FAILED_SEED = { state: "failed", lastfailurekind: "worker-exit-unreported", attempts: 1 };
 
 async function arrangeDeadWorkers(h, ctx) {
     const run = await arrangeHeldRun(h, ctx, { key: "dead-workers", title: "verify dead task workers", tasks: DEAD_TASKS });
@@ -145,10 +149,9 @@ async function arrangeDeadWorkers(h, ctx) {
     for (const name of ["t-1", "t-2", "t-3 first", "t-3 second", "t-3 review", "plan review"]) c[name] = await heldStandIn(h, run, name);
     // as the engine starts a task's reviewer (pkg/orchestrate/review.go)
     await fstWriteRun(h, c["t-3 review"], (r) => ({ ...r, review: true }));
-    const failed = { state: "failed", lastfailurekind: "worker-exit-unreported", attempts: 1 };
     await seedHeldRun(h, run, {
-        "t-1": { ...failed, runid: c["t-1"] },
-        "t-2": { ...failed, runid: c["t-2"] },
+        "t-1": { ...FAILED_SEED, runid: c["t-1"] },
+        "t-2": { ...FAILED_SEED, runid: c["t-2"] },
         "t-3": { state: "reviewing", runid: c["t-3 second"], reviewrunid: c["t-3 review"] },
     });
     const script = join(ctx.dir, "dead-worker.cjs");
@@ -177,6 +180,7 @@ async function arrangeDeadWorkers(h, ctx) {
     ctx.dead = {
         run,
         killedId: killed.tabId,
+        killedRunId: c["t-1"],
         replacedId: replaced.tabId,
         leadId: lead.tabId,
         reviewerId: reviewer.tabId,
@@ -238,9 +242,11 @@ const deadPage = `(() => {
 })()`;
 const FAILED_ACTIONS = ["Retry", "Skip", "Escalate…"];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const SKIP_CONFIRM = `[...document.querySelectorAll('[role="dialog"]')].find((d) => d.textContent.includes("Skip t-1?"))`;
+const SKIP_CANCEL = `[...(${SKIP_CONFIRM}?.querySelectorAll("button") ?? [])].find((b) => b.innerText.trim().startsWith("Cancel"))`;
 
 async function deadWorkerSteps(h, ctx, rec) {
-    const { run, killedId, replacedId, leadId, reviewerId, endedId, endedRunId, endedPath, planReviewerRunId } = ctx.dead;
+    const { run, killedId, killedRunId, replacedId, leadId, reviewerId, endedId, endedRunId, endedPath, planReviewerRunId } = ctx.dead;
     const sent = (taskid, action, extra = {}) => ({ channelid: run.channelId, runid: run.runId, taskid, action, ...extra });
     await setRoster(h, ctx.deadRoster);
     await agentPage(
@@ -365,6 +371,33 @@ async function deadWorkerSteps(h, ctx, rec) {
         JSON.stringify({ panel, listed, option, escalated, closed })
     );
 
+    await answerActions(h, null);
+    await h.ev(`${VERB("skip")}?.click()`);
+    const asked = await polishWaitFor(h, `!!${SKIP_CONFIRM}`, 3000);
+    await h.shot(SHOT(13, "skip-confirm"));
+    await h.ev(`${SKIP_CANCEL}?.click()`);
+    const dismissed = await polishWaitFor(h, `!${SKIP_CONFIRM}`, 3000);
+    const skipSent = await h.ev("window.__deadWorkerCalls");
+    rec(
+        "13. Skip on a killed task's verbs asks first, naming the task; its Cancel closes the ask and sends nothing",
+        asked && dismissed && same(skipSent, []),
+        JSON.stringify({ asked, dismissed, skipSent })
+    );
+
+    await seedHeldRun(h, run, { "t-1": { state: "blocked-merge", runid: killedRunId } });
+    await polishWaitFor(h, `${VERB("resolve")} != null`, LOAD_WAIT_MS);
+    const resolve = await h.ev(`(() => {
+        const b = ${VERB("resolve")};
+        return { label: b?.textContent.trim() ?? null, title: b?.title ?? "", actions: (${deadPage}).actions };
+    })()`);
+    await h.shot(SHOT(14, "continue-merge"));
+    rec(
+        "14. a task in blocked-merge: its worker's page offers Continue merge, titled to git add the resolution first",
+        resolve.label === "Continue merge" && resolve.title.includes("git add"),
+        JSON.stringify(resolve)
+    );
+    await seedHeldRun(h, run, { "t-1": { ...FAILED_SEED, runid: killedRunId } });
+
     await focusAgent(h, replacedId);
     await polishWaitFor(h, `(${deadPage}).phase === "exited" && (${deadPage}).after !== ""`, LOAD_WAIT_MS);
     const replaced = await h.ev(deadPage);
@@ -393,8 +426,8 @@ async function deadWorkerSteps(h, ctx, rec) {
         JSON.stringify({ replaced, requeued, landedOn, leadId })
     );
 
-    // last, since the review adds a stage to the run's tree: a plan reviewer whose verdict failed, its tab gone as the
-    // engine leaves it
+    // after the worker pages, since the review adds a stage to the run's tree: a plan reviewer whose verdict failed,
+    // its tab gone as the engine leaves it
     await seedHeldRun(h, run, {}, {
         planreview: { state: "failed", round: 1, reviewers: [{ lens: "full", state: "failed", runid: planReviewerRunId }] },
     });
@@ -407,6 +440,21 @@ async function deadWorkerSteps(h, ctx, rec) {
         "12. a plan reviewer whose verdict failed: its ended page's pill reads failed and its dot is red, as the review's fold reads it",
         failedReviewer.pill === "failed" && failedReviewer.pillError && failedReviewer.dotError,
         JSON.stringify(failedReviewer)
+    );
+
+    await seedHeldRun(h, run, { "t-2": { state: "skipped", runid: "" } });
+    const dagOpen = await rvOpenDag(h, run.runId);
+    const t2 = dagPeekTaskSel("t-2");
+    const peekOpen = dagOpen && (await dagPeekOpen(h, t2, "t-2"));
+    const SESSION = `(${dagPeekCard(t2)}?.querySelector('[data-dag-peek-session="Worker"]')?.textContent ?? "").trim()`;
+    await polishWaitFor(h, `${SESSION} === "Skipped"`, LOAD_WAIT_MS);
+    const session = await h.ev(SESSION);
+    await h.shot(SHOT(15, "skipped-peek"));
+    await rvCloseDag(h);
+    rec(
+        "15. a skipped task with no worker: its worker box in the run's DAG peek reads Skipped",
+        peekOpen && session === "Skipped",
+        JSON.stringify({ dagOpen, peekOpen, session })
     );
 }
 

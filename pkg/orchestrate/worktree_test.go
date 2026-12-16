@@ -582,6 +582,34 @@ func TestRemoveWorktreeDirKeepsTheBranch(t *testing.T) {
 	}
 }
 
+// a conflicted path is one unmerged entry per stage, which `git diff --name-only` lists once each: the refusal that
+// joins the list named the file twice (W1-49)
+func TestLandingTreeChangesListsAConflictedPathOnce(t *testing.T) {
+	ctx := context.Background()
+	dir := newGitRepo(t)
+	base := templateBase(t)
+	gitCmd(t, dir, "checkout", "-q", "-b", "other")
+	writeFile(t, filepath.Join(dir, "base.txt"), "theirs\n")
+	gitCmd(t, dir, "commit", "-q", "-am", "theirs")
+	wt, err := CreateRunWorktree(ctx, dir, "run-1", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(wt, "base.txt"), "ours\n")
+	gitCmd(t, wt, "commit", "-q", "-am", "ours")
+	if out, err := exec.Command("git", "-C", wt, "merge", "--squash", "other").CombinedOutput(); err == nil {
+		t.Fatalf("setup: the squash must conflict\n%s", out)
+	}
+
+	got, err := landingTreeChanges(ctx, &waveobj.Run{ID: "run-1", LandPath: wt}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"base.txt"}) {
+		t.Fatalf("landingTreeChanges = %q, want [base.txt]", got)
+	}
+}
+
 // Git drops a worktree's registration before it deletes the tree, so a removal that fails part-way
 // leaves an unregistered directory on disk. Cleanup used to read unregistered as removed and report
 // task-cleanup-completed over a worktree that was still there.

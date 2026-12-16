@@ -325,7 +325,10 @@ func commitBefore(ctx context.Context, cwd string, co agentedits.Checkout, sessi
 	if ok {
 		return anchor
 	}
-	anchor, _ = gitinfo.CommitBefore(ctx, cwd, co.Head, sessionStart)
+	anchor, err := gitinfo.CommitBefore(ctx, cwd, co.Head, sessionStart)
+	if err != nil {
+		log.Printf("agent edits %s: session start commit: %v", cwd, err)
+	}
 	if anchor == "" {
 		return ""
 	}

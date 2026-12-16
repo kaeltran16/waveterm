@@ -51,7 +51,10 @@ async function sendPrompt(blockId: string, text: string, person: boolean): Promi
     try {
         await RpcApi.AgentPromptCommand(TabRpcClient, { blockid: blockId, text: trimmed, ...(person ? { person } : {}) });
     } catch (e) {
-        throw new Error(`send to block ${blockId}: ${e instanceof Error ? e.message : String(e)}`);
+        console.error(`send to block ${blockId}:`, e);
+        // the refusal reaches a toast, where a block id means nothing to the person reading it
+        const refusal = e instanceof Error ? e.message : String(e);
+        throw new Error(refusal.split(`block ${blockId}`).join("the agent"));
     }
 }
 

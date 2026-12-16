@@ -9,12 +9,16 @@ import { CrossFade } from "@/app/element/crossfade";
 import { useLastShown } from "@/app/element/motionhooks";
 import { composerReveal, errorNudge } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
+import { modalsModel } from "@/app/store/modalmodel";
+import * as WOS from "@/app/store/wos";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn } from "@/util/util";
+import { atom, useAtomValue } from "jotai";
 import { CircleAlert } from "lucide-react";
 import { motion } from "motion/react";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { runAtom } from "../agents/channelsstore";
 import { RoutePicker } from "../agents/routepicker";
 import { peekActions, type PeekAction } from "./dagpeek";
 import { PEEK_BTN, PEEK_BTN_ACCENT, PEEK_BTN_ACCENT_OPEN, PEEK_BTN_PRIMARY } from "./dagpeekcard";
@@ -24,8 +28,18 @@ import { escalatePayload } from "./escalate";
 // a task by its dag: the run and channel are the dag's owner's, never the task's own child run's
 export type TaskRef = { channelid: string; runid: string; taskid: string };
 
+// taskStateAtom is the task's state in its owner run's dag, which words its actions; undefined until both load
+function taskStateAtom(runId: string, taskId: string) {
+    return atom((get) => {
+        const dagoref = get(runAtom(runId))?.dagoref;
+        const dag = dagoref ? get(WOS.getWaveObjectAtom<TaskGroup>(WOS.makeORef("dag", dagoref))) : undefined;
+        return dag?.tasks?.find((t) => t.id === taskId)?.state;
+    });
+}
+
 // useTaskVerbs is the buttons for a task's actions and the panel under them, for a host to place
 export function useTaskVerbs(task: TaskRef, actions: string[]): { buttons: ReactNode; panel: ReactNode } {
+    const state = useAtomValue(useMemo(() => taskStateAtom(task.runid, task.taskid), [task.runid, task.taskid]));
     const [escalating, setEscalating] = useState(false);
     const [route, setRoute] = useState<RoutePin | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -40,10 +54,14 @@ export function useTaskVerbs(task: TaskRef, actions: string[]): { buttons: React
         setEscalating(open);
         setRoute(null);
     };
-    // escalate opens the route picker; every other action is sent
+    // escalate opens the route picker, skip asks first; every other action is sent
     const onAction = (a: PeekAction) => {
         if (a.picker) {
             toggleEscalate(!escalating);
+            return;
+        }
+        if (a.action === SKIP) {
+            confirmSkip(task.taskid, () => send(SKIP, runAction(task, SKIP)));
             return;
         }
         send(a.action, runAction(task, a.action));
@@ -54,10 +72,11 @@ export function useTaskVerbs(task: TaskRef, actions: string[]): { buttons: React
         toggleEscalate(false);
     };
 
-    const buttons = peekActions(actions).map((a) => (
+    const buttons = peekActions(actions, state).map((a) => (
         <button
             key={a.action}
             type="button"
+            title={a.title}
             data-dag-peek-action={a.action}
             aria-expanded={a.picker ? escalating : undefined}
             onClick={() => onAction(a)}
@@ -178,6 +197,19 @@ function EscalatePanel({
             </div>
         </div>
     );
+}
+
+const SKIP = "skip";
+
+// a skipped task is not run again, and its dependents no longer wait for it
+function confirmSkip(taskId: string, onConfirm: () => void) {
+    modalsModel.pushModal("ConfirmModal", {
+        title: "Skip task",
+        message: `Skip ${taskId}? It will not run, and the tasks that depend on it start at once.`,
+        confirmLabel: "Skip",
+        destructive: true,
+        onConfirm,
+    });
 }
 
 // runEscalate re-queues a failed/stalled task on the exact model the human picked; one judged hop.

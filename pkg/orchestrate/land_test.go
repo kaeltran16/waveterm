@@ -293,6 +293,7 @@ func TestConventionalPrefixTypesTheBranch(t *testing.T) {
 		{"a breaking mark still types it", []string{"refactor(api)!: a"}, "refactor(api): "},
 		{"no conventional subject", []string{"add feature", "Merge branch 'main'", "WIP: x"}, "chore: "},
 		{"no subjects", nil, "chore: "},
+		{"the engine's plan commit does not type the run", []string{snapshotSubjectPrefix + "X", "add the feature"}, "chore: "},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

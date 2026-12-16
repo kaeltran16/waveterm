@@ -38,6 +38,8 @@ import {
     headStrip,
     runHead,
     runTabCounts,
+    runViews,
+    shownView,
     spendLine,
     STRIP_FILL,
     type RunHeadView,
@@ -94,6 +96,7 @@ function RunTabBody({ model, paneKey, agent, tab, run }: RunTabProps & { run: Ru
     const counts = runTabCounts(run, events);
     const pick = (view: RunView) => updateWorkspaceTab(paneKey, tabKey(tab), { view });
     const props: RunViewProps = { model, paneKey, agent, tab, run, asks, events };
+    const view = shownView(run, tab.view);
     const dag = run.dag;
     // on the focused task while the graph is in Focus, else a child run's own task. Through the router: the modal is mounted on Jarvis, not here,
     // so setting its state alone opened nothing
@@ -111,16 +114,16 @@ function RunTabBody({ model, paneKey, agent, tab, run }: RunTabProps & { run: Ru
                 run={run}
                 head={runHead(run, now)}
                 counts={counts}
-                view={tab.view}
+                view={view}
                 onPick={pick}
                 onOpenDag={openDag}
             />
-            <ViewSwap swapKey={tab.view} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                {tab.view === "tasks" ? (
+            <ViewSwap swapKey={view} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+                {view === "tasks" ? (
                     <TasksView {...props} />
-                ) : tab.view === "activity" ? (
+                ) : view === "activity" ? (
                     <ActivityView {...props} />
-                ) : tab.view === "graph" ? (
+                ) : view === "graph" ? (
                     <GraphView {...props} />
                 ) : (
                     <RunSettingsView {...props} />
@@ -195,7 +198,7 @@ function RunHead({
                     aria-label="Run views"
                     className="flex flex-none overflow-hidden rounded-[6px] border border-edge-mid text-[12px]"
                 >
-                    {VIEWS.map((v) => (
+                    {VIEWS.filter((v) => runViews(run).includes(v.view)).map((v) => (
                         <ViewButton
                             key={v.view}
                             label={v.label}

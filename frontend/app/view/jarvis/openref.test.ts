@@ -1268,6 +1268,63 @@ describe("brainstorm landing", () => {
         await vi.waitFor(() => expect(getBrainstorm("a1")?.file?.title).toBe("second"));
     });
 
+    describe("a kickoff not yet read", () => {
+        const EFFORT = "e-lag";
+        const KICKOFF = JSON.stringify({
+            v: 1,
+            title: "Lag paging",
+            spec: "",
+            question: null,
+            working: null,
+            parts: [],
+            history: [],
+            done: false,
+            kickoff: { effort: EFFORT, done: "", notdoing: "", failedif: "", landing: null },
+        });
+        // claude agents with a block, so they can render the Initiative tab
+        const conductorModel = () => {
+            const model = makeModel(["a1", "a2"]);
+            const agents = globalStore.get(model.agentsAtom).map((a) => ({ ...a, agent: "claude" }) as AgentVM);
+            return { ...model, agentsAtom: atom(agents), baseRosterAtom: atom(agents) } as unknown as AgentsViewModel;
+        };
+        const tabKinds = (id: string) => globalStore.get(workspaceAtom(id)).tabs.map((t) => t.kind);
+
+        beforeEach(() => {
+            rpc.FileInfoCommand.mockResolvedValue({ path: PATH, modtime: 1 });
+            rpc.SetMetaCommand.mockResolvedValue(undefined);
+        });
+        afterEach(() => {
+            for (const id of ["a1", "a2"]) {
+                stepWorkspace(id, () => EMPTY_WORKSPACE);
+                globalStore.set(viewModeAtom(id), "terminal");
+            }
+        });
+
+        it("reads it before it shows, so the reveal opens the Initiative tab in Rendered and no Brainstorm tab", async () => {
+            const model = conductorModel();
+            globalStore.set(viewModeAtom("a1"), "terminal");
+            rpc.FileReadCommand.mockResolvedValue({ data64: btoa(KICKOFF) });
+            expect(await openAddress(model, "brainstorm:lag", { caller }, noReport)).toEqual({ ok: true });
+            expect(globalStore.get(viewModeAtom("a1"))).toBe("rendered");
+            expect(globalStore.get(workspaceAtom("a1")).tabs).toContainEqual({ kind: "initiative", effortId: EFFORT });
+            expect(tabKinds("a1")).not.toContain("brainstorm");
+        });
+
+        it("shows nothing when a later open lands during the read", async () => {
+            const model = conductorModel();
+            const read = deferred<{ data64: string }>();
+            rpc.FileReadCommand.mockReturnValue(read.promise);
+            const reveal = openAddress(model, "brainstorm:lag", { caller: { ...caller, show: true } }, noReport);
+            await vi.waitFor(() => expect(rpc.FileReadCommand).toHaveBeenCalled());
+            await openAddress(model, "agent:a2", undefined, noReport);
+            read.resolve({ data64: btoa(KICKOFF) });
+            expect(await reveal).toMatchObject({ ok: false, reason: "superseded" });
+            expect(globalStore.get(model.focusIdAtom)).toBe("a2");
+            expect(tabKinds("a1")).toEqual([]);
+            expect(getBrainstorm("a1")?.topic).toBe("lag");
+        });
+    });
+
     it("still attaches when the tab meta write fails", async () => {
         const model = makeModel(["a1"]);
         rpc.FileInfoCommand.mockResolvedValue({ path: PATH });

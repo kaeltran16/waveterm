@@ -474,8 +474,9 @@ async function landedRunSteps(h, ctx) {
     const D = ctx.landed;
     await h.cdp("Emulation.setDeviceMetricsOverride", OBS_WIDE);
     await h.goto("agent");
+    // run D shares nothing with the live runs, so its steps still run when their arrange failed (L0 says why)
     await setPageRoster(h, [
-        ...liveRoster(ctx),
+        ...(ctx.live ? liveRoster(ctx) : []),
         { ...LANDED_LEAD, blockId: ctx.landedLeadTerm?.blockId, project: "verify-live-run", agent: "claude", model: "opus", task: "lead run D", state: "idle", idleSince: Date.now() - 5 * 60_000, runId: D.runId },
     ]);
     const focused = await liveFocus(h, LANDED_LEAD.id, `!!${LIVE_RAIL} && flat(document.querySelector("[data-agent-header]")).includes(${JSON.stringify(LANDED_TITLE)})`);
@@ -567,28 +568,93 @@ async function landedRunSteps(h, ctx) {
     rec("P2. the run rail's fact row reads \"Handed to you\", not \"Forwarded\" (D2)", handed.handed && !handed.forwarded, handed);
 
     // P18: the header's Close on the finished run's only tab says it closes the run; the dialog is cancelled
-    const close = await lookEval(h, `
+    const close = await lookEval(h, `${READ_CLOSE_DIALOG}
         const btn = [...(document.querySelector("[data-agent-header]")?.querySelectorAll("button") ?? [])].find((b) => /^Close agent/.test(b.title));
         if (!btn) return { error: "no Close button in the lead's header" };
         btn.click();
-        await until(() => /Close run/.test(flat(dialog())), 4000);
-        const d = dialog();
-        const out = { title: flat(d?.querySelector("h2")), body: flat(d), confirm: !!button(d, /^Close run/) };
-        button(d, /^Cancel/)?.click();
-        out.closed = await until(() => !/Close run/.test(flat(dialog())), 4000);
-        return out;`);
+        return readCloseDialog();`);
     await h.shot("cdp-shots/agent-tree-rail-p18-close-run.png");
     rec(
-        "P18. the header Close on a finished run's last lead tab opens a \"Close run\" dialog, then Cancel closes it (D18)",
+        "P18. the header Close on a finished run's last lead tab opens a plain \"Close run\" confirm saying the run stays in Hub History, then Cancel closes it (D18, W1-41)",
         close.title === "Close run" &&
             // the run's title is whatever name the run goes by; the rest is the spec's copy
-            /"[^"]+" has finished and its lead is its last open session\. Close it\? This can't be undone\./.test(close.body ?? "") &&
+            /"[^"]+" has finished and its lead is its last open session\. Close it\? The run, its report and its diff stay in Hub History\./.test(close.body ?? "") &&
+            !/can't be undone/.test(close.body ?? "") &&
+            close.tone === "info" &&
             close.confirm &&
             close.closed,
         close
     );
+
+    // P18c: a job the lead started outlives its close, so the close names it. The job is the page's alone: a job:update
+    // into the jobs store, and a later version that has ended takes it out again
+    const job = { otype: "job", oid: "fx-tree-job-d", version: 1, command: LIVE_JOB_COMMAND, cwd: ctx.cwd, outputpath: "", tabid: LANDED_LEAD.id, startedts: Date.now() };
+    const jobEvent = (j) => `(await mod("app/store/wps.ts")).handleWaveEvent({ event: "job:update", data: ${JSON.stringify(j)} });`;
+    const jobClose = await lookEval(h, `${READ_CLOSE_DIALOG}
+        ${jobEvent(job)}
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { jobsAtom } = await mod("app/view/agents/jobsstore.ts");
+        await until(() => globalStore.get(jobsAtom).some((j) => j.oid === ${JSON.stringify(job.oid)}), 4000);
+        const btn = [...(document.querySelector("[data-agent-header]")?.querySelectorAll("button") ?? [])].find((b) => /^Close agent/.test(b.title));
+        if (!btn) return { error: "no Close button in the lead's header" };
+        btn.click();
+        const out = await readCloseDialog();
+        ${jobEvent({ ...job, version: 2, end: "exit", exitcode: 0, linestate: "delivered" })}
+        out.jobGone = await until(() => !globalStore.get(jobsAtom).some((j) => j.oid === ${JSON.stringify(job.oid)}), 4000);
+        return out;`);
+    await h.shot("cdp-shots/agent-tree-rail-p18c-close-job.png");
+    rec(
+        "P18c. the lead's close dialog names the live job it started and says it keeps running (W3-62)",
+        jobClose.title === "Close run" && (jobClose.body ?? "").includes(`Its job "${LIVE_JOB_COMMAND}" keeps running.`) && jobClose.closed && jobClose.jobGone,
+        jobClose
+    );
+
+    // P18b: a run's row stands in for its lead once the lead is closed, so the page roster drops lead D for a tab of
+    // t-1's. The row's Close run on the finished run is the same plain confirm. Last, since it gives up lead D's tab
+    await setPageRoster(h, [
+        ...(ctx.live ? liveRoster(ctx) : []),
+        { id: "fx-tree-d-t1", name: "tree-rail D t-1", project: "verify-live-run", agent: "claude", model: "sonnet", task: LANDED_TASKS[0].label, state: "idle", idleSince: Date.now() - 5 * 60_000, runId: D.children["t-1"] },
+    ]);
+    const rowClose = await lookEval(h, `${READ_CLOSE_DIALOG}
+        const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const row = () => document.querySelector('[data-agent-tree] [data-tree-run="${D.runId}"]');
+        if (!(await until(() => row(), 8000))) return { error: "no row for run D" };
+        row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+        await until(() => globalStore.get(contextMenuAtom) != null, 2000);
+        const item = (globalStore.get(contextMenuAtom)?.items ?? []).find((i) => i.label === "Close run");
+        closeContextMenu();
+        if (!item) return { error: "no Close run in run D's menu" };
+        item.click();
+        return readCloseDialog();`);
+    await h.shot("cdp-shots/agent-tree-rail-p18b-close-run-row.png");
+    rec(
+        "P18b. the run row's Close run on a finished run is a plain confirm saying the run stays in Hub History (W1-41)",
+        rowClose.title === "Close run" &&
+            /Close "[^"]+" and its \d+ open sessions?\? The run, its report and its diff stay in Hub History\./.test(rowClose.body ?? "") &&
+            !/can't be undone/.test(rowClose.body ?? "") &&
+            rowClose.tone === "info" &&
+            rowClose.confirm &&
+            rowClose.closed,
+        rowClose
+    );
     return steps;
 }
+
+const LIVE_JOB_COMMAND = "npm run bench";
+
+// opens nothing: waits for the Close run dialog something opened, reads it, and cancels it. Its tone is the icon the
+// confirm draws: a destructive one is the danger triangle
+const READ_CLOSE_DIALOG = `
+    const readCloseDialog = async () => {
+        await until(() => /Close run/.test(flat(dialog())), 4000);
+        const d = dialog();
+        const tone = d?.querySelector('i[class*="triangle-exclamation"]') ? "danger" : d?.querySelector('i[class*="circle-info"]') ? "info" : null;
+        const out = { title: flat(d?.querySelector("h2")), body: flat(d), tone, confirm: !!button(d, /^Close run/) };
+        button(d, /^Cancel/)?.click();
+        out.closed = await until(() => !/Close run/.test(flat(dialog())), 4000);
+        return out;
+    };`;
 
 // Phase 3's tree and rail fixes on run A (D18, D6). A failed task that never had a session is seeded on t-14 (queued,
 // no stand-in) for the click, and put back after; the held merge gate is a page-only digest injection on t-10, the

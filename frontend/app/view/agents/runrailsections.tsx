@@ -40,6 +40,7 @@ import { SectionLabel, SubLabel } from "./sectionlabel";
 import { datedChars, eventTime } from "./sessionstime";
 import { runInfoFacts, runWord, type WordTone } from "./statuswords";
 import type { RunView } from "./workspacemodel";
+import { QUICK_MODE } from "./workspaceruntabmodel";
 import { openBeside } from "./workspacestore";
 
 export const LANE_DOT: Record<LaneState, string> = {
@@ -542,7 +543,8 @@ export function RunSection({ model, run, asks }: { model: AgentsViewModel; run: 
             </div>
             {run.dag == null ? (
                 <div data-run-headline className="font-mono text-[11px] text-muted">
-                    {runWord(runInfoFacts(run)).text} · no plan submitted
+                    {runWord(runInfoFacts(run)).text}
+                    {run.mode === QUICK_MODE ? "" : " · no plan submitted"}
                 </div>
             ) : (
                 <RunStatus

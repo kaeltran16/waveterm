@@ -86,9 +86,9 @@ export function Dials({
             <p className={cn(LINE, "text-muted")}>Shape, machine and the lead route are fixed after launch.</p>
             <Section title="Workers and reviewers">
                 <div className={PROFILE_PANEL}>
-                    <DefaultRow label="Worker parallelism" hint={`1 through ${MAX_PARALLELISM}`}>
+                    <DefaultRow label="Workers at once" hint={`1 through ${MAX_PARALLELISM}`}>
                         {/* a stored 0 (no width yet; the engine picks at submit) reads as auto */}
-                        <div className={flashed(flash?.parallelism)}>
+                        <div className={cn("flex items-center gap-1.5", flashed(flash?.parallelism))}>
                             <WorkerStepper
                                 value={draft.parallelism > 0 ? draft.parallelism : null}
                                 unsetLabel="auto"
@@ -104,7 +104,7 @@ export function Dials({
                             <RoutePicker
                                 value={draft.workerRoute}
                                 canInherit
-                                inheritedLabel="Inherit the lead"
+                                inheritedLabel="Same as lead"
                                 disabled={busy}
                                 onChange={(route) => setDraft(withWorkers(draft, route))}
                                 extraOption={{
@@ -120,7 +120,7 @@ export function Dials({
                             <RoutePicker
                                 value={draft.reviewerRoute}
                                 canInherit
-                                inheritedLabel="Inherit the lead"
+                                inheritedLabel="Same as lead"
                                 disabled={busy}
                                 onChange={(route) => setDraft({ ...draft, reviewerRoute: route })}
                             />

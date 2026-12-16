@@ -31,6 +31,7 @@ import { eventTime } from "./sessionstime";
 import { runInfoFacts, runWord, sentence, type RunWordKey, type WordTone } from "./statuswords";
 import { layoutTranscript, type LayoutItem, type Step } from "./transcriptlayout";
 import { usd } from "./usagestats";
+import type { RunView } from "./workspacemodel";
 
 export interface RunHeadView {
     title: string;
@@ -43,6 +44,8 @@ export interface RunHeadView {
 }
 
 const NO_TIME = "—";
+// mirrors jarvis.RunMode_Quick: one agent on one goal, with no plan
+export const QUICK_MODE = "quick";
 const NOT_STARTED = new Set(["pending", "ready"]);
 const SHORT_COMMIT = 7;
 
@@ -109,7 +112,7 @@ function facts(run: RunInfo, word: RunWordKey, now: number): string[] {
     // whole, since it is what the user checks out or deletes; ahead of the plan, which the line's end may cut
     const id = word === "cancelled" && run.landPath ? `branch wave/${run.runId} kept` : shortRunId(run.runId);
     if (dag == null) {
-        return [id, "no plan submitted"];
+        return run.mode === QUICK_MODE ? [id] : [id, "no plan submitted"];
     }
     const { done, total } = runProgress(dag);
     const elapsed = runElapsedMs(dag, run.digest, now);
@@ -247,6 +250,20 @@ export function runTabCounts(run: RunInfo, events: RunEvent[]): RunTabCounts {
     return { tasks: run.dag?.tasks?.length ?? 0, activity: events.length };
 }
 
+const ALL_VIEWS: RunView[] = ["tasks", "activity", "graph", "settings"];
+// a quick run has no plan, so nothing for Tasks or Graph to draw
+const QUICK_VIEWS: RunView[] = ["activity", "settings"];
+
+export function runViews(run: Pick<RunInfo, "mode">): RunView[] {
+    return run.mode === QUICK_MODE ? QUICK_VIEWS : ALL_VIEWS;
+}
+
+// shownView is the tab's view as the run has it: openers pick Tasks for any run, which a quick run shows as Activity
+export function shownView(run: Pick<RunInfo, "mode">, view: RunView): RunView {
+    const views = runViews(run);
+    return views.includes(view) ? view : views[0];
+}
+
 // a task's worker run's sealed evidence, by task id; a task still working has none yet
 export type TaskEvidence = Record<string, RunEvidence | undefined>;
 
@@ -344,6 +361,8 @@ export interface StageRowView {
     dot: RowDot;
     word: string;
     time: string;
+    // what a failed Plan review found, which its row opens to; "" on any other stage row
+    findings?: string;
 }
 
 const PLAN_REVIEW_DOT: Record<string, RowDot> = {
@@ -367,6 +386,17 @@ function planReviewTime(state: string, events: RunEvent[], now: number): string 
     return formatElapsed(Math.max(0, to - from));
 }
 
+// the review's findings, else each reviewer's own text
+function reviewFindings(review: PlanReviewStage): string {
+    if (review.findings) {
+        return review.findings;
+    }
+    return (review.reviewers ?? [])
+        .map((r) => r.text?.trim() ?? "")
+        .filter(Boolean)
+        .join("\n\n");
+}
+
 // planReviewRow is the stage row above the tasks; a dag with no plan review has none
 export function planReviewRow(dag: TaskGroup | undefined, events: RunEvent[], now: number): StageRowView | null {
     const review = dag?.planreview;
@@ -378,6 +408,7 @@ export function planReviewRow(dag: TaskGroup | undefined, events: RunEvent[], no
         dot: PLAN_REVIEW_DOT[review.state] ?? "waits",
         word: review.state,
         time: planReviewTime(review.state, events, now),
+        findings: review.state === "failed" ? reviewFindings(review) : "",
     };
 }
 
@@ -397,7 +428,13 @@ function withStep(word: string, step: string | undefined): string {
     return step ? `${word} · ${step}` : word;
 }
 
+// past round 1 the word names its round, so a later round never reads as the first
 function finalWord(stage: FinalStage | undefined, view: FinalStageView, cancelled: boolean): string {
+    const word = roundWord(stage, view, cancelled);
+    return (stage?.round ?? 0) > 1 ? `round ${stage.round} · ${word}` : word;
+}
+
+function roundWord(stage: FinalStage | undefined, view: FinalStageView, cancelled: boolean): string {
     const state = stage?.state ?? "";
     if (state === "") {
         return cancelled ? DID_NOT_RUN : FINAL_WAITS;

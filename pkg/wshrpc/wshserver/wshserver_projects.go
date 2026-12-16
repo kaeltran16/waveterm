@@ -94,7 +94,10 @@ func (ws *WshServer) GitChangesCommand(ctx context.Context, data wshrpc.CommandG
 	ref := data.Ref
 	if data.SessionStartTs != 0 {
 		// the commit that was HEAD when the agent's session began; "" degrades to the live HEAD diff.
-		ref, _ = gitinfo.CommitBefore(ctx, data.Cwd, "HEAD", data.SessionStartTs)
+		var err error
+		if ref, err = gitinfo.CommitBefore(ctx, data.Cwd, "HEAD", data.SessionStartTs); err != nil {
+			return nil, fmt.Errorf("git changes: %w", err)
+		}
 	}
 	changes := gitinfo.GetChanges
 	if data.End != "" && ref != "" {

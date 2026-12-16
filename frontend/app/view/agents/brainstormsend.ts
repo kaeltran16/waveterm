@@ -174,6 +174,7 @@ export function openRunLauncher(
     }
     globalStore.set(newRunPrefillAtom, {
         ...runPrefill(s.file, { projectName: projectOf(agent), cwd: s.cwd }),
+        ...(agent.blockId ? { originBlockId: agent.blockId } : {}),
         onStarted: (runId: string) => notifyRun(agent, runId, io),
     });
     globalStore.set(model.newRunOpenAtom, true);

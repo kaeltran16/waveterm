@@ -970,13 +970,18 @@ func conventionalTitle(title string, subjects []string) string {
 }
 
 // conventionalPrefix is the "type(scope): " of the highest-ranked type among subjects, with the scope its
-// subjects use most; a tie names none, since the change spans them.
+// subjects use most; a tie names none, since the change spans them. The engine's plan commits say nothing about
+// what the run built, so they type nothing.
 func conventionalPrefix(subjects []string) string {
 	type head struct{ typ, scope string }
 	var heads []head
 	rank := len(conventionalTypes)
 	for _, s := range subjects {
-		m := conventionalSubjectRe.FindStringSubmatch(strings.TrimSpace(s))
+		s = strings.TrimSpace(s)
+		if strings.HasPrefix(s, snapshotSubjectPrefix) {
+			continue
+		}
+		m := conventionalSubjectRe.FindStringSubmatch(s)
 		if m == nil {
 			continue
 		}
