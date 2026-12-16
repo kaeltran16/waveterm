@@ -380,12 +380,19 @@ func lockClaudeConfig(path string) (func(), error) {
 // operator has opened before, run worktrees included — reads the config and writes nothing.
 func EnsureClaudeDirTrusted(dir string) error {
 	target := resolveClaudeTrust(dir)
+	return updateClaudeConfig(func(cfg []byte) ([]byte, bool, error) { return applyClaudeTrust(cfg, target) })
+}
+
+// updateClaudeConfig rewrites Claude Code's user config through apply, under Claude Code's own lock, and writes only
+// when apply reports a change. A missing file reaches apply as empty. A first unlocked read skips the lock when
+// nothing would change, which is the common case.
+func updateClaudeConfig(apply func(cfg []byte) ([]byte, bool, error)) error {
 	path, err := claudeConfigPath()
 	if err != nil {
 		return err
 	}
-	if cfg, err := os.ReadFile(path); err == nil {
-		if _, changed, err := applyClaudeTrust(cfg, target); err == nil && !changed {
+	if cfg, err := os.ReadFile(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+		if _, changed, err := apply(cfg); err == nil && !changed {
 			return nil
 		}
 	}
@@ -406,7 +413,7 @@ func EnsureClaudeDirTrusted(dir string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("reading claude config: %w", err)
 	}
-	out, changed, err := applyClaudeTrust(cfg, target)
+	out, changed, err := apply(cfg)
 	if err != nil {
 		return err
 	}

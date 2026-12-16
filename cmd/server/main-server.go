@@ -352,6 +352,14 @@ func main() {
 	}
 	go func() {
 		defer func() {
+			panichandler.PanicHandler("PruneClaudeProjects", recover())
+		}()
+		if err := jarvis.PruneClaudeProjects(); err != nil {
+			log.Printf("error pruning the claude config: %v\n", err)
+		}
+	}()
+	go func() {
+		defer func() {
 			panichandler.PanicHandler("InitCustomShellStartupFiles", recover())
 		}()
 		err := shellutil.InitCustomShellStartupFiles()

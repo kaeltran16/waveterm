@@ -72,7 +72,9 @@ A worktree's dev app run beside the main checkout's needs its own everything:
   toggle, a memory change, a transcript clear and a file edit there are refused with `isolated app:`. Without it,
   the sync each agent launch runs deletes every Arc-managed skill the app's own vault lacks. It does not cover what
   the agents it starts write themselves (transcripts), nor `~/.claude.json`, where wavesrv still marks a worker's
-  folder as trusted. A `CLAUDE_CONFIG_DIR` outside those folders stays writable.
+  folder as trusted. Those entries, and Claude's own for each folder, are dropped once their folder is gone: every
+  wavesrv start prunes the gone folders under the temp dir, `arc-wt` and `arc-snap\scratch`
+  (`jarvis.PruneClaudeProjects`). A `CLAUDE_CONFIG_DIR` outside those folders stays writable.
 
 `scripts/cdp/final-verify.mjs` does all of it; then `CDP_PORT=<port> task verify:ui`.
 

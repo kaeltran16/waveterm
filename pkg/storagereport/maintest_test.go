@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -29,6 +30,7 @@ func TestMain(m *testing.M) {
 	}
 	// a backstop for a test that makes trees without its own root: none may land in the real user cache dir
 	restore := orchestrate.UseWorktreeRootForTest(filepath.Join(dir, "arc-wt"))
+	jarvis.UseClaudeConfigForTest(filepath.Join(dir, "claude", ".claude.json"))
 	code := m.Run()
 	restore()
 	os.RemoveAll(dir)
