@@ -2,7 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { fmtBytes, fmtDuration, fmtGB, needsEvidenceSeal, verifCounts } from "./runcompletion";
+import { fmtBytes, fmtDuration, fmtGB, formatLeft, needsEvidenceSeal, verifCounts } from "./runcompletion";
+
+describe("formatLeft", () => {
+    it.each([
+        [59_000, "<1m left"],
+        [17.5 * 60_000, "18m left"],
+        [59 * 60_000, "59m left"],
+        [60 * 60_000, "1h 00m left"],
+        [3200 * 60_000, "2d 5h left"],
+    ])("reads %d ms as %s", (ms, want) => {
+        expect(formatLeft(ms)).toBe(want);
+    });
+});
 
 describe("runcompletion derivations", () => {
     it("fmtGB one decimal", () => {

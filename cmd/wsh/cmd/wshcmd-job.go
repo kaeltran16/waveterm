@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/wavetermdev/waveterm/pkg/util/shellutil"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc/wshclient"
 )
@@ -31,6 +32,9 @@ var jobStartCmd = &cobra.Command{
 	Long: `Run a command as an Arc job. Arc runs it under bash in this directory, outside this agent's process, so it
 survives the session or worker closing; an Arc restart kills it, and its owner hears that too.
 
+One argument after -- is a bash script, run as written ('make && make test'). Several are one command and its
+arguments, each passed as given (bash -c 'for i in 1 2; do echo $i; done').
+
 The job shows as a row with its newest output line and elapsed time. With --total and --count, each output line
 containing the substring counts one done, and the row shows a done/total bar and an ETA.
 
@@ -50,7 +54,7 @@ func init() {
 }
 
 // jobStartData builds the start request from the args, where dashAt is the index of the first arg after `--` (-1 for
-// none): the command is the args after it, joined with spaces, and a --chunk label the one arg before it.
+// none): the command is the args after it, and a --chunk label the one arg before it.
 func jobStartData(args []string, dashAt int, effort string, total int, count, blockId, cwd string) (wshrpc.CommandJobStartData, error) {
 	var data wshrpc.CommandJobStartData
 	if blockId == "" {
@@ -59,7 +63,7 @@ func jobStartData(args []string, dashAt int, effort string, total int, count, bl
 	if dashAt < 0 {
 		return data, errors.New("put the command after --: wsh job start [flags] -- <command>")
 	}
-	command := strings.Join(args[dashAt:], " ")
+	command := bashCommand(args[dashAt:])
 	if strings.TrimSpace(command) == "" {
 		return data, errors.New("no command after --")
 	}
@@ -78,6 +82,19 @@ func jobStartData(args []string, dashAt int, effort string, total int, count, bl
 	return wshrpc.CommandJobStartData{
 		BlockId: blockId, Cwd: cwd, Command: command, EffortOID: effort, Chunk: chunk, Total: total, Count: count,
 	}, nil
+}
+
+// bashCommand is what the job's bash -c runs: one arg is a script as written, several an argv, each arg quoted so the
+// shell that received them already split it once and bash must not split it again
+func bashCommand(argv []string) string {
+	if len(argv) == 1 {
+		return argv[0]
+	}
+	quoted := make([]string, len(argv))
+	for i, a := range argv {
+		quoted[i] = shellutil.HardQuote(a)
+	}
+	return strings.Join(quoted, " ")
 }
 
 func jobStartRun(cmd *cobra.Command, args []string) error {

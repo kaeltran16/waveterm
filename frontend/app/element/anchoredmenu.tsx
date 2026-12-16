@@ -82,7 +82,7 @@ export function useAnchoredMenu(placement: Placement, selectedIndex: number | nu
 }
 
 // the panel scales from the corner nearest its trigger, wherever flip put it
-function revealOrigin(placement: Placement): string {
+export function revealOrigin(placement: Placement): string {
     const [side, align] = placement.split("-");
     const vertical = side === "bottom" ? "top" : "bottom";
     return `${vertical} ${align === "end" ? "right" : "left"}`;

@@ -12,8 +12,8 @@ import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
 import { formatTokens, type AgentEntry } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
 import { DID_NOT_RUN, finalStageHold, finalStageView, type FinalStageView } from "./finalstage";
+import { formatLeft } from "./runcompletion";
 import {
-    formatLeft,
     PLAN_REVIEWER_ROLE,
     runProgress,
     taskStateLabel,

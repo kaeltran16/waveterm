@@ -4,8 +4,10 @@
 // The plan-editing pieces Hub's Plan view (hubplanview.tsx) and the initiative peek draw: the chunk tone icons, the
 // row menus, "+ Add chunk", and the edits Plan writes through (TrackerEdits, built by briefmutations.ts).
 
+import { revealOrigin } from "@/app/element/anchoredmenu";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { cn } from "@/util/util";
+import { autoUpdate, flip, FloatingPortal, offset, shift, useFloating } from "@floating-ui/react";
 import { Check, Circle, CircleAlert, Minus, Pause, Play, Plus, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import type { ChunkTone } from "./effortmodel";
@@ -73,18 +75,42 @@ export type TrackerEdits = {
     onDelete: () => void;
 };
 
-// the menus drop from the row's right edge, so they scale from the top right
-export function Menu({ open, className, children }: { open: boolean; className: string; children: React.ReactNode }) {
+// the menus drop from their trigger's right edge, and open upward when the window has no room below; portaled, so the
+// pane's footer cannot cover them
+export function Menu({
+    open,
+    anchor,
+    className,
+    children,
+}: {
+    open: boolean;
+    anchor: HTMLElement | null;
+    className: string;
+    children: React.ReactNode;
+}) {
+    const { refs, floatingStyles, placement } = useFloating({
+        open,
+        placement: "bottom-end",
+        strategy: "fixed",
+        elements: { reference: anchor },
+        middleware: [offset(2), flip({ padding: 8 }), shift({ padding: 8 })],
+        whileElementsMounted: autoUpdate,
+    });
     return (
-        <PopoverReveal open={open} origin="top right" className={cn("absolute z-30", className)}>
-            <div
-                data-jarvis-tracker-menu
-                onClick={(e) => e.stopPropagation()}
-                className="rounded-[8px] border border-edge-strong bg-surface-raised p-[5px] shadow-popover-md"
-            >
-                {children}
+        <FloatingPortal>
+            {/* the positioner stays mounted for the exit animation; above a modal's z-[70], as AnchoredMenuPanel */}
+            <div ref={refs.setFloating} style={floatingStyles} className="z-[80]">
+                <PopoverReveal open={open} origin={revealOrigin(placement)} className={className}>
+                    <div
+                        data-jarvis-tracker-menu
+                        onClick={(e) => e.stopPropagation()}
+                        className="rounded-[8px] border border-edge-strong bg-surface-raised p-[5px] shadow-popover-md"
+                    >
+                        {children}
+                    </div>
+                </PopoverReveal>
             </div>
-        </PopoverReveal>
+        </FloatingPortal>
     );
 }
 

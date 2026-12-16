@@ -21,7 +21,6 @@ import {
     endedWorkerVM,
     finalStageRoles,
     finalStageVM,
-    formatLeft,
     holdsTask,
     isEndedWorkerId,
     leadAgentOf,
@@ -233,7 +232,6 @@ describe("run facts", () => {
         expect(workerSubtext({ taskId: "t-1", age: "", outcome: "merged" })).toBe("t-1 · merged");
         expect(workerSubtext({ taskId: "t-4", age: "", waits: ["t-2", "t-3"] })).toBe("t-4 · waits on t-2, t-3");
         expect(workerSubtext({ taskId: "t-4", age: "", waits: [] })).toBe("t-4 · queued");
-        expect(formatLeft(59_000)).toBe("<1m left");
     });
 
     it("lists what a not-started task still waits on, and nothing once it has started", () => {

@@ -18,6 +18,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -452,6 +453,46 @@ func TestAgentPromptDroppedByTheModIsTyped(t *testing.T) {
 	}
 	if want := []agentsDelivery{{agentsBlockB, "Bench grade only"}}; !slices.Equal(typed, want) || len(*sent) != 0 {
 		t.Fatalf("typed %+v and delivered %+v, want only %+v typed", typed, *sent, want)
+	}
+}
+
+// text typed at Claude's folder-trust prompt answers it and Claude exits (W3-1), and text typed before its prompt is up
+// can be lost (W1-66): a starting claude holds the message until it is up, one at the trust prompt refuses it
+func TestAgentPromptWaitsForClaudesStart(t *testing.T) {
+	oldHold, oldPoll, oldType, oldPrompt := claudeStartHold, claudeStartPoll, typeAgentMessage, readPromptBlock
+	t.Cleanup(func() {
+		claudeStartHold, claudeStartPoll, typeAgentMessage, readPromptBlock = oldHold, oldPoll, oldType, oldPrompt
+	})
+	claudeStartHold, claudeStartPoll = 50*time.Millisecond, time.Millisecond
+	for _, tc := range []struct {
+		name    string
+		starts  []string // what each read of the block finds; the last one repeats
+		typed   bool
+		wantErr string
+	}{
+		{"up", []string{jarvis.ClaudeStart_Up}, true, ""},
+		{"held until its prompt is up", []string{jarvis.ClaudeStart_Starting, jarvis.ClaudeStart_Starting, jarvis.ClaudeStart_Up}, true, ""},
+		{"typed once the hold ends, as a claude idle at a prompt reports nothing", []string{jarvis.ClaudeStart_Starting}, true, ""},
+		{"refused at the trust prompt", []string{jarvis.ClaudeStart_Trust}, false, "trust this folder (C:/x)"},
+		{"refused when the trust prompt comes up while held", []string{jarvis.ClaudeStart_Starting, jarvis.ClaudeStart_Trust}, false, "nothing was sent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			readPromptBlock = func(context.Context, string) (promptBlock, error) {
+				start := tc.starts[min(reads, len(tc.starts)-1)]
+				reads++
+				return promptBlock{Stored: true, ShellRunning: true, Start: start, TrustDir: "C:/x"}, nil
+			}
+			var typed []string
+			typeAgentMessage = func(_, text string) { typed = append(typed, text) }
+			err := (&WshServer{}).AgentPromptCommand(context.Background(), wshrpc.CommandAgentPromptData{BlockId: agentsBlockA, Text: "go on", Person: true})
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if (len(typed) == 1) != tc.typed {
+				t.Fatalf("typed %q, want typed: %v", typed, tc.typed)
+			}
+		})
 	}
 }
 

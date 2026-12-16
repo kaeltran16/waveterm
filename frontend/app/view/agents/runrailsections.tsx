@@ -20,16 +20,9 @@ import { ASK_OWNER_USER, childAskKey } from "./childaskmodel";
 import { bindChildAsks, childAskErrorAtom, childAsksAtom, takeOverChildAsk } from "./childaskstore";
 import { runWaitAtom } from "./cockpitsessionstore";
 import { useFinalStageView } from "./finalstageviews";
+import { formatLeft } from "./runcompletion";
 import { useRunEvents } from "./runeventstore";
-import {
-    formatLeft,
-    leadAgentOf,
-    leadDisplayName,
-    runAgentOf,
-    runProgress,
-    taskAgentOf,
-    type RunInfo,
-} from "./runlineage";
+import { leadAgentOf, leadDisplayName, runAgentOf, runProgress, taskAgentOf, type RunInfo } from "./runlineage";
 import {
     laneRows,
     questionOrder,

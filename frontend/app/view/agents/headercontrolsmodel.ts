@@ -45,6 +45,53 @@ export function permissionModeKeys(cycle: string[], current: string, target: str
     return Array.from({ length: steps }, () => SHIFT_TAB);
 }
 
+// Claude Code's footer names every mode but default under its prompt box ("⏵⏵ accept edits on (shift+tab to cycle)")
+const SCREEN_MODES: [RegExp, string][] = [
+    [/\baccept edits on\b/, "acceptEdits"],
+    [/\bplan mode on\b/, "plan"],
+    [/\bbypass permissions on\b/, BYPASS_PERMISSION_MODE],
+    [/\bauto mode on\b/, AUTO_PERMISSION_MODE],
+];
+// the footer is the screen's last few non-blank rows; reading only those keeps a transcript line that quotes a mode out
+const FOOTER_ROWS = 3;
+
+// the mode a claude terminal's screen shows: the one its footer names, else default; null for a blank screen
+export function screenPermissionMode(rows: string[]): string | null {
+    const footer = rows.filter((r) => r.trim() !== "").slice(-FOOTER_ROWS);
+    if (footer.length === 0) {
+        return null;
+    }
+    return SCREEN_MODES.find(([re]) => footer.some((r) => re.test(r)))?.[1] ?? "default";
+}
+
+// the longest cycle Shift+Tab walks: default, acceptEdits, plan, bypassPermissions, auto
+const MAX_MODE_PRESSES = 5;
+
+// what stepToMode drives: the mode on screen, one Shift+Tab, and the mode once the screen moves off `from` (null when it
+// does not in time)
+export interface ModeScreen {
+    read(): string | null;
+    press(): Promise<void>;
+    moved(from: string): Promise<string | null>;
+}
+
+// stepToMode presses Shift+Tab one at a time, reading the screen after each, until the terminal shows target, and returns
+// the mode it ends on. The hook-reported mode it does not trust: a Shift+Tab typed in the terminal reports nothing until
+// the next prompt, and auto is in the cycle only when the account has it. It stops on a screen that does not move, and
+// when the cycle comes back round to where it started, which leaves the terminal in its first mode.
+export async function stepToMode(screen: ModeScreen, target: string): Promise<string | null> {
+    const start = screen.read();
+    let now = start;
+    for (let i = 0; i < MAX_MODE_PRESSES && now != null && now !== target; i++) {
+        await screen.press();
+        now = await screen.moved(now);
+        if (now === start) {
+            break;
+        }
+    }
+    return now;
+}
+
 // a mode the header typed toward, held until the next hook lands with the mode the TUI really has
 export interface OptimisticMode {
     mode: string;

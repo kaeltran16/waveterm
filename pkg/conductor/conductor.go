@@ -341,7 +341,7 @@ var errNotAttached = errors.New("not attached")
 
 // detachWorker drops a closing worker's workrefs, whatever its chunk's status: a closed tab works no chunk, so a ref
 // left behind is an orphan the cockpit still reads as a worker on it. The chunk keeps its status and gains the
-// detach note, as for a sealed run (jarvisstate.DetachRunFromChunk).
+// detach note. Its start stays in the initiative's events, which the report counts workers from.
 func detachWorker(ctx context.Context, oid, tabId string) {
 	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
 		var ops []wshrpc.EffortOp

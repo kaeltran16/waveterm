@@ -22,12 +22,23 @@ func TestEffortSummaryOf(t *testing.T) {
 	}
 }
 
-func TestEffortSummaryActiveChunkFallsBackToFirstNonDone(t *testing.T) {
-	e := &waveobj.Effort{Title: "t", Status: "active",
-		Chunks: []waveobj.EffortChunk{{Label: "a", Status: "pending"}, {Label: "b", Status: "pending"}}}
-	s := EffortSummaryOf(e)
-	if s.ActiveChunk != "a" {
-		t.Fatalf("activechunk: %q", s.ActiveChunk)
+func TestEffortSummaryActiveChunkFallsBackToFirstOpen(t *testing.T) {
+	cases := []struct {
+		name   string
+		chunks []waveobj.EffortChunk
+		want   string
+	}{
+		{"the first pending", []waveobj.EffortChunk{{Label: "a", Status: "pending"}, {Label: "b", Status: "pending"}}, "a"},
+		{"a pending one before a deferred one", []waveobj.EffortChunk{{Label: "d", Status: "deferred"}, {Label: "b", Status: "pending"}}, "b"},
+		{"a deferred one when nothing else is open", []waveobj.EffortChunk{{Label: "a", Status: "done"}, {Label: "d", Status: "deferred"}}, "d"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := EffortSummaryOf(&waveobj.Effort{Title: "t", Status: "active", Chunks: tc.chunks})
+			if s.ActiveChunk != tc.want {
+				t.Fatalf("activechunk: %q, want %q", s.ActiveChunk, tc.want)
+			}
+		})
 	}
 }
 
