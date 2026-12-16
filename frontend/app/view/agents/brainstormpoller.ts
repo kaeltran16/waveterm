@@ -320,14 +320,14 @@ async function pollAndMerge(agentId: string, agent: AgentVM | undefined, io: Bra
     }
 }
 
-// a poll can outlast the interval (a slow wavesrv), so one agent's reads never stack
-const busy = new Set<string>();
+// a poll can outlast the interval (a slow wavesrv), so one agent's reads never stack: the one under way, by agent
+const busy = new Map<string, Promise<void>>();
 // a reveal that lands mid-poll reads once more after it: that poll may have read the file before the write
 const again = new Set<string>();
 
-function pollAgent(model: AgentsViewModel, agentId: string): void {
-    busy.add(agentId);
-    (async () => {
+// settles once the read is merged; a failed read is logged and settles too, leaving the state as the read found it
+function pollAgent(model: AgentsViewModel, agentId: string): Promise<void> {
+    const poll = (async () => {
         const agent = globalStore.get(model.baseRosterAtom).find((a) => a.id === agentId);
         await pollAndMerge(agentId, agent, tauriBrainstormIO);
     })()
@@ -338,16 +338,21 @@ function pollAgent(model: AgentsViewModel, agentId: string): void {
                 pollAgent(model, agentId);
             }
         });
+    busy.set(agentId, poll);
+    return poll;
 }
 
 // the agent's hook reveals the brainstorm after each write of its file, so reading it then, instead of on the
-// next tick, shows the write as it lands; the interval stays for writes no hook reports
-export function pollBrainstormNow(model: AgentsViewModel, agentId: string): void {
-    if (busy.has(agentId)) {
-        again.add(agentId);
-        return;
+// next tick, shows the write as it lands; the interval stays for writes no hook reports. Settles once this reveal's
+// read is merged: a reveal that must know the file before it shows awaits it
+export function pollBrainstormNow(model: AgentsViewModel, agentId: string): Promise<void> {
+    const running = busy.get(agentId);
+    if (running == null) {
+        return pollAgent(model, agentId);
     }
-    pollAgent(model, agentId);
+    again.add(agentId);
+    // the read after the running one is this reveal's; it has started by the time the running one settles
+    return running.then(() => busy.get(agentId));
 }
 
 export function BrainstormPoller({ model }: { model: AgentsViewModel }): null {

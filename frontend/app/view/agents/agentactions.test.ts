@@ -28,6 +28,7 @@ vi.mock("@/app/store/modalmodel", () => ({
 import { globalStore } from "@/app/store/jotaiStore";
 import { atom } from "jotai";
 import { confirmCloseRun, confirmCloseSession } from "./agentactions";
+import { KEPT_IN_HISTORY } from "./closesession";
 import { devMockEffortsAtom } from "./devmock";
 
 const run = { runId: "run-1", channelId: "ch-1", title: "Audit fixes" };
@@ -64,6 +65,19 @@ describe("confirmCloseRun", () => {
         confirm("done");
         await vi.waitFor(() => expect(closeTab).toHaveBeenCalledTimes(2));
         expect(cancelRunCommand).not.toHaveBeenCalled();
+    });
+
+    // a finished run stays in Hub History, so closing it is a plain confirm
+    it.each<[string, boolean, string]>([
+        [
+            "executing",
+            true,
+            `Cancel "Audit fixes" and close its 2 open sessions? This stops those agents and can't be undone.`,
+        ],
+        ["done", false, `Close "Audit fixes" and its 2 open sessions? ${KEPT_IN_HISTORY}`],
+    ])("asks to close a %s run as destructive: %s", (status, destructive, message) => {
+        confirmCloseRun({ ...run, status }, ["lead", "worker"]);
+        expect(pushModal.mock.calls[0][1]).toMatchObject({ title: "Close run", message, destructive });
     });
 
     it("keeps closing the rest when one tab is already gone", async () => {

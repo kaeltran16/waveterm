@@ -19,6 +19,7 @@ import {
     toUiActions,
     USER_IDLE_MS,
     waitUntilIdle,
+    type RevealedFile,
     type SelectionSnapshot,
 } from "./uiapi";
 
@@ -185,15 +186,43 @@ describe("revealWaitsForUser", () => {
 });
 
 describe("revealTrail", () => {
-    it("names a brainstorm by its title, or its topic before the file has one", () => {
-        expect(revealTrail("pi-1", "brainstorm:habit-streaks", "Habit streaks")).toBe(
-            'pi-1 opened the brainstorm "Habit streaks"'
-        );
-        expect(revealTrail("pi-1", "brainstorm:habit-streaks", " ")).toBe('pi-1 opened the brainstorm "habit-streaks"');
-    });
-
-    it("names anything else by its address", () => {
-        expect(revealTrail("pi-1", "canvas:t")).toBe("pi-1: canvas:t");
+    const KICKOFF = "brainstorm:lag-paging";
+    it.each<[string, string, RevealedFile | undefined, string]>([
+        [
+            "a brainstorm by its title",
+            "brainstorm:habit-streaks",
+            { title: "Habit streaks" },
+            'pi-1 opened the brainstorm "Habit streaks"',
+        ],
+        [
+            "a brainstorm with no title yet by its topic",
+            "brainstorm:habit-streaks",
+            { title: " " },
+            'pi-1 opened the brainstorm "habit-streaks"',
+        ],
+        [
+            "a brainstorm not read by its topic",
+            "brainstorm:habit-streaks",
+            undefined,
+            'pi-1 opened the brainstorm "habit-streaks"',
+        ],
+        [
+            "a kickoff by its initiative's title",
+            KICKOFF,
+            { title: "Lag alerts", kickoff: { initiative: "Consumer lag paging" } },
+            'pi-1 opened the kickoff of "Consumer lag paging"',
+        ],
+        [
+            "a kickoff whose initiative is not found by its file's title",
+            KICKOFF,
+            { title: "Lag alerts", kickoff: {} },
+            'pi-1 opened the kickoff of "Lag alerts"',
+        ],
+        ["a canvas by its topic", "canvas:t", undefined, 'pi-1 opened the canvas "t"'],
+        ["a canvas board by its canvas's topic", "canvas:t/States", undefined, 'pi-1 opened the canvas "t"'],
+        ["anything else by its address", "surface:usage", undefined, "pi-1: surface:usage"],
+    ])("names %s", (_name, address, file, trail) => {
+        expect(revealTrail("pi-1", address, file)).toBe(trail);
     });
 });
 

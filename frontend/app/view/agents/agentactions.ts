@@ -18,11 +18,15 @@ import {
     closeSessionCopy,
     conductsNothing,
     finishedWorkOf,
+    KEPT_IN_HISTORY,
+    withLiveJobs,
     type CloseCheck,
+    type CloseSessionCopy,
     type FinishedWork,
 } from "./closesession";
 import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
+import { jobsAtom } from "./jobsstore";
 import { cancelRun } from "./runactions";
 import { leadRunTabIds, runFinished, type RunInfo } from "./runlineage";
 
@@ -90,6 +94,9 @@ function closeConductor(workspaceId: string, conductorId: string, finished: Fini
 
 type ClosingSession = Pick<AgentVM, "id" | "name" | "kind">;
 
+// every tab's close names the jobs it started that are still running, since they outlive it
+const tabCloseCopy = (tabId: string, copy: CloseSessionCopy) => withLiveJobs(copy, tabId, globalStore.get(jobsAtom));
+
 // the conductors whose close the server is being asked about, so a second press opens no second dialog
 const closeChecks = new Set<string>();
 
@@ -121,14 +128,17 @@ function askCloseConductor(
 ): void {
     const oid = bareEffortId(effort.oref);
     const finished = finishedWorkOf(globalStore.get(model.lineageAtom), globalStore.get(model.agentsAtom), vm.id, oid);
-    const copy = closeConductorCopy(vm.name, {
-        check,
-        finished,
-        gate: gateResource(effort.autonomy),
-        waits: globalStore.get(initiativeWaitsAtom(model, oid, effort.autonomy?.conductor)),
-        wake: nextWake(effort.chunks ?? []),
-        now: Date.now(),
-    });
+    const copy = tabCloseCopy(
+        vm.id,
+        closeConductorCopy(vm.name, {
+            check,
+            finished,
+            gate: gateResource(effort.autonomy),
+            waits: globalStore.get(initiativeWaitsAtom(model, oid, effort.autonomy?.conductor)),
+            wake: nextWake(effort.chunks ?? []),
+            now: Date.now(),
+        })
+    );
     const confirm = () => {
         if (conductsNothing(check)) {
             closeTabs(workspaceId, [vm.id]);
@@ -149,7 +159,7 @@ function askCloseConductor(
             })
         );
     };
-    modalsModel.pushModal("ConfirmModal", { ...copy, destructive: true, onConfirm: confirm });
+    modalsModel.pushModal("ConfirmModal", { ...copy, onConfirm: confirm });
 }
 
 // Close a whole session (its id is the tabId). Shows the same confirm modal as the header Close
@@ -174,20 +184,22 @@ export function confirmCloseSession(vm: ClosingSession, model?: AgentsViewModel)
     const role = lineage?.roles[vm.id];
     const run = role?.kind === "lead" ? lineage.runs[role.runId] : undefined;
     const runTabIds = run ? leadRunTabIds(lineage, globalStore.get(model.agentsAtom), vm.id) : undefined;
-    const copy = closeSessionCopy({
-        isLead: run != null,
-        runFinished: run != null && runFinished(run),
-        // with no other tab the lead is its run's only one
-        runTabCount: runTabIds?.length ?? (run ? 1 : 0),
-        runTitle: run?.title ?? "",
-        name: vm.name,
-        isTerminal: vm.kind === "terminal",
-    });
+    const copy = tabCloseCopy(
+        vm.id,
+        closeSessionCopy({
+            isLead: run != null,
+            runFinished: run != null && runFinished(run),
+            // with no other tab the lead is its run's only one
+            runTabCount: runTabIds?.length ?? (run ? 1 : 0),
+            runTitle: run?.title ?? "",
+            name: vm.name,
+            isTerminal: vm.kind === "terminal",
+        })
+    );
     if (run && runTabIds) {
         modalsModel.pushModal("ConfirmModal", {
             ...copy,
             altLabel: "Close lead only",
-            destructive: true,
             onConfirm: () => closeRun(ws.oid, run, runTabIds),
             onAlt: () => closeTabs(ws.oid, [vm.id]),
         });
@@ -195,7 +207,6 @@ export function confirmCloseSession(vm: ClosingSession, model?: AgentsViewModel)
     }
     modalsModel.pushModal("ConfirmModal", {
         ...copy,
-        destructive: true,
         onConfirm: () => closeTabs(ws.oid, [vm.id]),
     });
 }
@@ -208,12 +219,16 @@ export function confirmCloseRun(run: ClosingRun, tabIds: string[]) {
         return;
     }
     const sessions = tabIds.length === 1 ? "its 1 open session" : `its ${tabIds.length} open sessions`;
-    const what = runFinished(run) ? `Close "${run.title}" and` : `Cancel "${run.title}" and close`;
+    // a finished run stays in Hub History, so its close is a plain confirm
+    const finished = runFinished(run);
+    const message = finished
+        ? `Close "${run.title}" and ${sessions}? ${KEPT_IN_HISTORY}`
+        : `Cancel "${run.title}" and close ${sessions}? This stops those agents and can't be undone.`;
     modalsModel.pushModal("ConfirmModal", {
         title: "Close run",
-        message: `${what} ${sessions}? This stops those agents and can't be undone.`,
+        message,
         confirmLabel: "Close run",
-        destructive: true,
+        destructive: !finished,
         onConfirm: () => closeRun(ws.oid, run, tabIds),
     });
 }
