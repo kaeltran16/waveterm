@@ -65,7 +65,7 @@ project switcher in the app bar → **+ New project**, give it a name and the re
 ### 2. Where a run lands
 
 An orchestrator run lands on its own branch. At launch it creates `wave/<runId>` in a tree at
-`%LOCALAPPDATA%\arc-wt\<first 8 of runId>`, and records the branch the checkout is on as the run's base. Its lead works in
+`%LOCALAPPDATA%\arc-work\wt\<first 8 of runId>`, and records the branch the checkout is on as the run's base. Its lead works in
 that tree, its lanes squash-merge there, and Verify runs there. The plan's Setup runs there once when the plan is
 submitted, or the project's `.arc/setup` when the plan has no Setup line. For this repo that is
 `node scripts/worktree-junctions.mjs prepare`, which junctions `node_modules`, `src-tauri/target` and
@@ -80,16 +80,45 @@ branch can hand a plan to the engine and get the result on its own branch, with 
 A monorepo project at a subfolder maps to the same subfolder of the worktree.
 
 **Where engine trees live.** Every tree the engine makes (the run's, each lane's `-t-N`, and the detached
-`-base` and `-bisect` trees) sits under one short root outside the project, `os.UserCacheDir()/arc-wt`:
-`%LOCALAPPDATA%\arc-wt` on Windows, `~/.cache/arc-wt` on Linux, `~/Library/Caches/arc-wt` on macOS. A tree is
-named by the first 8 characters of its run id plus its suffix (`arc-wt\1a2b3c4d-t-2`), which keeps Windows tooling
-inside it under 260-character paths. The run claims that prefix with a marker file `arc-wt\<8>.run` holding its
+`-base` and `-bisect` trees) sits under one short root outside the project, `os.UserCacheDir()/arc-work/wt`:
+`%LOCALAPPDATA%\arc-work\wt` on Windows, `~/.cache/arc-work/wt` on Linux, `~/Library/Caches/arc-work/wt` on macOS.
+A tree is named by the first 8 characters of its run id plus its suffix (`wt\1a2b3c4d-t-2`), which keeps Windows
+tooling inside it under 260-character paths. The run claims that prefix with a marker file `wt\<8>.run` holding its
 full id. If the marker names another run, or is empty or unreadable, the run's trees take the full id instead
-(`arc-wt\<runId>-t-2`), so two runs never share a tree. Markers are never deleted. A run started before this
-change keeps its trees at `<project>\.waveterm\worktrees\<key>` until it removes them, and with no user cache dir
-the engine uses that legacy in-project layout throughout. Branch names keep the full id: `wave/<runId>`. Because
+(`wt\<runId>-t-2`), so two runs never share a tree. A finished run's marker is swept once no folder is left under
+its prefix.
+
+Trees made before an upgrade are not moved. One under the legacy root `arc-wt` (beside `arc-work`) keeps resolving
+there until it is removed, while new trees go to `wt`. A run older still keeps its trees at
+`<project>\.waveterm\worktrees\<key>` until it removes them, and with no user cache dir the engine uses that legacy
+in-project layout throughout. Branch names keep the full id: `wave/<runId>`. Because
 the trees are no longer inside the project, a worker no longer finds an untracked `CLAUDE.md` or `AGENTS.md` in the
 project's parent directories; it sees only the copies checked into the tree.
+
+**The scratch root.** Run trees are one part of `%LOCALAPPDATA%\arc-work`, the root for the disposable folders Arc
+makes:
+
+| Folder | Holds |
+|---|---|
+| `wt` | engine run trees and their `.run` markers |
+| `final` | the Final command's cargo target dirs, stores and vite caches |
+| `snap` | the snapshot app ([Surface review](reference/surface-review.md)) |
+| `node-modules` | shared installs for trees whose lock differs from main's |
+| `worktrees` | `wsh agents start --worktree` and project worktrees |
+| `tmp` | worker reports, changed-path lists and other temp files |
+
+It holds unlanded work, so never wipe it whole. The dev app's store, `dev.arc.app-dev`, stays outside: it is the
+app's data, not scratch, and it keeps its own exclusion. Exclude the root once from Defender, in an admin
+PowerShell, and from Windows Search, under Settings > Privacy & security > Searching Windows > Add an excluded
+folder:
+
+```powershell
+Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\arc-work"
+```
+
+Exclusions for the legacy folders (`arc-wt`, `arc-final`, `arc-snap`, `arc-node-modules`) can go once they are empty.
+The Storage surface keeps the rows of the legacy `%LOCALAPPDATA%\arc-final` as Kept; delete that legacy folder by
+hand once no run from before the move is in flight.
 
 There is no setting for it: landing in the project checkout was removed on 2026-11-11, after no run had used it
 since 2026-10-06. A profile that still says `"landing": "checkout"` loads as branch, the key ignored. A run that
@@ -100,9 +129,9 @@ checkout, with the same unverified final stage. A run started on a detached HEAD
 branch to merge into, so its land-back is held.
 
 On a landed run the engine removes the tree and deletes `wave/<runId>` itself. A cancelled run, or one whose land
-is held, keeps both. In this repo, remove them with `task worktree:cleanup -- %LOCALAPPDATA%\arc-wt\<8>` (the
-tree's path as above: the full-id one if the prefix was taken, `.waveterm\worktrees\<runId>` for a run started
-before the move): Setup junctioned `node_modules`, `src-tauri/target` and `dist/bin` into the tree, and a plain
+is held, keeps both. In this repo, remove them with `task worktree:cleanup -- %LOCALAPPDATA%\arc-work\wt\<8>` (the
+tree's path as above: the full-id one if the prefix was taken, the legacy `arc-wt` or `.waveterm\worktrees\` path
+for a tree made there): Setup junctioned `node_modules`, `src-tauri/target` and `dist/bin` into the tree, and a plain
 `git worktree remove` can follow those junctions and delete the main checkout's copies. It deletes the branch
 only once merged; `git branch -D wave/<runId>` drops an unmerged one. In a repo whose Setup makes no junctions,
 `git worktree remove <path>` run from the project, and `git branch -D wave/<runId>`, do the same.
@@ -522,7 +551,7 @@ and one Verify judges them all, scoped from the oldest of them to `HEAD`. A lane
 in the same batch waits for the next one. A conflict ends the batch, and no Verify starts while the tree is
 mid-merge: the lanes merged before it are verified with the conflicted one after the lead's `--continue`. If
 the Verify of a batch of two or more fails, the engine bisects it: it verifies prefixes of the batch in a
-detached tree, `arc-wt\<8>-bisect` (see [Where a run lands](#2-where-a-run-lands)), set up with the plan's Setup, until it finds the
+detached tree, `wt\<8>-bisect` (see [Where a run lands](#2-where-a-run-lands)), set up with the plan's Setup, until it finds the
 first lane whose merge fails. The lanes before that one land. That one is verify-failed, and the lead is woken
 ("… bisected from t-1, t-4, t-6"). The lanes after it stay verifying, shown as "held", and the Verify after the
 lead's fix and `dag merge <task> --continue` judges them together. A single lane is never bisected, and neither
@@ -925,7 +954,7 @@ reads `t-3 report: unstructured (wsh jarvis dag report t-3)`.
 ### A task's review
 
 Tests are not the only check. A worker ends by committing, writing its report to a file the engine names outside
-every worktree (`<temp>/arc-reports/<dag>/<task>.md`), and running
+every worktree (`%LOCALAPPDATA%\arc-work\tmp\reports\<dag>\<task>.md`), and running
 `wsh jarvis complete --commit $(git rev-parse HEAD) --report <that file>`. The report is five sections, in this
 order: `## Done`, `## Differs from plan`, `## Not verified`, `## For later tasks`, `## Found not fixed`, each with
 `None` when empty and nothing before the first heading. The server refuses a task worker's `complete` without
@@ -1035,8 +1064,8 @@ Pick an option or type an answer and **Send answer**. The worker continues, and 
 
 A failed or stalled task shows on its row and in the DAG with `retry`, `skip` and `escalate`. The lead gets it
 first; you see it when it is forwarded or the lead has stopped. Retry and escalate stop the worker they
-replace, so before you retry a stalled task, check its lane worktree, `%LOCALAPPDATA%\arc-wt\<8>-t-N` (the
-full-id or legacy `.waveterm\worktrees\` path in the cases [Where a run lands](#2-where-a-run-lands) names), for recent
+replace, so before you retry a stalled task, check its lane worktree, `%LOCALAPPDATA%\arc-work\wt\<8>-t-N` (the
+full-id or a legacy path in the cases [Where a run lands](#2-where-a-run-lands) names), for recent
 writes: a worker that is still writing files is alive, and the stall signal is wrong.
 
 A task whose dispatch fails before a worker exists, because its worktree could not be made (`worktree-failed`)
@@ -1330,10 +1359,10 @@ final tree, runs the named `verify:ui` scenarios (all of them with none named) a
 scenario with its screenshots and steps), `dev-app.log`, `waveapp.log` (the app's own log)
 and `tauri.final.json`. A dev app from the main checkout is usually running, so the final one
 shares nothing with it: its own CDP port, a Vite port from 5175 up (passed as `cargo tauri dev --config
-tauri.final.json`), a fresh store under `%LOCALAPPDATA%\arc-final\stores\` (a short path, since wavesrv's
+tauri.final.json`), a fresh store under `%LOCALAPPDATA%\arc-work\final\stores\` (a short path, since wavesrv's
 `wave.sock` must stay under Windows' 108-byte socket path limit; dropped after the run with the WebView2
 profile inside it),
-a cargo target dir under `%LOCALAPPDATA%\arc-final\` (`target`, `target-1`, `target-2`: one per build slot,
+a cargo target dir under `%LOCALAPPDATA%\arc-work\final\` (`target`, `target-1`, `target-2`: one per build slot,
 each paying one cold build), and its own `dist/bin`: it unlinks the tree's `dist/bin` and `src-tauri/target`
 junctions first. It builds with `task dev:prep`, then starts the app through `npm run dev` (`cargo tauri dev`), unless
 the slot's `wave-tauri.exe` was built from the same `src-tauri` files and `tauri.final.json` (a stamp beside the exe
@@ -1341,7 +1370,9 @@ records which): then it starts Vite and that exe directly, with `ARC_DEV_APP_PAT
 `dist`, and skips the cargo build a new tree path otherwise forces. It sets `ARC_DEV_NO_GLOBAL_INSTALL`, so the run's branch installs no agent hooks or
 `~/.arc/bin/wsh`, and its wavesrv writes nothing in `~/.claude`, `~/.codex` or `~/.pi`. Three final stages run at once, one per build slot (`BUILD_SLOTS`), since a stage runs the
 `wave-tauri.exe` it builds in its slot's target dir; a fourth waits for a slot (`ARC_FINAL_LOCK_WAIT_MS`, default
-10 minutes) and then exits 3. It stops only the processes it started. It exits 3 with a reason when the app does not
+10 minutes) and then exits 3. A tree branched before the move still builds under the legacy `arc-final`; old and
+new scripts key each slot's lock on that legacy `arc-final` path, so they exclude each other. It stops only the
+processes it started. It exits 3 with a reason when the app does not
 come up within its boot budget (`ARC_FINAL_BOOT_MS`, default 10 minutes). Otherwise it exits with verify.mjs's
 own code: 0 pass, 1 a scenario failed, 2 an unknown scenario name. `ARC_FINAL_DEV_CMD` replaces the build and
 the start with one command.
