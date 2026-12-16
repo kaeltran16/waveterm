@@ -55,6 +55,8 @@ const STEP_INSET_PX = 32;
 // a center about 900px wide, and a wide one; the step then puts back the viewport it found
 const NARROW_VIEW = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
 const WIDE_VIEW = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
+// a small window: with the pane open the box's placeholder wraps to a second line, with it closed it fits on one
+const SMALL_VIEW = { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false };
 // the empty box: the placeholder line over its control row, about 92px
 const COMPOSER_IDLE_MIN_PX = 80;
 const COMPOSER_IDLE_MAX_PX = 110;
@@ -1781,6 +1783,51 @@ export default function (_kit) {
                         COMPOSER_HINTS.every((t) => !seen.text.includes(t)) &&
                         !seen.hint;
                     return [ok, { ready, ...seen }];
+                });
+
+                await step("rendered: box height follows its width — at 1000x700, A's empty box drawn with the pane open wraps its placeholder to two lines; closing the pane, once the width settles, the box is one line high, as at 1600 wide", async () => {
+                    const TA = `${RV}?.querySelector("[data-rendered-composer] textarea")`;
+                    const A = JSON.stringify(ctx.aId);
+                    const read = `(() => { const ta = ${TA}; return ta ? { width: ta.clientWidth, height: ta.getBoundingClientRect().height } : null; })()`;
+                    const found = await h.ev(`({ width: innerWidth, height: innerHeight })`);
+                    // A's other tabs close for the step, so closing its Session tab closes the pane, and reopen after
+                    const others = await agentPage(
+                        h,
+                        `const W = await mod("app/view/agents/workspacestore.ts");
+                        const M = await mod("app/view/agents/workspacemodel.ts");
+                        const others = globalStore.get(W.workspaceAtom(${A})).tabs;
+                        for (const t of others) W.closeWorkspaceTab(${A}, M.tabKey(t));
+                        return others;`
+                    );
+                    try {
+                        await h.cdp("Emulation.setDeviceMetricsOverride", WIDE_VIEW);
+                        await wait(`window.innerWidth === ${WIDE_VIEW.width}`);
+                        const wide = await h.ev(read);
+                        await h.cdp("Emulation.setDeviceMetricsOverride", SMALL_VIEW);
+                        await wait(`window.innerWidth === ${SMALL_VIEW.width}`);
+                        const free = await h.ev(read);
+                        // the box remounts with the pane open, so its one measure is taken at the pane-open width
+                        await agentPage(h, `const W = await mod("app/view/agents/workspacestore.ts"); W.openWorkspaceTab(${A}, { kind: "session", section: "context" }); return true;`);
+                        await focus(ctx.pId);
+                        await focus(ctx.aId);
+                        const wrapped = await wait(`(() => { const ta = ${TA}; return !!ta && ta.clientWidth < ${free.width} && ta.getBoundingClientRect().height > ${wide.height}; })()`);
+                        const open = await h.ev(read);
+                        await agentPage(h, `const W = await mod("app/view/agents/workspacestore.ts"); W.closeWorkspaceTab(${A}, "session"); return true;`);
+                        const settled = await wait(`(() => { const ta = ${TA}; return !!ta && ta.clientWidth === ${free.width} && ta.getBoundingClientRect().height === ${wide.height}; })()`);
+                        const closed = await h.ev(read);
+                        await h.shot(SHOT(20, "box-after-pane"));
+                        return [wrapped && settled, { wide, free, open, closed, wrapped, settled }];
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const W = await mod("app/view/agents/workspacestore.ts");
+                            W.closeWorkspaceTab(${A}, "session");
+                            for (const t of ${JSON.stringify(others ?? [])}) W.openWorkspaceTab(${A}, t);
+                            return true;`
+                        );
+                        await h.cdp("Emulation.setDeviceMetricsOverride", { ...WIDE_VIEW, ...found });
+                        await wait(`window.innerWidth === ${found.width}`);
+                    }
                 });
 
                 await step("rendered: Composing — two attachments above the text, one failed with Retry; a ready one alone enables Send and draws the accent border", async () => {
