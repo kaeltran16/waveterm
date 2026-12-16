@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
     APP_MOD,
@@ -439,21 +440,52 @@ export const uiApi = {
 export const DOC_REVIEW_LEAD_ID = "fx-doc-lead";
 export const DOC_REVIEW_PANEL = `document.querySelector("[data-doc-review]")?.closest('[role="dialog"]')`;
 
-// The Cockpit's arrows, Space, d and Enter are the container's own onKeyDown (usecockpitkeyboard.ts), so they work
-// only while focus is inside it. Arriving from the Agent surface left focus on <body> (the palette's restore
-// target, the xterm, is display:none by then) or on the nav button, and every Cockpit key was dead until a
-// click. A key is dispatched at whatever holds focus, which is where a real keypress would land.
+// The Cockpit's arrows, Space, d and Enter were the container's own onKeyDown, so they worked only while focus was
+// inside it: arriving from the Agent surface left focus on <body> (the palette's restore target, the xterm, is
+// display:none by then) or on the nav button, and every Cockpit key was dead until a click. They are registry
+// bindings now (usecockpitkeyboard.ts' controller); steps 1-2 press where arrival leaves focus, and
+// steps 3-4 with focus on <body>. A key is dispatched at whatever holds focus, as a real keypress lands.
 const COCKPIT_SURFACE = `document.querySelector('[data-cockpit-surface]')`;
 const cockpitKeyReach = `(() => {
     const c = ${COCKPIT_SURFACE};
-    if (!c) return { reached: false, active: 'no cockpit surface' };
-    let reached = false;
-    const probe = (e) => { if (e.key === 'ArrowDown') reached = true; };
-    c.addEventListener('keydown', probe, true);
+    if (!c) return { taken: false, active: 'no cockpit surface' };
     const target = document.activeElement ?? document.body;
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true, cancelable: true }));
-    c.removeEventListener('keydown', probe, true);
-    return { reached, active: target.tagName + (target.getAttribute('data-cockpit-surface') != null ? '[cockpit]' : '') };
+    const e = new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    return { taken: e.defaultPrevented, active: target.tagName + (target.getAttribute('data-cockpit-surface') != null ? '[cockpit]' : '') };
+})()`;
+
+// the session a launch adds; its block and transcript are unknown to the server, so nothing it runs is started
+const ARRIVAL_TILE = {
+    id: "arrival-new",
+    name: "Arrival tile",
+    project: "waveterm",
+    task: "",
+    agent: "claude",
+    state: "working",
+    activeMs: 60_000,
+    blockId: "arrival-blk",
+    transcriptPath: "C:\\arc-verify-arrival\\new.jsonl",
+};
+const ARRIVAL_FILE = fileURLToPath(new URL("../../package.json", import.meta.url));
+const WAIT_MS = 10_000;
+// waits for the Cockpit's state to pass `test`, a page-side function of { cursor, zoom, surface, focus }; returns
+// whether it did and the state last read
+const waitCockpit = (h, test, ms = 2000) =>
+    agentPage(
+        h,
+        `const model = agentsModel();
+        const C = await mod("app/view/agents/cockpitsessionstore.ts");
+        const read = () => ({ cursor: globalStore.get(model.cursorIdAtom) ?? null, zoom: globalStore.get(C.cockpitZoomAtom), surface: globalStore.get(model.surfaceAtom), focus: globalStore.get(model.focusIdAtom) ?? null });
+        const ok = await until(() => (${test})(read()), ${ms});
+        return { ok, ...read() };`
+    );
+// a key pressed where focus is, as a real press lands: taken says whether anything claimed it
+const pressWhereFocused = (key) => `(() => {
+    const target = document.activeElement ?? document.body;
+    const e = new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    return { taken: e.defaultPrevented, active: target.tagName };
 })()`;
 
 export const cockpitKeysOnArrival = {
@@ -476,8 +508,8 @@ export const cockpitKeysOnArrival = {
         await polishNap(300);
         const viaPalette = await h.ev(cockpitKeyReach);
         steps.push({
-            step: "Agent -> Ctrl+P 'cockpit' -> Enter: ArrowDown reaches the Cockpit",
-            ok: opened === true && viaPalette.reached === true,
+            step: "Agent -> Ctrl+P 'cockpit' -> Enter: the Cockpit takes ArrowDown",
+            ok: opened === true && viaPalette.taken === true,
             detail: `palette=${opened} active=${viaPalette.active}`,
         });
 
@@ -486,13 +518,81 @@ export const cockpitKeysOnArrival = {
         await h.goto("cockpit");
         const viaNav = await h.ev(cockpitKeyReach);
         steps.push({
-            step: "Agent -> nav click Cockpit: ArrowDown reaches the Cockpit",
-            ok: viaNav.reached === true,
+            step: "Agent -> nav click Cockpit: the Cockpit takes ArrowDown",
+            ok: viaNav.taken === true,
             detail: `active=${viaNav.active}`,
+        });
+
+        // 3. W3-3: a launch from New agent onto an empty Cockpit left focus on <body>, so the new tile, drawn
+        // selected, took no key until a click. The modal is opened and closed, and focus put where the launch leaves
+        // it; the roster then gains the new session
+        await setRoster(h, []);
+        await h.goto("cockpit");
+        await agentPage(
+            h,
+            `const model = agentsModel();
+            const dialog = () => [...document.querySelectorAll('[role="dialog"]')].find((d) => /New agent/.test(flat(d.querySelector("h2"))));
+            globalStore.set(model.newAgentOpenAtom, true);
+            await until(() => dialog() != null);
+            globalStore.set(model.newAgentOpenAtom, false);
+            await until(() => dialog() == null);
+            document.activeElement?.blur();
+            return true;`
+        );
+        await setRoster(h, [ARRIVAL_TILE]);
+        const cursorOnTile = await waitCockpit(h, `(s) => s.cursor === ${JSON.stringify(ARRIVAL_TILE.id)}`, WAIT_MS);
+        const down = await h.ev(pressWhereFocused("ArrowDown"));
+        const zoomIn = await h.ev(pressWhereFocused(" "));
+        const zoomed = await waitCockpit(h, `(s) => s.zoom === ${JSON.stringify(ARRIVAL_TILE.id)}`);
+        await h.shot(`cdp-shots/cockpit-keys-on-arrival-3-zoomed.png`);
+        const zoomOut = await h.ev(pressWhereFocused(" "));
+        const back = await waitCockpit(h, `(s) => s.zoom == null`);
+        const open = await h.ev(pressWhereFocused("Enter"));
+        const onAgent = await waitCockpit(h, `(s) => s.surface === "agent" && s.focus === ${JSON.stringify(ARRIVAL_TILE.id)}`);
+        steps.push({
+            step: "3. launch onto an empty Cockpit: ArrowDown, Space, Space and Enter act on the new tile with no click",
+            ok: cursorOnTile.ok && down.taken && zoomed.ok && back.ok && onAgent.ok,
+            detail: JSON.stringify({ cursorOnTile, down, zoomIn, zoomed, zoomOut, back, open, onAgent }),
+        });
+
+        // 4. W3-33: x closing a File tab that held focus in the zoom dropped focus to <body>, and Space no longer
+        // returned to the board
+        await h.goto("cockpit");
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            const W = await mod("app/view/agents/workspacestore.ts");
+            globalStore.set(C.cockpitZoomAtom, ${JSON.stringify(ARRIVAL_TILE.id)});
+            W.openWorkspaceTab(${JSON.stringify(ARRIVAL_TILE.id)}, { kind: "file", path: ${JSON.stringify(ARRIVAL_FILE)}, line: null });
+            const card = () => document.querySelector('[data-cockpit-surface] [data-peek-variant="tab"]');
+            await until(() => card() != null, ${WAIT_MS});
+            card()?.focus();
+            return true;`
+        );
+        const inCard = await h.ev(`document.activeElement?.closest?.('[data-peek-variant="tab"]') != null`);
+        const close = await h.ev(pressWhereFocused("x"));
+        const closed = await polishWaitFor(h, `document.querySelector('[data-cockpit-surface] [data-peek-variant="tab"]') == null`, 2000);
+        const space = await h.ev(pressWhereFocused(" "));
+        const unzoomed = await waitCockpit(h, `(s) => s.zoom == null`);
+        await h.shot(`cdp-shots/cockpit-keys-on-arrival-4-x-space.png`);
+        steps.push({
+            step: "4. in the zoom, x on a focused File tab and then Space returns to the board",
+            ok: inCard && closed && unzoomed.ok,
+            detail: JSON.stringify({ inCard, close, closed, space, unzoomed }),
         });
         return steps;
     },
     async teardown(h) {
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            const W = await mod("app/view/agents/workspacestore.ts");
+            const { EMPTY_WORKSPACE } = await mod("app/view/agents/workspacemodel.ts");
+            globalStore.set(C.cockpitZoomAtom, null);
+            W.stepWorkspace(${JSON.stringify(ARRIVAL_TILE.id)}, () => EMPTY_WORKSPACE);
+            return true;`
+        );
+        await restoreRoster(h);
         await h.goto("cockpit");
     },
 };

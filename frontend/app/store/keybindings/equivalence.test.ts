@@ -37,6 +37,7 @@ import { ignoreWsAtom } from "@/app/view/agents/diffoptions";
 import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { docReviewAtom } from "@/app/view/agents/docreview";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
+import { fallbackFocusAtom } from "@/app/view/agents/focusfallback";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
 import { judgeRecordsAtom, setJudgeMode } from "@/app/view/agents/judgestore";
 import { railStateAtom, railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
@@ -47,6 +48,7 @@ import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
 import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { parseUnifiedDiff } from "@/app/view/agents/unifieddiff";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
+import { cockpitBoardAtom } from "@/app/view/agents/usecockpitkeyboard";
 import { changesPatchAtom } from "@/app/view/agents/workspacechangesstore";
 import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import {
@@ -447,6 +449,13 @@ function zoom(tabs: boolean): void {
 
 const zoomKey = () => `zoomed-${id}`;
 
+// the Cockpit board as its surface publishes it, every action acting; acts: false has nothing under the cursor
+function board(acts = true): void {
+    surface("cockpit");
+    const act = () => acts;
+    set(cockpitBoardAtom, { move: act, resize: act, zoom: act, dismiss: act, open: act });
+}
+
 // the rows a tab key presses, inside its host's container: the Agent surface's (its Terminal center too) or the zoom's
 const AGENT_HOST = "[data-cockpit-surface-wrap]";
 const ZOOM_HOST = "[data-cockpit-surface]";
@@ -765,7 +774,15 @@ const ROWS: Row[] = [
     ["zoom: Shift+Enter opens the session", () => zoom(true), "Shift:Enter", "cockpit:zoom-open"],
     ["zoom: a focused button keeps Enter", () => (zoom(true), buttonFocused()), "Enter", "page"],
     ["zoom: Escape returns to the grid", () => zoom(true), "Escape", "cockpit:zoom-back"],
-    ["zoom: Space is the grid's own", () => zoom(true), "Space", "page"],
+    ["zoom: Space returns to the board", () => zoom(true), "Space", "cockpit:zoom-space"],
+    [
+        "zoom: Space returns to the board with focus anywhere",
+        () => (zoom(false), board()),
+        "Space",
+        "cockpit:zoom-space",
+    ],
+    ["zoom: a field keeps Space", () => (zoom(true), typing()), "Space", "page"],
+    ["zoom: ArrowRight is not the board's", () => (zoom(false), board()), "ArrowRight", "page"],
     ["zoom: the composer keeps Escape", () => (zoom(true), typing()), "Escape", "page"],
     ["zoom: the composer keeps Enter", () => (zoom(true), typing()), "Enter", "page"],
     ["zoom: i enters the zoom's box", () => (zoom(false), present(ZOOM_BOX)), "i", "cockpit:zoom-insert"],
@@ -774,10 +791,19 @@ const ROWS: Row[] = [
     ["zoom kept on the Agent surface: d is the rail's", () => (zoom(true), agent()), "d", "agent:toggle-rail"],
     ["Cockpit grid: ] does nothing", () => surface("cockpit"), "]", "page"],
     ["Cockpit grid: [ does nothing", () => surface("cockpit"), "[", "page"],
-    ["Cockpit grid: d is the grid's own", () => surface("cockpit"), "d", "page"],
-    ["Cockpit grid: Enter is the grid's own", () => surface("cockpit"), "Enter", "page"],
-    ["Cockpit grid: Space is the grid's own", () => surface("cockpit"), "Space", "page"],
-    ["Cockpit grid: ArrowDown is the grid's own", () => surface("cockpit"), "ArrowDown", "page"],
+    // the board's keys need no focus inside it: the harness's focus is on nothing, as <body>
+    ["Cockpit board: d dismisses the session", board, "d", "cockpit:dismiss"],
+    ["Cockpit board: Enter opens the session", board, "Enter", "cockpit:open"],
+    ["Cockpit board: Space zooms the session", board, "Space", "cockpit:zoom"],
+    ["Cockpit board: ArrowDown moves the cursor", board, "ArrowDown", "cockpit:move-down"],
+    ["Cockpit board: ArrowLeft moves the cursor", board, "ArrowLeft", "cockpit:move-left"],
+    ["Cockpit board: Alt+ArrowRight resizes the tile", board, "Alt:ArrowRight", "cockpit:resize-right"],
+    ["Cockpit board: Alt+ArrowUp resizes the tile", board, "Alt:ArrowUp", "cockpit:resize-up"],
+    ["Cockpit board: a key with nothing to act on passes to the page", () => board(false), "Enter", "page"],
+    ["Cockpit board: a field keeps Enter", () => (board(), typing()), "Enter", "page"],
+    ["Cockpit board: a field keeps d", () => (board(), typing()), "d", "page"],
+    ["Cockpit board: Ctrl+ArrowDown is not the board's", board, "Ctrl:ArrowDown", "page"],
+    ["Cockpit board: a modal keeps Space", () => (board(), set(model.paletteOpenAtom, true)), "Space", "page"],
 
     // Hub
     ["Hub without tabs: ] does nothing, and does not cycle surfaces", hub, "]", "page"],
@@ -968,6 +994,31 @@ const ROWS: Row[] = [
         "agent:permission-choice-1",
     ],
     ["Rendered: Enter with no ask does nothing", rendered, "Enter", "page"],
+    // W2-30: the row the fallback focused gets no answer meant for the row that left
+    [
+        "the row the fallback focused: a digit answers nothing",
+        () => (askingRendered(), permissionBand(0), set(fallbackFocusAtom, id)),
+        "1",
+        "page",
+    ],
+    [
+        "the row the fallback focused: Enter answers nothing",
+        () => (askingRendered(), set(fallbackFocusAtom, id)),
+        "Enter",
+        "page",
+    ],
+    [
+        "a fallback mark on another row: a digit answers",
+        () => (askingRendered(), permissionBand(0), set(fallbackFocusAtom, "before")),
+        "1",
+        "agent:permission-choice-1",
+    ],
+    [
+        "zoom over a fallback on the Agent surface: a digit answers the zoomed session",
+        () => (askingRendered(), set(fallbackFocusAtom, id), zoomAsking()),
+        "1",
+        "agent:permission-choice-1",
+    ],
     [
         "Changes tab: d collapses the pane",
         () => (rendered(), openWorkspaceTab(id, { kind: "changes", selected: null })),
@@ -1706,6 +1757,8 @@ describe("dispatcher equivalence table", () => {
         globalStore.set(workspaceAtom(HUB_PANE) as PrimitiveAtom<WorkspaceState>, EMPTY_WORKSPACE);
         set(bindingsAtom, []);
         set(cockpitZoomAtom, null);
+        set(cockpitBoardAtom, null);
+        set(fallbackFocusAtom, null);
         set(graphPeekOpenAtom, false);
         set(trackerMenuAtom, null);
         set(escapeMenusOpenAtom, 0);

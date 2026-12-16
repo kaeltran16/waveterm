@@ -447,6 +447,7 @@ async function stoppedSteps(h, ctx, rec) {
 const PLACE_TITLE = "Split the parser out of the loader";
 const PLACE_TASKS = [{ id: "t-1", label: "land the parser" }];
 const PLACE_TRANSCRIPT = "C:\\arc-verify-place\\gone.jsonl";
+const PLACE_ASK = { header: "Parser", question: "Keep the old parser behind a flag?", options: [{ label: "Keep it" }, { label: "Drop it" }] };
 const HEADER_CLOSE = `[...(document.querySelector("[data-agent-header]")?.querySelectorAll("button") ?? [])].find((b) => (b.title ?? "").startsWith("Close agent"))`;
 
 // the closes the header sends drop the tab from the fixture roster, as a real close takes it out of the live one
@@ -582,6 +583,37 @@ async function placeSteps(h, ctx, rec) {
         "16. a focused agent whose row is removed hands the focus to the row after it and shows a notice naming it, with Resume",
         died.focusId === died.after && died.after !== died.first && notice?.action === "Resume",
         detail(died)
+    );
+
+    // 17. W2-30: the row the fallback focused asks a question; a digit pressed next was meant for the row that left, so
+    // it answers nothing. After a pointer press it marks the option, as today
+    const asked = await agentPage(
+        h,
+        `const model = agentsModel();
+        const D = await mod("app/view/agents/devmock.ts");
+        const id = globalStore.get(model.focusIdAtom);
+        globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) => (a.id === id ? { ...a, state: "asking", ask: { questions: [${JSON.stringify(PLACE_ASK)}] } } : a)));
+        const wrap = document.querySelector("[data-cockpit-surface-wrap]");
+        const ask = () => wrap?.querySelector("[data-rendered-ask]");
+        const picked = () => ask()?.querySelector('[data-ask-option="0"][data-picked]') != null;
+        const drawn = await until(() => ask() != null, ${WAIT_MS});
+        const digit = async () => {
+            wrap.focus();
+            wrap.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true }));
+            await nap(300);
+            return picked();
+        };
+        const held = await digit();
+        wrap.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        await digit();
+        const afterPointer = await until(picked, 2000);
+        return { id, drawn, held, afterPointer };`
+    );
+    await h.shot(SHOT(17, "digit-after-fallback"));
+    rec(
+        "17. a digit right after the fallback moved focus answers nothing; after a pointer press it marks the option",
+        asked.id === died.after && asked.drawn && !asked.held && asked.afterPointer,
+        detail(asked)
     );
 }
 

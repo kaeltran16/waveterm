@@ -44,7 +44,7 @@ import { escReturnsToBoard, zoomTabFor, type ZoomAsk } from "./cockpitzoommodel"
 import { ensurePreviousInfo, prunePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
-import { useCockpitKeyboard } from "./usecockpitkeyboard";
+import { useCockpitBoard } from "./usecockpitkeyboard";
 import type { WorkspaceTab } from "./workspacemodel";
 
 // under this surface width the board takes each count's NARROW table
@@ -184,15 +184,15 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         }
     }, [zoomId, seeded, zoomed]);
 
-    // the zoomed body leaving takes focus with it when focus was inside, which would leave the board's keys dead
+    // the zoomed body leaving takes focus with it when focus was inside: it returns to the surface's focus home
     useEffect(() => {
         const active = document.activeElement;
         if (zoomId == null && (active === document.body || active?.closest("[data-cockpit-zoom-body]") != null)) {
             containerRef.current?.focus({ preventScroll: true });
         }
     }, [zoomId]);
-    // the keys are this container's own onKeyDown, so arriving without focus inside it (palette pick, nav click,
-    // Escape home) would leave them dead until a click
+    // arriving without focus inside it (palette pick, nav click, Escape home) leaves focus where the surface left had it,
+    // and a field there would still read as typing to the board's keys
     useEffect(() => {
         const el = containerRef.current;
         if (el && !el.contains(document.activeElement) && !focusClaimed()) {
@@ -226,14 +226,12 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         globalStore.set(model.focusReplyAtom, false);
         landOn(model.surfaceAtom, "agent");
     };
-    const onKeyDown = useCockpitKeyboard({
+    useCockpitBoard({
         path,
         cursorId,
-        zoomed,
         setCursorId,
         trailRef,
         zoom,
-        unzoom,
         zoomIdle,
         dismiss: (id, next) => {
             dismissSession(id);
@@ -252,7 +250,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         },
     });
 
-    // documentation-only bindings: the cheat sheet lists the Cockpit's keys, which onKeyDown above performs
+    // the board's keys, which run the controller useCockpitBoard publishes
     const cockpitBindings = useMemo(() => buildCockpitBindings(), []);
     useKeybindings(cockpitBindings);
 
@@ -265,7 +263,6 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
             data-cockpit-surface
             data-focus-home
             tabIndex={0}
-            onKeyDown={onKeyDown}
             className="relative flex h-full w-full flex-col bg-background text-secondary outline-none"
         >
             <div className="flex min-h-0 flex-1 flex-col">

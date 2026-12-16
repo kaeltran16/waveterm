@@ -31,6 +31,7 @@ import { canvasStateAtom } from "@/app/view/agents/canvasstore";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { escapeMenusOpenAtom } from "@/app/hook/useEscapeClose";
 import { compareOnAtom } from "@/app/view/agents/comparestore";
+import { fallbackFocusAtom } from "@/app/view/agents/focusfallback";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { judgeModeAtom, judgeRecordsAtom } from "@/app/view/agents/judgestore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
@@ -78,6 +79,7 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     keyboardSideAtom, // the pane keys: h, l and Esc read which side has the keyboard
     transcriptNavAtom, // buildAgentBindings: the transcript:* keys
     transcriptPagerAtom, // buildAgentBindings: transcript:page-* on a view with no cursor
+    fallbackFocusAtom, // buildAgentBindings: the answer keys stand down on the row the fallback focused
 ];
 
 // also for a when() that reads the DOM (agent:insert's drawn input): its owner bumps once the DOM it reads has committed

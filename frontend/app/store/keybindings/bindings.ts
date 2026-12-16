@@ -58,6 +58,7 @@ import {
     stepCanvasWindow,
     type CanvasState,
 } from "@/app/view/agents/canvasstore";
+import type { ArrowKey } from "@/app/view/agents/cockpitgridmodel";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { sendPendingComments } from "@/app/view/agents/commentsend";
 import { sideJumpTarget, type CompareRow } from "@/app/view/agents/comparerows";
@@ -77,6 +78,7 @@ import { docReviewAtom, parseDocReview } from "@/app/view/agents/docreview";
 import { filesStateAtom, reloadChanges } from "@/app/view/agents/filesstore";
 import { listOrder, stepInList, treeModeAtom } from "@/app/view/agents/filetree";
 import { isFinalStageId } from "@/app/view/agents/finalstage";
+import { fallbackFocusAtom } from "@/app/view/agents/focusfallback";
 import {
     clearHistoryFilters,
     graphOnAtom,
@@ -117,6 +119,7 @@ import {
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageBackStep } from "@/app/view/agents/usagenav";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
+import { cockpitBoardAtom, type CockpitBoardNav } from "@/app/view/agents/usecockpitkeyboard";
 import { stepListBoard } from "@/app/view/agents/workspacecanvastabmodel";
 import { stepChangesHunk } from "@/app/view/agents/workspacechangesstore";
 import { kickoffPickable } from "@/app/view/agents/workspaceinitiativemodel";
@@ -1096,13 +1099,10 @@ export function buildJarvisBindings(): Binding[] {
     ];
 }
 
-// Cockpit-grid triage keys. The rich cockpit surface handles these itself (usecockpitkeyboard.ts) —
-// they need live cursor + layout state (the board's tiles, the Idle line) that the registry has no clean
-// hold on. Registered here purely so the ONE cheat sheet (Shift+?) documents them: `run` returns TO_PAGE
-// so the dispatcher never consumes the key — it passes through to the surface's own onKeyDown. This is
-// the single source of truth for these keys' documentation (the old hand-written help overlay is gone).
-// While a session is zoomed the zoom's own keys (buildCockpitZoomBindings) hold Enter and the pane's (buildPaneBindings)
-// d instead, and Space returns to the board.
+// The Cockpit board's keys, run on the controller the board publishes (usecockpitkeyboard.ts), so they act wherever focus
+// sits. A control reached with Tab keeps Enter and Space, as the dispatcher lets it. While a session is zoomed the
+// zoom's own keys (buildCockpitZoomBindings) hold Enter and the pane's (buildPaneBindings) d instead, and Space returns
+// to the board.
 export function buildCockpitBindings(): Binding[] {
     const on =
         (zoomed: boolean) =>
@@ -1111,33 +1111,60 @@ export function buildCockpitBindings(): Binding[] {
             !ctx.editable &&
             !ctx.modalOpen &&
             (globalStore.get(cockpitZoomAtom) != null) === zoomed;
-    const doc = (id: string, keys: string, label: string, zoomed = false): Binding => ({
+    // posture keys, pressed while looking at the board, so none is a palette row
+    const key = (id: string, keys: string, label: string, act: (b: CockpitBoardNav) => boolean): Binding => ({
         id,
         layer: "surface",
         keys,
         group: "Cockpit",
         label,
-        when: on(zoomed),
-        // documentation-only, so a palette row would be a dead button: run() deliberately performs
-        // nothing, and the surface's own onKeyDown never sees a click. The cheat sheet still lists them.
+        when: on(false),
         paletteHidden: true,
-        run: () => TO_PAGE, // never consume — usecockpitkeyboard.ts performs the action
+        // a key the board cannot act on passes to the page
+        run: () => {
+            const board = globalStore.get(cockpitBoardAtom);
+            return board != null && act(board);
+        },
     });
-    return [
-        doc(
-            "cockpit:move",
+    const arrows: [string, ArrowKey, string, string][] = [
+        [
+            "left",
+            "ArrowLeft",
+            "The session to the left on the board (the one sharing most of that edge); along the Idle line, the previous name",
+            "Narrow the selected session's tile by one cell",
+        ],
+        [
+            "right",
+            "ArrowRight",
+            "The session to the right on the board (the one sharing most of that edge); along the Idle line, the next name",
+            "Widen the selected session's tile by one cell; the others refit around it",
+        ],
+        ["up", "ArrowUp", "The session above on the board", "Shorten the selected session's tile by one cell"],
+        [
+            "down",
             "ArrowDown",
-            "Move to the session across that edge (← → ↑ ↓); down from the board's bottom edge to the Idle line"
-        ),
-        doc(
-            "cockpit:resize",
-            "Alt:ArrowRight",
-            "Resize the selected session's tile by one cell: → ↓ grow it, ← ↑ shrink it"
-        ),
-        doc("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in"),
-        doc("cockpit:dismiss", "d", "Dismiss the session to the Idle line"),
-        doc("cockpit:open", "Enter", "Open the session on the Agent surface"),
-        doc("cockpit:zoom-space", "Space", "Back to all sessions, outside a text field", true),
+            "The session below on the board; down from the board's bottom edge to the Idle line",
+            "Heighten the selected session's tile by one cell; the others refit around it",
+        ],
+    ];
+    return [
+        ...arrows.flatMap(([dir, arrow, move, resize]) => [
+            key(`cockpit:move-${dir}`, arrow, move, (b) => b.move(arrow)),
+            key(`cockpit:resize-${dir}`, `Alt:${arrow}`, resize, (b) => b.resize(arrow)),
+        ]),
+        key("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in", (b) => b.zoom()),
+        key("cockpit:dismiss", "d", "Dismiss the session to the Idle line", (b) => b.dismiss()),
+        key("cockpit:open", "Enter", "Open the session on the Agent surface", (b) => b.open()),
+        {
+            id: "cockpit:zoom-space",
+            layer: "surface",
+            keys: "Space",
+            group: "Cockpit",
+            label: "Back to all sessions, outside a text field",
+            when: on(true),
+            paletteHidden: true,
+            run: () => globalStore.set(cockpitZoomAtom, null),
+        },
     ];
 }
 
@@ -1399,8 +1426,15 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ctx.surface === "cockpit"
             ? { agentId: zoomedOnCockpit(ctx), scope: ZOOM_CENTER_DOM }
             : { agentId: renderableId(), scope: PANE_HOST_DOM.agent };
+    // the row the Agent surface focused by itself when the focused row left (focusfallback.ts): a key pressed next was
+    // meant for the row that left, so it answers nothing there until a click or another key
+    const fallbackHeld = (ctx: KeyContext) => {
+        const held = ctx.surface === "agent" ? globalStore.get(fallbackFocusAtom) : null;
+        return held != null && held === focusId();
+    };
     // the docks sit under the transcript, so they answer from the left side only, on either host
-    const askKeys = (ctx: KeyContext) => (nav(ctx) || zoomKeys(ctx)) && !ctx.editable && onLeftSide(model, ctx);
+    const askKeys = (ctx: KeyContext) =>
+        (nav(ctx) || zoomKeys(ctx)) && !ctx.editable && onLeftSide(model, ctx) && !fallbackHeld(ctx);
     // the ask dock draws only for an asking agent, and a host mounts one agent's view, so a dock in the host is its
     // agent's
     const renderedAsker = (host: AskHost): AgentVM | null => {
