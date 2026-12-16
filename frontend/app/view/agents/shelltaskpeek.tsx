@@ -10,6 +10,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { cn } from "@/util/util";
 import {
     autoUpdate,
+    flip,
     FloatingPortal,
     offset,
     shift,
@@ -30,6 +31,7 @@ import {
     monitorTimeLeft,
     OUTPUT_MAX_CHARS,
     outputFreshness,
+    outputNote,
     type MonitorEvent,
     type ShellTask,
 } from "./shelltasks";
@@ -79,17 +81,19 @@ function OutputView({ path, command, now }: { path: string | undefined; command:
                     {`piped through ${filter}: output arrives in chunks or when the command ends`}
                 </div>
             ) : null}
-            <OutputBody lines={output?.lines ?? null} />
+            <OutputBody lines={output?.lines ?? null} note={outputNote(output)} />
             <PeekFooter left={path?.split(/[\\/]/).pop()} leftTitle={path}>
-                <span data-output-freshness className="flex-none">
-                    {`last ${OUTPUT_MAX_CHARS / 1024} KB · ${outputFreshness(output?.modTs, now)}`}
-                </span>
+                {output?.gone ? null : (
+                    <span data-output-freshness className="flex-none">
+                        {`last ${OUTPUT_MAX_CHARS / 1024} KB · ${outputFreshness(output?.modTs, now)}`}
+                    </span>
+                )}
             </PeekFooter>
         </>
     );
 }
 
-function OutputBody({ lines }: { lines: string[] | null }) {
+function OutputBody({ lines, note }: { lines: string[] | null; note: string | null }) {
     const { scrollRef, onScroll, atBottom, jumpToBottom } = useStickToBottom(lines ?? NO_LINES);
     return (
         <div className="relative border-t border-edge-mid bg-surface-code">
@@ -98,8 +102,10 @@ function OutputBody({ lines }: { lines: string[] | null }) {
                 onScroll={onScroll}
                 className="max-h-[360px] overflow-auto p-[10px] font-mono text-[11.5px] leading-[1.5]"
             >
-                {lines != null && lines.length === 0 ? (
-                    <div className="text-muted">No output yet.</div>
+                {note != null ? (
+                    <div data-output-note className="text-muted">
+                        {note}
+                    </div>
                 ) : (
                     (lines ?? NO_LINES).map((line, i) => (
                         <div key={i} className="whitespace-pre-wrap break-words text-secondary">
@@ -297,11 +303,15 @@ export function ShellTaskPeek({
     task,
     anchor,
     state,
+    onAgentSurface = true,
 }: {
     model: AgentsViewModel;
     task: ShellTask;
     anchor: HTMLElement;
     state?: string; // the header's state word, for a peek whose task is not a live one (an ended job)
+    // its row is drawn on the Agent surface, which stays mounted off-screen; a row on another host (the Cockpit zoom)
+    // unmounts with it, which closes the peek
+    onAgentSurface?: boolean;
 }) {
     const now = useAtomValue(model.nowAtom);
     const monitor = task.kind === "monitor";
@@ -312,7 +322,8 @@ export function ShellTaskPeek({
         elements: { reference: anchor },
         placement: "right-start",
         strategy: "fixed",
-        middleware: [offset(PEEK_GAP_PX), shift({ padding: 8 })],
+        // a transcript's job row spans the view, leaving no room beside it: the peek drops under the row instead
+        middleware: [offset(PEEK_GAP_PX), flip({ fallbackPlacements: ["bottom-start"] }), shift({ padding: 8 })],
         whileElementsMounted: autoUpdate,
     });
     // the anchor row counts as inside, so clicking it again toggles the peek instead of reopening it.
@@ -322,10 +333,10 @@ export function ShellTaskPeek({
     // the Agent surface stays mounted off-screen, and the portal would keep the peek over the next surface
     const surface = useAtomValue(model.surfaceAtom);
     useEffect(() => {
-        if (surface !== "agent") {
+        if (onAgentSurface && surface !== "agent") {
             close();
         }
-    }, [surface]);
+    }, [surface, onAgentSurface]);
 
     return (
         <FloatingPortal>

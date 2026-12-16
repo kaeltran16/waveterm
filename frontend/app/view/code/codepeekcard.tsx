@@ -378,10 +378,13 @@ export function CodePeekCard({
     const { dir, file } = splitHeaderPath(path);
     const citedLine = peek.file.kind === "text" ? peek.line : null;
 
-    // a new anchor is a new card: it takes focus so Enter and Esc reach it
+    // a new anchor is a new card: it takes focus so Enter and Esc reach it. A File tab does not, so arriving on an agent
+    // or a zoom that shows one lands on the transcript
     useEffect(() => {
-        rootRef.current?.focus({ preventScroll: true });
-    }, [peek.blockId, peek.bufferLine, peek.start, peek.raw, peek.line]);
+        if (!inTab) {
+            rootRef.current?.focus({ preventScroll: true });
+        }
+    }, [peek.blockId, peek.bufferLine, peek.start, peek.raw, peek.line, inTab]);
 
     return (
         <div

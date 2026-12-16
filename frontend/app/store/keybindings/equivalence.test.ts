@@ -1594,10 +1594,10 @@ const ROWS: Row[] = [
         "agent:next-j",
     ],
     [
-        "shell task over the transcript: j steps the tree",
+        "shell task over the transcript: j moves nothing under it",
         () => (rendered(), transcript(), shellTask()),
         "j",
-        "agent:next-j",
+        "shelltask:hold-j",
     ],
     // the transcript keys are the left side's: with the keyboard on the pane they reach nobody
     ["Rendered transcript, pane open, left side: j walks it", () => (renderedChanges(), transcript(), left()), "j", "transcript:next"],

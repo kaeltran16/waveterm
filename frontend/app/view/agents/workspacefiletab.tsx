@@ -16,7 +16,8 @@ import { closeWorkspaceTab } from "./workspacestore";
 const replyPeekKey = (agent: AgentVM) => `rendered:${agent.blockId ?? agent.id}`;
 
 // The workspace pane's File tab: a cited file in the Code peek, landed on the cited line. The one peek card is this
-// tab's while it is active; Esc (codepeek:close) or Open in Code closing the peek closes the tab, and the tab leaving
+// tab's while it is active, and never takes focus on its own. Esc in it only leaves the card (codepeek:leave-tab);
+// x closes the tab, and Open in Code closing the peek closes it too. The tab leaving
 // (closed, another tab activated, the pane collapsed or the view flipped) closes the peek, or its Enter and Esc would
 // still be armed. The Cockpit zoom can draw the tab beside Agent's mounted one, so only the last to leave closes it.
 export function FileTab({

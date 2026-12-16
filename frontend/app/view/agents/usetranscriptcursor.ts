@@ -11,6 +11,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { isEditableTarget } from "@/app/store/keybindings/dispatcher";
 import { useAtomValue } from "jotai";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { shellTaskPeekAtom } from "./shelltasksstore";
 import {
     cursorStop,
     lastInView,
@@ -174,6 +175,8 @@ export function useTranscriptCursor(o: TranscriptCursorOpts): { onClickCapture: 
     const keyAtom = transcriptCursorAtom(agentId);
     const key = useAtomValue(keyAtom);
     const typing = useTyping();
+    // an output peek over the view holds j/k and Enter, so the cursor they move is not drawn
+    const peekOpen = useAtomValue(shellTaskPeekAtom) != null;
     const [hasStops, setHasStops] = useState(false);
     const latest = useRef(o);
     latest.current = o;
@@ -203,7 +206,7 @@ export function useTranscriptCursor(o: TranscriptCursorOpts): { onClickCapture: 
                 }
             }
         }
-        const at = typing ? null : cursorStop(keys, cur, !atBottom);
+        const at = typing || peekOpen ? null : cursorStop(keys, cur, !atBottom);
         for (const s of el.querySelectorAll(`[${CURSOR_ATTR}]`)) {
             if (keyOf(s) !== at) {
                 s.removeAttribute(CURSOR_ATTR);
@@ -222,7 +225,7 @@ export function useTranscriptCursor(o: TranscriptCursorOpts): { onClickCapture: 
         }
     }, [held]);
 
-    useLayoutEffect(() => drawRef.current(), [key, atBottom, typing, held]);
+    useLayoutEffect(() => drawRef.current(), [key, atBottom, typing, peekOpen, held]);
 
     // rows come and go without a render of this view (the memoized timeline, a fold, a late row)
     useEffect(() => {

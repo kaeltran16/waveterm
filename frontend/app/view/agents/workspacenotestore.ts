@@ -51,8 +51,29 @@ const armedTabs = new Map<string, { paneKey: string; ref: string }>();
 const heldArms = new Set<string>();
 // tabs whose save is in flight: a second ctrl ⏎ would add a new note twice
 const saving = new Set<string>();
-// tabs whose editor takes the keyboard when it next draws: the user just asked to edit
-const focusOnShow = new Set<string>();
+export type NoteCaret = { field: "title" | "body"; start: number; end: number };
+
+// setSelectionRange clamps an index past the text to its end
+const AT_END = Number.MAX_SAFE_INTEGER;
+
+// tabs whose editor takes the keyboard when it next draws, and where: the user just asked to edit, or to type again
+const focusOnShow = new Map<string, NoteCaret>();
+// where each editing tab's caret was when its field let go of focus, so e can put it back
+const carets = new Map<string, NoteCaret>();
+// bumped by every ask, so an editor already drawn takes the keyboard too, not only one that mounts
+export const noteEditorFocusAtom = atom(0);
+
+function askEditorFocus(id: string, caret: NoteCaret): void {
+    focusOnShow.set(id, caret);
+    globalStore.set(noteEditorFocusAtom, (n) => n + 1);
+}
+
+// asked to edit: the caret goes to the end of the body, or to the title while it is empty
+const editStart = (draft: NoteDraft): NoteCaret => ({
+    field: draft.title === "" ? "title" : "body",
+    start: AT_END,
+    end: AT_END,
+});
 
 // Watched from the first arm on, by the store rather than the tab, so a key that comes up before the tab redraws is
 // still seen. Capture, and keyup: the keymap stops the keydowns it takes, never their keyup
@@ -90,7 +111,9 @@ function holds(paneKey: string, tab: WorkspaceTab): boolean {
 }
 
 function startEditing(paneKey: string, ref: string, draft: NoteDraft): void {
-    focusOnShow.add(idOf(paneKey, ref));
+    const id = idOf(paneKey, ref);
+    carets.delete(id);
+    askEditorFocus(id, editStart(draft));
     put(paneKey, ref, { mode: "edit", draft, armed: null });
 }
 
@@ -114,9 +137,29 @@ export function openNewNoteTab(paneKey: string, title: string): void {
     openWorkspaceTab(paneKey, { kind: "note", ref });
 }
 
-// whether the editor that just drew takes the keyboard; asked once per edit
-export function takeEditorFocus(paneKey: string, ref: string): boolean {
-    return focusOnShow.delete(idOf(paneKey, ref));
+// where the editor that drew takes the keyboard, or null when it was not asked to; asked once per ask
+export function takeEditorFocus(paneKey: string, ref: string): NoteCaret | null {
+    const id = idOf(paneKey, ref);
+    const caret = focusOnShow.get(id) ?? null;
+    focusOnShow.delete(id);
+    return caret;
+}
+
+// a field of the editor letting go of focus (Shift+Esc, a click elsewhere, the tab leaving the screen)
+export function noteFieldLeft(paneKey: string, ref: string, caret: NoteCaret): void {
+    if (stateOf(paneKey, ref).mode === "edit") {
+        carets.set(idOf(paneKey, ref), caret);
+    }
+}
+
+// e in the editor, outside its fields: typing resumes where the caret left, else at the body's end
+export function resumeNoteTab(paneKey: string, ref: string): boolean {
+    if (stateOf(paneKey, ref).mode !== "edit") {
+        return false;
+    }
+    const id = idOf(paneKey, ref);
+    askEditorFocus(id, carets.get(id) ?? { field: "body", start: AT_END, end: AT_END });
+    return true;
 }
 
 // e and the reading view's Edit: the editor opens on the note as the list now holds it. Declines a note gone from it
@@ -229,7 +272,7 @@ export async function saveNoteTab(paneKey: string, ref: string): Promise<void> {
             return;
         }
         // the tab's body redraws under its new key, so its editor takes the keyboard again
-        focusOnShow.add(idOf(paneKey, saved.id));
+        askEditorFocus(idOf(paneKey, saved.id), editStart(draft));
         put(paneKey, saved.id, next);
         stepWorkspace(paneKey, (w) => rekeyTab(w, `note:${ref}`, { kind: "note", ref: saved.id! }));
         put(paneKey, ref, READING);

@@ -17,7 +17,7 @@ import { confirmCloseSession, driveAgent } from "@/app/view/agents/agentactions"
 import { paneShown, showPane, type PaneKind } from "@/app/view/agents/agentpanes";
 import { AgentsViewModel, SURFACE_ORDER, type SurfaceKey } from "@/app/view/agents/agents";
 import { answerDigitTarget, moveCursor, type AgentVM } from "@/app/view/agents/agentsviewmodel";
-import { enterAction, pickAdvance } from "@/app/view/agents/askflow";
+import { backQuestion, enterAction, pickAdvance } from "@/app/view/agents/askflow";
 import {
     checkMain,
     checkReview,
@@ -121,7 +121,7 @@ import { stepListBoard } from "@/app/view/agents/workspacecanvastabmodel";
 import { stepChangesHunk } from "@/app/view/agents/workspacechangesstore";
 import { kickoffPickable } from "@/app/view/agents/workspaceinitiativemodel";
 import { tabKey, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
-import { editNoteTab, noteTabAtom, noteTabBack } from "@/app/view/agents/workspacenotestore";
+import { editNoteTab, noteTabAtom, noteTabBack, resumeNoteTab } from "@/app/view/agents/workspacenotestore";
 import { graphEscapeKey, toLanes } from "@/app/view/agents/workspacerungraphmodel";
 import { rendersNow, updateWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { boardOwnsEscapeAtom, runBoardEscape } from "@/app/view/boards/boardstore";
@@ -600,7 +600,8 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             keys: "Escape",
             group: "Cockpit",
             label: "Back to all sessions",
-            when: zoomKeys,
+            // an open output peek's Esc is shelltask:back's, in this layer
+            when: (ctx) => zoomKeys(ctx) && globalStore.get(shellTaskPeekAtom) == null,
             run: () => globalStore.set(cockpitZoomAtom, null),
         },
         {
@@ -674,6 +675,9 @@ function tabBackStep(
 // the hosts' focusable containers (renderedcomposer.tsx's HOST_SURFACE), whose keys need no focused control
 const PANE_HOST_DOM = { agent: "[data-cockpit-surface-wrap]", zoom: "[data-cockpit-surface]" } as const;
 const PANE_DOM = "[data-workspace-pane]";
+// focus inside a File tab's card (codepeekcard.tsx's tab variant), as against a peek card over the terminal
+const focusInFileTab = (): boolean =>
+    (globalThis.document?.activeElement as Element | null | undefined)?.closest?.('[data-peek-variant="tab"]') != null;
 // the Cockpit zoom's Rendered view, beside its pane: its docked question and permission prompt are read inside it
 const ZOOM_CENTER_DOM = "[data-cockpit-zoom-center]";
 
@@ -786,14 +790,19 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
             act((h) => stepPaneTab(h, 1))
         ),
         pane("pane:close", "x", "Close the pane's shown tab", shown, act(closeShownTab)),
+        // in the editor, with the keyboard on the pane outside its fields (hostFor is strict), e types in it again
         pane(
             "pane:edit-note",
             "e",
-            "Edit the note in the pane's shown tab",
-            (ctx) => shownNote(ctx, "read") != null,
+            "Edit the note in the pane's shown tab, or type in its editor again",
+            (ctx) => shownNote(ctx, "read") != null || (onSide(ctx, "pane") && shownNote(ctx, "edit") != null),
             (ctx) => {
-                const note = shownNote(ctx, "read");
-                return note != null && editNoteTab(note.host.paneKey, note.tab.ref);
+                const read = shownNote(ctx, "read");
+                if (read != null) {
+                    return editNoteTab(read.host.paneKey, read.tab.ref);
+                }
+                const editing = onSide(ctx, "pane") ? shownNote(ctx, "edit") : null;
+                return editing != null && resumeNoteTab(editing.host.paneKey, editing.tab.ref);
             }
         ),
         // the note editor's back step, with the keyboard on the pane but not in its fields, which take their own Esc
@@ -1333,7 +1342,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // session, with no field or modal holding the keys. Every transcript key reads this one predicate, so which side
     // holds the keyboard gates them in one place
     const transcriptNav = (ctx: KeyContext): TranscriptNav | null => {
-        if (ctx.editable || ctx.modalOpen || !onLeftSide(model, ctx)) {
+        if (ctx.editable || ctx.modalOpen || !onLeftSide(model, ctx) || globalStore.get(shellTaskPeekAtom) != null) {
             return null;
         }
         const t = globalStore.get(transcriptNavAtom);
@@ -1343,14 +1352,16 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         if (ctx.surface === "cockpit") {
             return zoomedOnCockpit(ctx) === t.agentId ? t : null;
         }
-        const shown =
-            ctx.surface === "agent" &&
-            globalStore.get(shellTaskPeekAtom) == null &&
-            renderableId() === t.agentId &&
-            rendered();
+        const shown = ctx.surface === "agent" && renderableId() === t.agentId && rendered();
         return shown ? t : null;
     };
     const transcriptKeys = (ctx: KeyContext) => transcriptNav(ctx) != null;
+    // where a shell task's output peek opens: the Agent surface (a tree row, a job's transcript row) and the Cockpit zoom
+    // (a job's transcript row)
+    const peekHost = (ctx: KeyContext) => ctx.surface === "agent" || zoomedOnCockpit(ctx) != null;
+    // an open peek holds the keys under it, outside a field
+    const peekHolds = (ctx: KeyContext) =>
+        peekHost(ctx) && !ctx.editable && !ctx.modalOpen && globalStore.get(shellTaskPeekAtom) != null;
     const walk = (delta: 1 | -1) => (ctx: KeyContext) => transcriptNav(ctx)?.step(delta);
     // what the paging keys scroll: the transcript the cursor walks, else a view with no cursor in the Agent surface's
     // center (a finished worker's transcript, or a subagent's over its parent's), under the same guards
@@ -1451,19 +1462,57 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             run: () => globalStore.set(focusSubagentAtom, null),
         },
         {
-            // guarded as subagent:back is, so Esc in an open row rename or modal is theirs
+            // guarded as subagent:back is, so Esc in an open row rename or modal is theirs. The zoom's transcript draws a
+            // job's row too, whose peek this closes before cockpit:zoom-back
             id: "shelltask:back",
             layer: "view",
             keys: "Escape",
             group: "Agent",
             label: "Close the shell task output peek",
             when: (ctx) =>
-                ctx.surface === "agent" &&
+                peekHost(ctx) &&
                 !ctx.modalOpen &&
                 globalStore.get(renamingRowAtom) == null &&
                 globalStore.get(shellTaskPeekAtom) != null,
             run: () => globalStore.set(shellTaskPeekAtom, null),
         },
+        {
+            // Enter opened a job's peek from the transcript's cursor, which the peek hides, so Enter closes it too. A focused
+            // button keeps its own Enter, as does the code peek's card
+            id: "shelltask:close",
+            layer: "overlay",
+            keys: "Enter",
+            group: "Agent",
+            label: "Close the shell task output peek",
+            paletteHidden: true,
+            when: (ctx) => peekHolds(ctx) && !codePeekFocused(),
+            run: () => {
+                if (document.activeElement?.tagName === "BUTTON") {
+                    return false;
+                }
+                globalStore.set(shellTaskPeekAtom, null);
+            },
+        },
+        // the peek floats over the transcript, the tree and the pane: nothing under it moves while it is open
+        ...(
+            [
+                ["j", "j"],
+                ["k", "k"],
+                ["down", "ArrowDown"],
+                ["up", "ArrowUp"],
+            ] as const
+        ).map(
+            ([name, keys]): Binding => ({
+                id: `shelltask:hold-${name}`,
+                layer: "overlay",
+                keys,
+                group: "Agent",
+                label: "Nothing under an open output peek moves",
+                paletteHidden: true,
+                when: peekHolds,
+                run: () => {},
+            })
+        ),
         {
             // Esc in the terminal interrupts the agent, so the peek takes the key only while focus is inside its
             // card (codePeekFocusedAtom). It is not gated on editable: the card's Monaco textarea is editable. Every
@@ -1474,8 +1523,34 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "Escape",
             group: "Agent",
             label: "Close the code peek",
-            when: (ctx) => ctx.surface === "agent" && codePeekFocused() && !ctx.modalOpen && noEscapeMenuOpen(),
+            when: (ctx) =>
+                ctx.surface === "agent" &&
+                codePeekFocused() &&
+                !ctx.modalOpen &&
+                noEscapeMenuOpen() &&
+                !focusInFileTab(),
             run: () => closePeek(),
+        },
+        {
+            // a File tab's card is the tab, which only x closes: Esc moves focus out of it to the host, so the
+            // keyboard stays on the pane (focus inside the pane gave it the keyboard) and the next Esc is pane:return.
+            // On both hosts that draw the tab, the Agent surface and the Cockpit zoom
+            id: "codepeek:leave-tab",
+            layer: "overlay",
+            keys: "Escape",
+            group: "Agent",
+            label: "Leave a File tab's card, the keyboard staying on the pane",
+            paletteHidden: true,
+            when: (ctx) =>
+                (ctx.surface === "agent" || zoomedOnCockpit(ctx) != null) &&
+                codePeekFocused() &&
+                !ctx.modalOpen &&
+                noEscapeMenuOpen() &&
+                focusInFileTab(),
+            run: (ctx) =>
+                document
+                    .querySelector<HTMLElement>(ctx.surface === "agent" ? PANE_HOST_DOM.agent : PANE_HOST_DOM.zoom)
+                    ?.focus({ preventScroll: true }),
         },
         {
             id: "codepeek:open",
@@ -1884,6 +1959,28 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                     model.submitAnswer(asker.id);
                 } else {
                     selectAskQuestion(asker.id, action.qi);
+                }
+            },
+        },
+        {
+            // Backspace means back, as in Search: the previous part, so a wrong digit can be put right by key. The
+            // first part keeps the key, so a held Backspace stops there
+            id: "agent:ask-back",
+            layer: "surface",
+            keys: "Backspace",
+            group: "Agent",
+            label: "Back to the previous part of the agent's question",
+            paletteHidden: true,
+            when: askKeys,
+            run: (ctx) => {
+                const asker = renderedAsker(askHost(ctx));
+                const questions = asker?.ask?.questions ?? [];
+                if (asker == null || questions.length < 2) {
+                    return false;
+                }
+                const prev = backQuestion(questions, globalStore.get(model.answerTabAtom)[asker.id] ?? 0);
+                if (prev != null) {
+                    selectAskQuestion(asker.id, prev);
                 }
             },
         },

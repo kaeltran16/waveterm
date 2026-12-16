@@ -25,7 +25,7 @@ const read = (target: string, ts?: number): AgentActionEntry => ({
 });
 function bash(
     command: string,
-    o: { ts?: number; exit?: number; pending?: boolean; description?: string } = {}
+    o: { ts?: number; exit?: number; pending?: boolean; description?: string; output?: string } = {}
 ): AgentActionEntry {
     const base: AgentActionEntry = { kind: "action", verb: "ran", target: o.description ?? command, command, ts: o.ts };
     if (o.pending) {
@@ -36,7 +36,7 @@ function bash(
         ...base,
         outcome: exit === 0 ? "ok" : "fail",
         durationMs: 200,
-        detail: { kind: "bash", command, output: "", exit },
+        detail: { kind: "bash", command, output: o.output ?? "", exit },
     };
 }
 function edit(path: string, adds: number, dels: number, verb = "edited"): AgentActionEntry {
@@ -372,6 +372,16 @@ describe("layoutTranscript wsh calls", () => {
         );
         expect(kinds(items)).toEqual(["user", "steps"]);
         expect(stepsItems(items)[0].steps[0].status).toBe("running");
+    });
+
+    const JOB_START = "wsh job start --total 9 --count ok -- ./bench.sh";
+    it.each([
+        ["names its job", "card", 0, "job 6f1c2d started\noutput: /data/jobs/6f1c2d.log\n"],
+        ["failed", "steps", 1, "starting the job: no route to the server"],
+        ["names no job", "steps", 0, ""],
+    ])("draws a job start whose result %s as %s", (_name, kind, exit, output) => {
+        const items = drawn(layoutTranscript([user("go"), bash(JOB_START, { exit, output })], { active: true }));
+        expect(kinds(items)).toEqual(["user", kind]);
     });
 
     it("keeps a read-only call a step with its view key", () => {

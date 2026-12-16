@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
-import { jobEtaMs, jobPlacement, jobShows, mergeJob, parkedOn } from "./jobsmodel";
+import { jobEtaMs, jobPlacement, jobShows, mergeJob, parkedOn, transcriptJob } from "./jobsmodel";
+import { parseWshCalls } from "./wshcall";
 
 function job(over: Partial<Job> = {}): Job {
     return {
@@ -80,6 +81,36 @@ describe("mergeJob", () => {
     it("drops a job once it no longer shows", () => {
         const map = { j1: job({ version: 1 }) };
         expect(mergeJob(map, job({ version: 2, end: "exited", linestate: "delivered" }))).toEqual({});
+    });
+});
+
+describe("transcriptJob", () => {
+    const started = { oid: "j1", outputPath: "/data/jobs/j1.log" };
+    const call = (command: string) => parseWshCalls(command)[0];
+    it("is the store's record while the store holds the job", () => {
+        const held = job({ done: 4, lastline: "step 4" });
+        expect(transcriptJob(call("wsh job start -- python bench.py"), started, 5_000, [held])).toEqual({
+            job: held,
+            left: false,
+        });
+    });
+    it.each([
+        ["a plain job", "wsh job start --total 9 --count ok -- python bench.py --fast", "python bench.py --fast"],
+        [
+            "a chunk job, without its chunk label",
+            "wsh job start --chunk e1 Bench -- python bench.py",
+            "python bench.py",
+        ],
+    ])("%s that left the store reads as its call's command and output path, left", (_name, command, want) => {
+        expect(transcriptJob(call(command), started, 5_000, [job({ oid: "other" })])).toEqual({
+            job: expect.objectContaining({
+                oid: "j1",
+                command: want,
+                outputpath: "/data/jobs/j1.log",
+                startedts: 5_000,
+            }),
+            left: true,
+        });
     });
 });
 

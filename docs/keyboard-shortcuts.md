@@ -82,12 +82,14 @@ message, a tool call, a subagent row). The cursor is per agent and survives swit
 |---|---|
 | `j` / `k` (or `↓` / `↑`) | Move the cursor to the next / previous entry and scroll it into view. Moving off the newest entry stops following |
 | `Enter` | Do what a click on the cursor entry does: expand or collapse a tool call, open a subagent, open a message's file link; on a message with no link, nothing |
+| `Enter` | On a job's row (the agent's `wsh job start` call): open the job's output in a peek. `Enter` or `Esc` closes it; while it is open, `j` / `k` and the arrows move nothing under it and no cursor is drawn. Killing a job stays on the row's X and right-click |
 | `Shift`+`G` | Jump to the newest entry and follow again |
 | `PgDn` / `PgUp` | Scroll a page down / up (the view less one line). Stops following; the next `j` / `k` steps from what is in view |
 | `Home` | Scroll to the top of what is loaded (it loads no earlier part) |
 | `End` | As `Shift`+`G` |
 | `1`…`9` | With a permission prompt docked under the transcript: press that choice. With a question docked instead: pick that option (toggle it; a single-choice question moves on to the next) |
 | `Enter` | With the cursor on the docked question, or no cursor drawn: send the answer once every question is answered, else move to the next unanswered question |
+| `Backspace` | With a question of several parts docked: select the previous part, stopping at the first; a digit there marks it again |
 
 The docked prompt and question answer only from the transcript side; on the pane side the digits and `Enter` belong
 to the shown tab. With no entries to walk (an empty transcript), `j` / `k` step the agent tree as in Terminal.
@@ -129,10 +131,12 @@ it to the left side.
 | Mockups (the Canvas tab) | `j` / `k` (or `↓` / `↑`) | Move the selection among the mockups |
 | Mockups (the Canvas tab) | `m` | Open the canvas window on the selected mockup with marking on |
 | Note | `e` | Edit the open note (the reading view's Edit button does the same) |
+| Note, editing | `e` | With the keyboard on the pane, outside the fields (after `Shift`+`Esc`, or coming back to the agent): type again, the caret back where it left its field, else in the body |
 | Note, editing | `Ctrl`+`Enter` | Save and stay in the editor. After a save refused because the note changed elsewhere, a second `Ctrl`+`Enter` overwrites it |
 | Note, editing | `Esc` | Back to reading, pressed twice over unsaved changes. On a new note not saved yet, close the tab (twice once anything is typed) |
 | Note, editing | `Tab` | Move between title and body (`Enter` in the title moves to the body) |
 | Note | `x`, or the tab's close button | Close the tab; over unsaved edits it takes two presses |
+| File | `Esc` | With focus inside the file's card: the keyboard back to the pane, the tab kept (`x` closes it). Showing an agent or zooming a session whose pane shows a File tab lands on the transcript |
 
 ## Agent
 
@@ -151,8 +155,9 @@ it to the left side.
 | `f` / `F11` | Toggle terminal fullscreen (in Rendered it hides the tree and keeps the pane). `F11` works inside the terminal |
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
 | `Ctrl`+`C` `Ctrl`+`C` (within 500ms) | Close the focused agent (works inside the terminal). On a plain terminal both presses go to the shell; in Rendered the first press stops a running turn, and with text selected it copies instead |
+| `Enter` | Close an open shell task or job output peek (outside a field and a focused button). While one is open, `j` / `k` and the arrows move nothing under it |
 | `Esc` | Close an open shell task output peek, else an open subagent (back to the parent where it was scrolled), else exit fullscreen, else back to where you jumped from, else to the Cockpit. Under a brainstorm, canvas or judge center in Terminal, `Esc` stays on the agent |
-| `Enter` / `Esc` | With focus inside an open code peek card: open the peeked file in Code at the clicked line / close the card. With focus in the terminal, `Esc` still reaches the agent and leaves the card open |
+| `Enter` / `Esc` | With focus inside an open code peek card: open the peeked file in Code at the clicked line / close the card (a File tab's card keeps its tab: see the pane's tab keys). With focus in the terminal, `Esc` still reaches the agent and leaves the card open |
 
 `b`, `c` and `Shift`+`J` each open their own view while another one shows, so with several tabs in the Rendered pane
 they switch between them, and close their own while it shows.
@@ -221,7 +226,7 @@ keymap and the keyboard side with `h` / `l`. Its own keys:
 
 | Keys | Action |
 |---|---|
-| `Esc` | Back to all sessions, on the same session. With the keyboard on the pane, `Esc` first returns it to the transcript. The header names `Esc` only while a press would return |
+| `Esc` | Back to all sessions, on the same session. With the keyboard on the pane, `Esc` first returns it to the transcript; with a job's output peek open, `Esc` first closes it. The header names `Esc` only while a press would return |
 | `Space` | Back to all sessions (outside a field) |
 | `i` | Enter the session's message box (`Esc` there interrupts or returns, `Shift`+`Esc` leaves, as on the Agent surface). A send hands the keyboard back to the transcript, so the next `Esc` returns to all sessions |
 | `Shift`+`Enter` | Open the session on the Agent surface (not from a focused button) |

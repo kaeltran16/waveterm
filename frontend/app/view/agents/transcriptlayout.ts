@@ -16,7 +16,7 @@ import { commandPreview, commandTitle } from "./commandtitle";
 import { placeMarks, type TimelineMark } from "./permissionmodel";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import type { TranscriptContext } from "./transcriptcontext";
-import { firstWshCall, isCardKey, parseWshCalls, type WshCall, type WshKey } from "./wshcall";
+import { firstWshCall, isCardKey, parseWshCalls, startedJob, type WshCall, type WshKey } from "./wshcall";
 
 export interface Step {
     // the first entry's index; a merged step spans `edits` consecutive entries from it
@@ -508,6 +508,11 @@ function echoesMonitor(e: Extract<AgentEntry, { kind: "notification" }>, prev: L
     return prev.steps.some((s) => s.action.verb === "monitor" && s.action.target === desc);
 }
 
+// a `wsh job start` is its job's row only when its result names the job; a start that printed none is its plain step
+function namesJob(a: AgentActionEntry): boolean {
+    return a.detail?.kind === "bash" && startedJob(a.detail.output) != null;
+}
+
 // the items as they come, unfolded
 function layoutItems(entries: AgentEntry[], opts: LayoutOpts): LayoutItem[] {
     let lastMessage = -1;
@@ -564,7 +569,7 @@ function layoutItems(entries: AgentEntry[], opts: LayoutOpts): LayoutItem[] {
             const at = { interruptedLater: lastInterrupted > i, last: i === lastAction, active: opts.active };
             const step: Step = { index: i, action: e, wsh, status: stepStatus(e, at, opts.runningSubagents) };
             const prev = run[run.length - 1];
-            if (wsh && isCardKey(wsh.key) && step.status === "ok") {
+            if (wsh && isCardKey(wsh.key) && step.status === "ok" && (wsh.key !== "job-start" || namesJob(e))) {
                 flush();
                 items.push({ kind: "card", index: i, step });
             } else if (prev && stepEnd(prev) === i - 1 && mergeableEdits(prev, step)) {

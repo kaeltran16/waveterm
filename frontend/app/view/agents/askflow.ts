@@ -49,6 +49,13 @@ export function enterAction(
     return { kind: "question", qi: start };
 }
 
+/** Pure: the question Backspace selects from `activeQi`: the previous one, or null on the first (it stops there) and on
+ *  an ask of one question. `activeQi` is clamped as the AnswerBar clamps the tab it draws. */
+export function backQuestion(questions: AgentAskQuestion[], activeQi: number): number | null {
+    const qi = Math.max(0, Math.min(activeQi, questions.length - 1));
+    return qi > 0 ? qi - 1 : null;
+}
+
 /** Pure: whether dismissing the ask cancels it. Only pi's ask tool can be cancelled; for Claude a dismiss would
  *  hide the panel copy while the agent stays blocked, so it is not offered. */
 export function canDismissAsk(agent: AgentVM): boolean {

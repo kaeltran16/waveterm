@@ -13,6 +13,7 @@ import {
     monitorSubline,
     monitorTimeLeft,
     outputFreshness,
+    outputNote,
     outputTail,
     redirectTarget,
     shellKillNote,
@@ -717,6 +718,18 @@ describe("outputFreshness", () => {
         [NOW - 10 * 60_000, "no new output for 10m"],
     ])("modTs %s -> %s", (modTs, want) => {
         expect(outputFreshness(modTs, NOW)).toBe(want);
+    });
+});
+
+describe("outputNote", () => {
+    it.each([
+        ["still reading", null, null],
+        ["a file with lines", { lines: ["tick 1"] }, null],
+        ["a file not written yet", { lines: [] }, "No output yet."],
+        // a job's output is swept 7 days after it ends (pkg/jobs/boot.go), so an old row's peek finds no file
+        ["a file that is gone", { lines: [], gone: true as const }, "The output file is gone."],
+    ])("%s", (_name, output, want) => {
+        expect(outputNote(output)).toBe(want);
     });
 });
 

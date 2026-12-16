@@ -407,6 +407,42 @@ export const noteTab = {
             return [ok, { armed, asked: { mode: asked.mode, arm: asked.arm, inField: asked.inField }, read, side: f.side, inField: f.inField }];
         });
 
+        await step("12b. e after Shift+Esc out of a changed draft puts the caret back where it left, and the typing goes on there", async () => {
+            const typed = `${editedBody}\n- typed before leaving`;
+            // the caret left mid-text, after the title line's first word
+            const at = editedBody.indexOf(" ");
+            await h.ev(keyAt(HOST, "e"));
+            await waitEditor(main, "true");
+            await h.ev(typeInto(field(main, "body"), typed));
+            await h.ev(`(() => { const b = ${field(main, "body")}; b.focus(); b.setSelectionRange(${at}, ${at}); return true; })()`);
+            await h.ev(keyAt(field(main, "body"), "Escape", { shiftKey: true }));
+            const left = await polishWaitFor(h, `!(document.activeElement?.matches?.("input, textarea") ?? false)`, WAIT_MS);
+            const away = await editor(main);
+            await h.ev(keyAt(HOST, "e"));
+            const back = await polishWaitFor(h, `document.activeElement === ${field(main, "body")}`, WAIT_MS);
+            const caret = await h.ev(`(() => { const b = ${field(main, "body")}; return b ? [b.selectionStart, b.selectionEnd] : null; })()`);
+            // a real keystroke's text, which goes to the focused field at its caret
+            await h.cdp("Input.insertText", { text: "!" });
+            const resumed = await waitEditor(main, `ed.querySelector('[data-note-input="body"]')?.value.startsWith(${JSON.stringify(typed.slice(0, at) + "!")})`);
+            const f = await editor(main);
+            await h.shot("cdp-shots/note-tab-resume.png");
+            // back to reading, discarding the draft
+            await h.ev(keyAt(field(main, "body"), "Escape"));
+            await h.ev(keyAt(field(main, "body"), "Escape"));
+            const read = await waitMode(main, "read");
+            const ok =
+                left &&
+                away.mode === "edit" &&
+                away.body === typed &&
+                away.side === ctx.aId &&
+                back &&
+                JSON.stringify(caret) === JSON.stringify([at, at]) &&
+                resumed &&
+                f.body === typed.slice(0, at) + "!" + typed.slice(at) &&
+                read;
+            return [ok, { left, away: { mode: away.mode, side: away.side, inField: away.inField }, back, caret, resumed, body: f.body?.slice(0, 40), read }];
+        });
+
         await step("13. a save of a note deleted after it opened says so and keeps the text; x on it then asks once", async () => {
             await reveal(lost, false);
             await waitMode(lost, "read");
