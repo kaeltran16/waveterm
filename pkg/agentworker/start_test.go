@@ -207,8 +207,8 @@ func TestStartInANewWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if want := gitinfo.WorktreePath(repo, "feat-x"); rtn.Cwd != want {
-		t.Fatalf("cwd %q, want the new worktree %q", rtn.Cwd, want)
+	if root := wavebase.ScratchDir(wavebase.ScratchWorktrees); !wavebase.PathInside(root, rtn.Cwd) || filepath.Base(rtn.Cwd) != "feat-x" {
+		t.Fatalf("cwd %q, want the new worktree feat-x under %q", rtn.Cwd, root)
 	}
 	branch, err := gitinfo.CurrentBranch(ctx, rtn.Cwd)
 	if err != nil || branch != "feat-x" {

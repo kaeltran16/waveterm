@@ -72,8 +72,17 @@ function sum(items: StorageItem[]): number {
     return items.reduce((total, it) => total + (it.size ?? 0), 0);
 }
 
+function segments(p: string): string[] {
+    return (p ?? "").split(/[\\/]/).filter(Boolean);
+}
+
 function base(p: string): string {
-    return (p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+    return segments(p).pop() ?? "";
+}
+
+// the folder p sits in, so a row names its root (arc-wt or arc-work\wt) with no layout literal here
+function parent(p: string): string {
+    return segments(p).at(-2) ?? "";
 }
 
 // a run key's uuid shortened to 8, its suffix kept: "9e473bf8-e50f-…-t-2" reads "9e473bf8-t-2"
@@ -112,7 +121,7 @@ function shortPath(it: StorageItem): string {
     const name = base(it.path);
     switch (it.kind) {
         case "runtree":
-            return `arc-wt\\${shortKey(name)}`;
+            return `${parent(it.path)}\\${shortKey(name)}`;
         case "legacytree":
             return `.waveterm\\worktrees\\${shortKey(name)}`;
         case "legacygroup":
@@ -125,9 +134,10 @@ function shortPath(it: StorageItem): string {
             }
             return `${name}\\arc-final-* (${memberCount(it)})`;
         case "finalslot":
-            return `arc-final\\${name}`;
+            return `${parent(it.path)}\\${name}`;
         case "finalstores":
-            return `arc-final\\stores-* (${memberCount(it)})`;
+            // its path is the Final base itself
+            return `${name}\\stores-* (${memberCount(it)})`;
         case "finalshots":
             return `data\\final-shots (${it.count ?? 0})`;
         case "transcripts":

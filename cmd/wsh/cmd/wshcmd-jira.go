@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/wavetermdev/waveterm/pkg/jira"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc/wshclient"
 )
@@ -169,7 +170,7 @@ func pickJiraAttachments(key string, atts []wshrpc.JiraAttachment, only string) 
 // jiraAttachmentDir is out, made if missing, or a new empty directory for the ticket.
 func jiraAttachmentDir(key, out string) (string, error) {
 	if out == "" {
-		dir, err := os.MkdirTemp("", "arc-jira-"+key+"-")
+		dir, err := os.MkdirTemp(wavebase.ScratchTempDir(), "jira-"+key+"-")
 		if err != nil {
 			return "", fmt.Errorf("making a directory for %s's attachments: %w", key, err)
 		}

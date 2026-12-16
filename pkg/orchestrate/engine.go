@@ -20,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -1253,7 +1254,7 @@ func taskIdx(g *waveobj.TaskGroup, taskID string) int {
 // which the seal takes as its summary. It sits outside every worktree so it can't be committed, and it
 // uses forward slashes because Git Bash eats the backslashes of an unquoted Windows path.
 func WorkerReportPath(dagOID, taskID string) string {
-	return filepath.ToSlash(filepath.Join(os.TempDir(), "arc-reports", dagOID, taskID+".md"))
+	return filepath.ToSlash(filepath.Join(wavebase.ScratchTempDir(), "reports", dagOID, taskID+".md"))
 }
 
 // The worker brief's test sentences follow the group's plan skill. A writing-plans task names its tests; an

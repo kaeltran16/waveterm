@@ -77,6 +77,8 @@ func TestPruneClaudeProjects(t *testing.T) {
 		windows bool
 	}{
 		{name: "gone under temp", key: filepath.ToSlash(filepath.Join(tmp, "verify-needs-you-1")), dropped: true},
+		{name: "gone under the scratch root", key: filepath.ToSlash(filepath.Join(cache, "arc-work", "wt", "cda6ec31-t-1")), dropped: true},
+		{name: "gone, the scratch root's sibling", key: filepath.ToSlash(filepath.Join(cache, "arc-work-other", "x"))},
 		{name: "gone under the worktree root", key: filepath.ToSlash(filepath.Join(cache, "arc-wt", "cda6ec31-t-1")), dropped: true},
 		{name: "gone under the snapshot scratch", key: filepath.ToSlash(filepath.Join(cache, "arc-snap", "scratch", "repo")), dropped: true},
 		{name: "existing under temp", key: filepath.ToSlash(existing)},

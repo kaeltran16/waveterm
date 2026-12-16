@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 // fakeGitHangEnv makes the test binary act as a git that hangs on the argument it names and otherwise
@@ -38,6 +40,8 @@ var fakeGit struct {
 // their own context), and a hung git still fails well inside go test's own timeout.
 const testGitTimeout = time.Minute
 
+var testScratchRoot string
+
 func TestMain(m *testing.M) {
 	if hang := os.Getenv(fakeGitHangEnv); hang != "" {
 		runFakeGit(hang, os.Args[1:])
@@ -48,8 +52,15 @@ func TestMain(m *testing.M) {
 	os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", n), "false")
 	os.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(n+1))
 	gitTimeout = testGitTimeout
+	scratch, err := os.MkdirTemp("", "gitinfo-scratch-")
+	if err != nil {
+		panic(err)
+	}
+	// every worktree a test creates goes here, never under the real cache dir
+	testScratchRoot = scratch
+	wavebase.UseScratchRootForTest(scratch)
 	code := m.Run()
-	for _, dir := range []string{fakeGit.dir, repoTemplates.root} {
+	for _, dir := range []string{fakeGit.dir, repoTemplates.root, testScratchRoot} {
 		if dir == "" {
 			continue
 		}

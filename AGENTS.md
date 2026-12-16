@@ -38,6 +38,16 @@ and this file for build flow, and `docs/README.md` for what remains of `docs/`. 
   `dev.arc.app`). `task dev:cleardata` / `dev:clearconfig` with the dev app stopped. `data\waveapp.log` holds
   wavesrv stderr (panic stacks), `fe-log` lines and `[tauri]` lines; `[tauri] wavesrv stderr closed` marks a
   backend exit.
+- **The scratch root** holds the disposable folders Arc makes: `%LOCALAPPDATA%\arc-work`
+  (`os.UserCacheDir()/arc-work`; defined in `pkg/wavebase/scratch.go`, mirrored in `scripts/scratchroot.mjs`).
+  `wt` run trees, `final` Final's build slots, stores and vite caches, `snap` the snapshot app, `node-modules`
+  shared installs, `worktrees` `wsh agents start --worktree` trees, `tmp` worker reports and other temp files.
+  It holds unlanded work, so never wipe it whole. `dev.arc.app-dev` stays outside: it is the dev app's store,
+  not scratch. One exclusion covers the root: `Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\arc-work"` in
+  an admin PowerShell, and Settings > Privacy & security > Searching Windows > Add an excluded folder.
+  Exclusions for the legacy `arc-wt`, `arc-final`, `arc-snap` and `arc-node-modules` can go once those are empty.
+  Delete the legacy `%LOCALAPPDATA%\arc-final` by hand once no run from before the move is in flight (Storage
+  keeps its rows as Kept).
 
 ## Gotchas
 

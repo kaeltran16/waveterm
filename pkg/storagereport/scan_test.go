@@ -23,20 +23,29 @@ import (
 )
 
 type scanEnv struct {
-	root, appData, temp, home string
+	root, legacy, final, legacyFinal, appData, temp, home string
 }
 
-// useScanEnv points the worktree root, config home, LOCALAPPDATA, %TEMP% and the home folder at temp dirs.
+// useScanEnv points both worktree roots, both Final bases, the config home, LOCALAPPDATA, %TEMP% and the home
+// folder at temp dirs.
 func useScanEnv(t *testing.T) scanEnv {
 	t.Helper()
 	base := t.TempDir()
-	env := scanEnv{root: filepath.Join(base, "arc-wt"), appData: filepath.Join(base, "appdata"), temp: filepath.Join(base, "temp"), home: filepath.Join(base, "home")}
+	env := scanEnv{
+		root: filepath.Join(base, "arc-work", "wt"), legacy: filepath.Join(base, "arc-wt"),
+		final: filepath.Join(base, "arc-work", "final"), legacyFinal: filepath.Join(base, "arc-final"),
+		appData: filepath.Join(base, "appdata"), temp: filepath.Join(base, "temp"), home: filepath.Join(base, "home"),
+	}
 	for _, dir := range []string{env.appData, env.temp, env.home} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Cleanup(orchestrate.UseWorktreeRootForTest(env.root))
+	t.Cleanup(orchestrate.UseLegacyWorktreeRootForTest(env.legacy))
+	prevFinal := finalBases
+	finalBases = func() []string { return []string{env.final, env.legacyFinal} }
+	t.Cleanup(func() { finalBases = prevFinal })
 	prevConfig := wavebase.ConfigHome_VarCache
 	wavebase.ConfigHome_VarCache = filepath.Join(base, "config")
 	if err := os.MkdirAll(wavebase.ConfigHome_VarCache, 0o755); err != nil {
@@ -442,10 +451,10 @@ func TestScanBranchWithNoStoredRun(t *testing.T) {
 
 func TestScanFinalAndTranscripts(t *testing.T) {
 	env := useScanEnv(t)
-	base := filepath.Join(env.appData, finalBaseName)
 	mkdirs(t,
-		filepath.Join(base, "target", "debug"), filepath.Join(base, "target-2", "debug"),
-		filepath.Join(base, "stores", "a1b2c3d4"), filepath.Join(base, "stores-1", "e5f6a7b8"),
+		filepath.Join(env.final, "target", "debug"), filepath.Join(env.final, "stores-2", "c9d0e1f2"),
+		filepath.Join(env.legacyFinal, "target", "debug"), filepath.Join(env.legacyFinal, "target-2", "debug"),
+		filepath.Join(env.legacyFinal, "stores", "a1b2c3d4"), filepath.Join(env.legacyFinal, "stores-1", "e5f6a7b8"),
 		filepath.Join(env.appData, "arc-final-out-1"), filepath.Join(env.appData, "arc-final-out-2"),
 		filepath.Join(env.temp, "arc-final-attn"),
 		filepath.Join(orchestrate.FinalShotsRoot(), uuid.NewString(), "1"),
@@ -460,17 +469,25 @@ func TestScanFinalAndTranscripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := findItem(items, wshrpc.StorageKind_FinalSlot, filepath.Join(base, "target-2")); s == nil || s.Slot != 2 || s.Group != wshrpc.StorageGroup_Kept {
-		t.Fatalf("slot 2 = %+v", s)
+	// an old final-verify.mjs may still build in the legacy base, so its rows stay kept like the new base's
+	for _, slot := range []struct {
+		path string
+		n    int
+	}{{filepath.Join(env.final, "target"), 0}, {filepath.Join(env.legacyFinal, "target"), 0}, {filepath.Join(env.legacyFinal, "target-2"), 2}} {
+		if s := findItem(items, wshrpc.StorageKind_FinalSlot, slot.path); s == nil || s.Slot != slot.n || s.Group != wshrpc.StorageGroup_Kept {
+			t.Fatalf("slot %s = %+v, want slot %d kept", slot.path, s, slot.n)
+		}
 	}
-	if s := findItem(items, wshrpc.StorageKind_FinalSlot, filepath.Join(base, "target")); s == nil || s.Slot != 0 {
-		t.Fatalf("slot 0 = %+v", s)
+	if n := countKind(items, wshrpc.StorageKind_FinalSlot); n != 3 {
+		t.Fatalf("%d finalslot rows, want 3", n)
 	}
-	if n := countKind(items, wshrpc.StorageKind_FinalStores); n != 1 {
-		t.Fatalf("%d finalstores rows, want 1", n)
+	if n := countKind(items, wshrpc.StorageKind_FinalStores); n != 2 {
+		t.Fatalf("%d finalstores rows, want one per base", n)
 	}
-	if s := findItem(items, wshrpc.StorageKind_FinalStores, base); s.Count != 2 || s.Group != wshrpc.StorageGroup_Kept {
-		t.Fatalf("stores = %+v", s)
+	for base, n := range map[string]int{env.final: 1, env.legacyFinal: 2} {
+		if s := findItem(items, wshrpc.StorageKind_FinalStores, base); s == nil || s.Count != n || s.Group != wshrpc.StorageGroup_Kept {
+			t.Fatalf("stores of %s = %+v, want %d kept", base, s, n)
+		}
 	}
 	if s := findItem(items, wshrpc.StorageKind_FinalShots, orchestrate.FinalShotsRoot()); s == nil || s.Count != 1 || s.Group != wshrpc.StorageGroup_Kept {
 		t.Fatalf("shots = %+v", s)

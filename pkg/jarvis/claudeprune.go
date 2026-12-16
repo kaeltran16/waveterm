@@ -23,12 +23,14 @@ import (
 // gone and lies under a root whose folders Arc creates and deletes: a user's own project that is merely moved or
 // unmounted keeps its entry.
 
-// claudeScratchRoots are those roots: the temp dir, the engine's worktree root (orchestrate's worktreeRootName under
-// the user cache dir) and the snapshot app's scratch (scripts/cdp/snapshot-dev.mjs's arc-snap\scratch).
+// claudeScratchRoots are those roots: the temp dir, the scratch root, and the legacy run-tree root and snapshot
+// scratch, whose entries outlive their folders.
 func claudeScratchRoots() []string {
-	roots := []string{os.TempDir()}
-	if cache, err := os.UserCacheDir(); err == nil {
-		roots = append(roots, filepath.Join(cache, "arc-wt"), filepath.Join(cache, "arc-snap", "scratch"))
+	roots := []string{
+		os.TempDir(),
+		wavebase.ScratchRoot(),
+		wavebase.LegacyScratchDir(wavebase.LegacyRunTreeRoot),
+		wavebase.LegacyScratchDir(filepath.Join(wavebase.LegacySnapRoot, "scratch")),
 	}
 	for i, root := range roots {
 		// claude keys a folder by its real path
