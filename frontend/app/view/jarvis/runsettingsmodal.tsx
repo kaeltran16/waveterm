@@ -88,7 +88,7 @@ export function Dials({
                 <div className={PROFILE_PANEL}>
                     <DefaultRow label="Workers at once" hint={`1 through ${MAX_PARALLELISM}`}>
                         {/* a stored 0 (no width yet; the engine picks at submit) reads as auto */}
-                        <div className={flashed(flash?.parallelism)}>
+                        <div className={cn("flex items-center gap-1.5", flashed(flash?.parallelism))}>
                             <WorkerStepper
                                 value={draft.parallelism > 0 ? draft.parallelism : null}
                                 unsetLabel="auto"

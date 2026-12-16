@@ -94,6 +94,16 @@ const WORKER_WORDS = `(() => {
         faces: [...section.querySelectorAll('[data-testid="route-picker"]')].map(flat),
     };
 })()`;
+// the Workers at once stepper's gaps in px: − button to number, number to + button
+const STEPPER_GAPS = `(() => {
+    const more = ${MORE};
+    const num = more?.previousElementSibling;
+    const less = num?.previousElementSibling;
+    if (!less) return null;
+    const [l, n, m] = [less, num, more].map((el) => el.getBoundingClientRect());
+    return { before: n.left - l.right, after: m.left - n.right };
+})()`;
+const STEPPER_MIN_GAP_PX = 4;
 const stateIs = (h, cond, ms = 5000) => polishWaitFor(h, `((s) => !!s && (${cond}))(${MODAL_STATE})`, ms);
 // the one line under the Approvals panel, once its cross-fade has settled
 const lineIs = (text) => `s.lines.length === 1 && s.lines[0] === ${JSON.stringify(text)}`;
@@ -177,6 +187,14 @@ export const dagRunSettings = {
                 words.faces[0] === "Same as lead" &&
                 words.faces[1] === "Same as lead",
             words
+        );
+
+        // the stepper keeps the launcher's gap around its number
+        const gaps = await h.ev(STEPPER_GAPS);
+        rec(
+            "1c. Stepper: the − button, the number and the + button stand apart, not touching",
+            gaps?.before >= STEPPER_MIN_GAP_PX && gaps.after >= STEPPER_MIN_GAP_PX,
+            gaps
         );
 
         // 2. Dirty
