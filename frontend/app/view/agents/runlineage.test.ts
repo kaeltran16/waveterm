@@ -288,10 +288,39 @@ describe("run facts", () => {
         expect(agentProject(lineage, [worker, lead], lead)).toBe("waveterm");
     });
 
-    it("counts done and skipped tasks as finished", () => {
-        const tasks = [{ state: "done" }, { state: "skipped" }, { state: "running" }] as TaskNode[];
-        expect(runProgress({ tasks } as TaskGroup)).toEqual({ done: 2, skipped: 1, total: 3 });
-        expect(runProgress(undefined)).toEqual({ done: 0, skipped: 0, total: 0 });
+    const merged = (state: string) => ({ state, merged: true });
+    it.each<[string, Partial<TaskGroup> | undefined, ReturnType<typeof runProgress>]>([
+        [
+            "done and skipped tasks of a plan that merges nothing",
+            { tasks: [{ state: "done" }, { state: "skipped" }, { state: "running" }] as TaskNode[] },
+            { done: 2, skipped: 1, total: 3 },
+        ],
+        [
+            "merged and skipped tasks of a plan that merges, not one done and waiting to",
+            {
+                mergerequired: true,
+                tasks: [merged("done"), { state: "done" }, { state: "skipped" }, { state: "running" }] as TaskNode[],
+            },
+            { done: 2, skipped: 1, total: 4 },
+        ],
+        [
+            "no task while a merging plan has only finished ones",
+            { mergerequired: true, tasks: [{ state: "done" }, { state: "running" }] as TaskNode[] },
+            { done: 0, skipped: 0, total: 2 },
+        ],
+        [
+            "a merged task whose Verify still runs or failed",
+            { mergerequired: true, tasks: [merged("verifying"), merged("verify-failed")] as TaskNode[] },
+            { done: 2, skipped: 0, total: 2 },
+        ],
+        [
+            "merged tasks of a dag that does not say it merges",
+            { tasks: [merged("done"), { state: "done" }] as TaskNode[] },
+            { done: 1, skipped: 0, total: 2 },
+        ],
+        ["nothing without a dag", undefined, { done: 0, skipped: 0, total: 0 }],
+    ])("runProgress counts %s", (_, group, want) => {
+        expect(runProgress(group as TaskGroup | undefined)).toEqual(want);
     });
 });
 
@@ -668,6 +697,8 @@ describe("runInfoOf", () => {
             channeloid: "ch-1",
             goal: "Ship it\nmore",
             projectpath: "C:\\code\\arc",
+            mode: "orchestrator",
+            dagoref: "dag-1",
             status: "done",
             landpath: "C:\\code\\.arc-land\\r-1",
             basebranch: "main",
@@ -681,6 +712,8 @@ describe("runInfoOf", () => {
             title: "Ship it",
             project: "arc",
             leadStarted: true,
+            mode: "orchestrator",
+            planIn: true,
             status: "done",
             landPath: "C:\\code\\.arc-land\\r-1",
             base: "main",

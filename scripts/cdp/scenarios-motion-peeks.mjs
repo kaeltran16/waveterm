@@ -213,7 +213,7 @@ export const motionPeeks = {
         const runReady = await ready("run", `${tasksText} === '0 of 3 landed'`);
         await settle(600);
         await h.ev(watchAdded(`${TASKS_STATE} .inline-block`));
-        await seedHeldRun(h, ctx.run, { "t-1": { state: "done" } });
+        await seedHeldRun(h, ctx.run, { "t-1": { state: "done", merged: true } });
         const ticked = await polishWaitFor(h, `${tasksText} === '1 of 3 landed'`, 5000);
         await settle(500);
         const rolled = await h.ev(readAdded);

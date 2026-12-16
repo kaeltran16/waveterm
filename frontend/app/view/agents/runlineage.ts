@@ -30,6 +30,9 @@ export interface RunInfo {
     project: string;
     // whether the run has ever had a lead session, so a run with none in the roster can say which it is
     leadStarted?: boolean;
+    mode?: string;
+    // whether the run names a dag, loaded yet or not: an orchestrator run with none has no plan in
+    planIn?: boolean;
     // the run's own status, the only truth for a run that has no dag to measure progress against
     status?: string;
     // the run's own wave/<runId> tree, when its lanes land there instead of the checkout
@@ -89,6 +92,8 @@ export function runInfoOf(
         title: runTitle(leadRun, dag),
         project,
         leadStarted: (leadRun?.phases ?? []).some((p) => (p.workerorefs ?? []).length > 0),
+        mode: leadRun?.mode,
+        planIn: leadRun?.dagoref ? true : undefined,
         status: leadRun?.status,
         landPath: leadRun?.landpath,
         base: leadRun?.basebranch || undefined,
@@ -359,7 +364,7 @@ export function workerEnded(task: TaskNode): boolean {
 
 // failed states whose worker has stopped: its tab is reaped with its tree, and its session's transcript is what
 // says why it failed. A stalled worker's process is still alive.
-const FAILED_ENDED = new Set(["failed", "review-failed", "verify-failed", "blocked-merge"]);
+export const FAILED_ENDED = new Set(["failed", "review-failed", "verify-failed", "blocked-merge"]);
 
 // failedWithTranscript reports a failed task whose ended worker can be read back: it ran a child run.
 export function failedWithTranscript(task: TaskNode): boolean {
@@ -721,17 +726,20 @@ export function unmetDeps(dag: TaskGroup | undefined, task: TaskNode): string[] 
     return (task.deps ?? []).filter((d) => byId.get(d)?.state !== "done");
 }
 
-// runProgress counts a run's finished tasks: done or skipped, out of every task in the plan.
 /** Pure: the run has ended, by its dag's status or, before a dag exists, its own. */
 export function runFinished(run: Pick<RunInfo, "dag" | "status">): boolean {
     const status = run.dag?.status ?? run.status;
     return status === "done" || status === "cancelled";
 }
 
+// runProgress counts a run's settled tasks out of every task in the plan: merged ones, or done ones where the plan
+// merges nothing, and those the user skipped.
 export function runProgress(dag: TaskGroup | undefined): { done: number; skipped: number; total: number } {
     const tasks = dag?.tasks ?? [];
+    const merges = dag?.mergerequired || tasks.some((t) => t.merged);
     const skipped = tasks.filter((t) => t.state === "skipped").length;
-    return { done: tasks.filter((t) => t.state === "done").length + skipped, skipped, total: tasks.length };
+    const built = tasks.filter((t) => t.state !== "skipped" && (merges ? t.merged : t.state === "done")).length;
+    return { done: built + skipped, skipped, total: tasks.length };
 }
 
 // leadStandingBy reports a lead sitting at its prompt while its run's plan executes: between wakes it only waits

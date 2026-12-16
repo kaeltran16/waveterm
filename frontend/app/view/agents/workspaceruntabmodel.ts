@@ -15,6 +15,7 @@ import {
     formatLeft,
     PLAN_REVIEWER_ROLE,
     runFinished,
+    runProgress,
     taskStateLabel,
     workerAsk,
     type RunInfo,
@@ -117,7 +118,6 @@ function headState(run: RunInfo): RunHeadView["state"] {
     return { text: "Live", tone: "live" };
 }
 
-// the facts line counts merged tasks, not runProgress' state-done ones: a merged task still verifying is landed work
 export function runHead(run: RunInfo, now: number): RunHeadView {
     const dag = run.dag;
     const id = shortRunId(run.runId);
@@ -125,12 +125,12 @@ export function runHead(run: RunInfo, now: number): RunHeadView {
     if (dag == null) {
         line = `${id} · no plan submitted`;
     } else {
-        const merged = dag.tasks.filter((t) => t.merged).length;
+        const { done, total } = runProgress(dag);
         const elapsed = runElapsedMs(dag, run.digest, now);
         const plan = dag.planpath?.split(/[\\/]/).pop();
         const landed = runFinished(run) && run.land?.commit ? `landed ${run.land.commit.slice(0, SHORT_COMMIT)}` : "";
         line = [
-            `${merged}/${dag.tasks.length} tasks`,
+            `${done}/${total} tasks`,
             elapsed > 0 ? formatElapsed(elapsed) : "",
             id,
             plan ? `plan ${plan}` : "",

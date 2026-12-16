@@ -113,6 +113,11 @@ describe("runHead", () => {
         expect(runHead(runOf(dag), NOW).line).toBe("1/2 tasks · 6m · 7f3a91c2");
     });
 
+    it("a skipped task counts as settled, as on every other surface", () => {
+        const dag = dagOf([task("t-1", "a", "skipped"), task("t-2", "b", "done", { merged: true })], { planpath: "" });
+        expect(runHead(runOf(dag), NOW).line).toBe("2/2 tasks · 6m · 7f3a91c2");
+    });
+
     it("all merged while the final stage runs: every task counted, still live, nothing landed yet", () => {
         const dag = dagOf(
             RUNNING.tasks.map((t) => ({ ...t, state: "done", merged: true })),
