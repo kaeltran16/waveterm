@@ -424,7 +424,8 @@ export const workspaceFinishedFinal = {
 
         await step("Open changes in the Final tab activates the Changes tab", async () => {
             await clickAt(h, `${TAB}?.querySelector("[data-final-tab-open-changes]")`);
-            const s = await rowUntil(h, (r) => r.active === "changes");
+            // the leaving dot keeps its unseen mark through its exit, after Changes is already active
+            const s = await rowUntil(h, (r) => r.active === "changes" && r.unseen.length === 0);
             const ok = s.active === "changes" && s.unseen.length === 0;
             // back on Final for the boards below
             await page(h, `W.activateWorkspaceTab(${JSON.stringify(FINAL_ROW_ID)}, ${JSON.stringify(FINAL_KEY)}); return true;`);
