@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/util/fileutil"
@@ -47,7 +48,20 @@ const (
 // the real one.
 var claudeConfigPath = defaultClaudeConfigPath
 
+// UseClaudeConfigForTest points every read and write of Claude Code's user config at path and returns the restore
+// func. A test that reaches the config without it gets an error, never the user's real file.
+func UseClaudeConfigForTest(path string) (restore func()) {
+	old := claudeConfigPath
+	claudeConfigPath = func() (string, error) { return path, nil }
+	return func() { claudeConfigPath = old }
+}
+
 func defaultClaudeConfigPath() (string, error) {
+	// tests that reached the real file left a trusted folder per temp dir in it, hundreds of them; an env override
+	// does not count, since the user's own CLAUDE_CONFIG_DIR may be what the test inherited
+	if testing.Testing() {
+		return "", errors.New("claude config: a test must set its own path first (jarvis.UseClaudeConfigForTest)")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolving home dir: %w", err)
