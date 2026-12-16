@@ -59,6 +59,37 @@ func describeGitError(args []string, err error) error {
 	return fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 }
 
+// faultError is describeGitError for a call gitFault flagged. A git killed at the deadline fails with a
+// bare exit status, so the context's cause is what says it timed out.
+func faultError(ctx context.Context, args []string, err error) error {
+	cause := context.Cause(ctx)
+	switch {
+	case cause == nil:
+		return describeGitError(args, err)
+	case errors.Is(cause, context.DeadlineExceeded):
+		return fmt.Errorf("git %s timed out: %w", strings.Join(args, " "), cause)
+	default:
+		return fmt.Errorf("git %s: %w", strings.Join(args, " "), cause)
+	}
+}
+
+// insideWorkTree runs rev-parse --is-inside-work-tree with flags after it and reports whether cwd is in a
+// work tree, with git's output one line per flag. Git answering "not a repository" is false and no error;
+// a git that did not answer is an error, so a timeout on a busy machine never reads as a folder with no
+// repository.
+func insideWorkTree(ctx context.Context, cwd string, flags ...string) ([]string, bool, error) {
+	args := append([]string{"rev-parse", "--is-inside-work-tree"}, flags...)
+	out, err := run(ctx, cwd, args...)
+	if err != nil {
+		if gitFault(ctx, err) {
+			return nil, false, faultError(ctx, args, err)
+		}
+		return nil, false, nil
+	}
+	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	return lines, strings.TrimSpace(lines[0]) == "true", nil
+}
+
 // repoFacts is what GetChanges needs to know about cwd's checkout before listing changes.
 type repoFacts struct {
 	isRepo               bool
@@ -67,16 +98,17 @@ type repoFacts struct {
 
 // readRepoFacts asks rev-parse for all four facts in one process. With an unborn HEAD that call fails,
 // so it falls back to asking one at a time, which tolerates the missing HEAD.
-func readRepoFacts(ctx context.Context, cwd string) repoFacts {
-	out, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree", "--show-prefix", "HEAD", "--abbrev-ref", "HEAD")
-	// one line per flag; the prefix line is empty at the root, so the output is not trimmed first
-	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
-	if err == nil && len(lines) >= 4 {
-		return repoFacts{isRepo: lines[0] == "true", prefix: lines[1], head: lines[2], branch: lines[3]}
+func readRepoFacts(ctx context.Context, cwd string) (repoFacts, error) {
+	// the prefix line is empty at the root, so lines are not trimmed
+	lines, inside, err := insideWorkTree(ctx, cwd, "--show-prefix", "HEAD", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return repoFacts{}, err
 	}
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
-		return repoFacts{}
+	if inside && len(lines) >= 4 {
+		return repoFacts{isRepo: true, prefix: lines[1], head: lines[2], branch: lines[3]}, nil
+	}
+	if _, inside, err = insideWorkTree(ctx, cwd); err != nil || !inside {
+		return repoFacts{}, err
 	}
 	branch, _ := run(ctx, cwd, "rev-parse", "--abbrev-ref", "HEAD")
 	// A repository with no commits has no HEAD, which is not a failure of this read — every file there
@@ -88,13 +120,16 @@ func readRepoFacts(ctx context.Context, cwd string) repoFacts {
 		head = strings.TrimSpace(out)
 	}
 	prefix, _ := run(ctx, cwd, "rev-parse", "--show-prefix")
-	return repoFacts{isRepo: true, prefix: strings.TrimSpace(prefix), head: head, branch: strings.TrimSpace(branch)}
+	return repoFacts{isRepo: true, prefix: strings.TrimSpace(prefix), head: head, branch: strings.TrimSpace(branch)}, nil
 }
 
 func GetChanges(ctx context.Context, cwd, ref string) (*Changes, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	facts := readRepoFacts(ctx, cwd)
+	facts, err := readRepoFacts(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
 	if !facts.isRepo {
 		return &Changes{IsRepo: false}, nil
 	}
@@ -163,8 +198,11 @@ func GetChanges(ctx context.Context, cwd, ref string) (*Changes, error) {
 func GetRangeChanges(ctx context.Context, cwd, base, end string) (*Changes, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return &Changes{IsRepo: false}, nil
 	}
 	rangeSpec := base + ".." + end
@@ -215,8 +253,11 @@ func HasRemote(ctx context.Context, cwd string) (bool, error) {
 func GetCommitsChanges(ctx context.Context, cwd, from, to string, keep func(sha string) bool) (*Changes, error) {
 	logCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(logCtx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(logCtx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return &Changes{IsRepo: false}, nil
 	}
 	out, err := run(logCtx, cwd, "log", "--reverse", "--format=%H%x00%P%x1e", from+".."+to)
@@ -632,8 +673,11 @@ type BranchInfo struct {
 func ListBranches(ctx context.Context, repoPath string, includeRemotes bool) ([]BranchInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, repoPath, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return nil, nil
 	}
 	// the full refname is asked for alongside the short one because that is what distinguishes a
@@ -698,8 +742,11 @@ func WorktreePath(repoPath, branch string) string {
 func CreateWorktree(ctx context.Context, repoPath, branch string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, repoPath, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, repoPath)
+	if err != nil {
+		return "", err
+	}
+	if !inside {
 		return "", fmt.Errorf("not a git repository: %s", repoPath)
 	}
 	wt := WorktreePath(repoPath, branch)
@@ -748,8 +795,11 @@ type Worktree struct {
 func ListWorktrees(ctx context.Context, cwd string) ([]Worktree, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return []Worktree{}, nil
 	}
 	out, err := run(ctx, cwd, "worktree", "list", "--porcelain")
@@ -830,8 +880,11 @@ type History struct {
 func HistoryLog(ctx context.Context, cwd string, opts HistoryOpts) (*History, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return &History{IsRepo: false}, nil
 	}
 	limit := opts.Limit
@@ -1007,12 +1060,14 @@ func CommitChanges(ctx context.Context, cwd, hash string) (*Changes, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	// lines are is-inside-work-tree, prefix (blank at the root)
-	where, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree", "--show-prefix")
-	lines := strings.Split(where, "\n")
-	if err != nil || len(lines) < 2 || strings.TrimSpace(lines[0]) != "true" {
+	lines, inside, err := insideWorkTree(ctx, cwd, "--show-prefix")
+	if err != nil {
+		return nil, err
+	}
+	if !inside || len(lines) < 2 {
 		return &Changes{IsRepo: false}, nil
 	}
-	prefix := strings.TrimRight(lines[1], "\r")
+	prefix := lines[1]
 	base, err := commitBase(ctx, cwd, hash)
 	if err != nil {
 		return nil, err
@@ -1101,8 +1156,11 @@ func rangeSep(tips bool) string {
 func CompareChanges(ctx context.Context, cwd, base, head string, tips bool) (*Changes, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return &Changes{IsRepo: false}, nil
 	}
 	spec := base + rangeSep(tips) + head
@@ -1143,12 +1201,14 @@ func FileAtRef(ctx context.Context, cwd, ref, path string, maxBytes int64) (*Fil
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	// one process answers all three: lines are is-inside-work-tree, toplevel, prefix (blank at the root)
-	where, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--show-prefix")
-	lines := strings.Split(where, "\n")
-	if err != nil || len(lines) < 3 || strings.TrimSpace(lines[0]) != "true" {
+	lines, inside, err := insideWorkTree(ctx, cwd, "--show-toplevel", "--show-prefix")
+	if err != nil {
+		return nil, err
+	}
+	if !inside || len(lines) < 3 {
 		return &FileContent{IsRepo: false}, nil
 	}
-	root, prefix := strings.TrimRight(lines[1], "\r"), strings.TrimRight(lines[2], "\r")
+	root, prefix := lines[1], lines[2]
 	spec := ref + ":./" + path
 	sizeOut, err := run(ctx, cwd, "cat-file", "-s", spec)
 	if err != nil {
@@ -1178,12 +1238,14 @@ func FileAtRef(ctx context.Context, cwd, ref, path string, maxBytes int64) (*Fil
 func FileInWorktree(ctx context.Context, cwd, path string, maxBytes int64) (*FileContent, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	where, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--show-prefix")
-	lines := strings.Split(where, "\n")
-	if err != nil || len(lines) < 3 || strings.TrimSpace(lines[0]) != "true" {
+	lines, inside, err := insideWorkTree(ctx, cwd, "--show-toplevel", "--show-prefix")
+	if err != nil {
+		return nil, err
+	}
+	if !inside || len(lines) < 3 {
 		return &FileContent{IsRepo: false}, nil
 	}
-	root, prefix := strings.TrimRight(lines[1], "\r"), strings.TrimRight(lines[2], "\r")
+	root, prefix := lines[1], lines[2]
 	file := filepath.Join(cwd, filepath.FromSlash(path))
 	info, err := os.Stat(file)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir()) {
@@ -1248,12 +1310,11 @@ type FetchResult struct {
 func Fetch(ctx context.Context, cwd, remote string) (*FetchResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	insideArgs := []string{"rev-parse", "--is-inside-work-tree"}
-	inside, err := run(ctx, cwd, insideArgs...)
-	if err != nil && gitFault(ctx, err) {
-		return nil, describeGitError(insideArgs, err)
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
 	}
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	if !inside {
 		return &FetchResult{IsRepo: false}, nil
 	}
 	if remote == "" {
@@ -1338,8 +1399,11 @@ type FileList struct {
 func ListFiles(ctx context.Context, cwd string) (*FileList, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return &FileList{IsRepo: false}, nil
 	}
 	// -z: NUL-separated, so a path containing a space or non-ASCII byte survives unquoted.

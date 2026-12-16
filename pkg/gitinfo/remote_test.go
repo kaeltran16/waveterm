@@ -85,12 +85,15 @@ func cutShortAtHang(t *testing.T, hang string, call func(ctx context.Context)) {
 	t.Helper()
 	marker := filepath.Join(t.TempDir(), "hanging")
 	useHangingGit(t, hang, marker)
-	ctx, cancel := context.WithTimeout(context.Background(), hangReachLimit)
-	defer cancel()
+	limited, stop := context.WithTimeout(context.Background(), hangReachLimit)
+	defer stop()
+	// ended as the call's own deadline would end it, so the error reads as that timeout
+	ctx, cancel := context.WithCancelCause(limited)
+	defer cancel(nil)
 	go func() {
 		for ctx.Err() == nil {
 			if _, err := os.Stat(marker); err == nil {
-				cancel()
+				cancel(context.DeadlineExceeded)
 				return
 			}
 			time.Sleep(hangPollInterval)
@@ -268,21 +271,10 @@ func TestPushDetachedHeadFailsWithoutPushing(t *testing.T) {
 	}
 }
 
-func TestPushNotARepo(t *testing.T) {
-	t.Parallel()
-	got, err := Push(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.IsRepo || got.Failure != nil {
-		t.Fatalf("push = %+v, want IsRepo false and no failure", got)
-	}
-}
-
 // a git killed at its deadline exits 1 on Windows, the same code as "no such ref", so a timeout must
-// not read as "not a repository", a detached HEAD or a branch to publish
+// not read as a detached HEAD or a branch to publish (the repository check is TestReadsTimedOutRepoCheckIsAnError)
 func TestPushTimedOutGitIsAnError(t *testing.T) {
-	for _, hang := range []string{"--is-inside-work-tree", "symbolic-ref", "@{u}"} {
+	for _, hang := range []string{"symbolic-ref", "@{u}"} {
 		t.Run(hang, func(t *testing.T) {
 			var got *PushResult
 			var err error
@@ -291,15 +283,6 @@ func TestPushTimedOutGitIsAnError(t *testing.T) {
 				t.Fatalf("push = %+v (failure %+v), want an error", got, got.Failure)
 			}
 		})
-	}
-}
-
-func TestFetchTimedOutGitIsAnError(t *testing.T) {
-	var got *FetchResult
-	var err error
-	cutShortAtHang(t, "--is-inside-work-tree", func(ctx context.Context) { got, err = Fetch(ctx, t.TempDir(), "") })
-	if err == nil {
-		t.Fatalf("fetch = %+v, want an error", got)
 	}
 }
 

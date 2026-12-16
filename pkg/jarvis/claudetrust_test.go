@@ -23,9 +23,7 @@ func withTempClaudeConfig(t *testing.T, contents string) string {
 			t.Fatal(err)
 		}
 	}
-	old := claudeConfigPath
-	claudeConfigPath = func() (string, error) { return path, nil }
-	t.Cleanup(func() { claudeConfigPath = old })
+	t.Cleanup(UseClaudeConfigForTest(path))
 	return path
 }
 
@@ -406,6 +404,16 @@ func TestEnsureClaudeDirTrustedCreatesMissingConfig(t *testing.T) {
 	}
 	if !trustedIn(t, data, normalizeClaudePath(dir)) {
 		t.Fatalf("dir not registered in fresh config: %s", data)
+	}
+}
+
+// the user's real config is never a test's, even through a CLAUDE_CONFIG_DIR the test inherited
+func TestTheDefaultClaudeConfigRefusesATest(t *testing.T) {
+	for _, configDir := range []string{"", t.TempDir()} {
+		t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+		if path, err := defaultClaudeConfigPath(); err == nil {
+			t.Errorf("CLAUDE_CONFIG_DIR=%q: resolved %s, want a refusal", configDir, path)
+		}
 	}
 }
 
