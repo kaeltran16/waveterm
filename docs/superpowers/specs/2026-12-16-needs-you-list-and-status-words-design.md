@@ -132,6 +132,8 @@ Sessions' activity, started is blue and finished green (W4-14).
   adopts the words.
 - A permission prompt answered in the terminal with any other key (a digit past 1, an arrow then Enter) reads asking until
   Claude's next report: the end of the tool, or about a minute after a refusal.
+- A lone Escape while several permission prompts are queued refuses the oldest only, and the agent reads asking until the last
+  is answered or Claude reports again: nothing shows that the other prompts left the screen.
 - Pi agents, the desktop popup's look and the phone page. The phone keeps its own permission rows, so the new agent kinds and
   what a lead has are left out of its waiting list.
 - Keeping your place, the keyboard, and who answers a worker's question.

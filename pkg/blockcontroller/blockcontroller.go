@@ -186,6 +186,13 @@ func deleteController(blockId string) {
 	delete(controllerRegistry, blockId)
 }
 
+// SetControllerForTest stands controller in for blockId's process, for a test in another package that needs a terminal
+// that takes input, and returns the removal.
+func SetControllerForTest(blockId string, controller Controller) (restore func()) {
+	registerController(blockId, controller)
+	return func() { deleteController(blockId) }
+}
+
 func getAllControllers() map[string]Controller {
 	registryLock.RLock()
 	defer registryLock.RUnlock()
