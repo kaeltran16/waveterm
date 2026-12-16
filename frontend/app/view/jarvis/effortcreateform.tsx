@@ -567,7 +567,7 @@ function ChunkList({
                         <span className={cn("font-mono text-[10.5px]", dupes ? "text-error" : "text-ink-mid")}>
                             {dupes
                                 ? "duplicate chunk labels"
-                                : `${lines.length} chunks · ${stages} stage${stages === 1 ? "" : "s"} · ${ticked} done`}
+                                : `${plural(lines.length, "chunk")} · ${plural(stages, "stage")} · ${ticked} done`}
                         </span>
                         <span className="flex-1" />
                         <span className="font-mono text-[10.5px] text-muted">tick what's already done</span>
