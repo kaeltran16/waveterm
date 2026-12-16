@@ -84,6 +84,16 @@ const MODAL_STATE = `(() => {
     };
 })()`;
 const state = (h) => h.ev(MODAL_STATE);
+// the Workers and reviewers section: its row labels and what each route picker's face reads
+const WORKER_WORDS = `(() => {
+    const section = ${MODAL}?.querySelector('section');
+    if (!section) return null;
+    const flat = (el) => (el?.textContent ?? '').replace(/\\s+/g, ' ').trim();
+    return {
+        text: flat(section),
+        faces: [...section.querySelectorAll('[data-testid="route-picker"]')].map(flat),
+    };
+})()`;
 const stateIs = (h, cond, ms = 5000) => polishWaitFor(h, `((s) => !!s && (${cond}))(${MODAL_STATE})`, ms);
 // the one line under the Approvals panel, once its cross-fade has settled
 const lineIs = (text) => `s.lines.length === 1 && s.lines[0] === ${JSON.stringify(text)}`;
@@ -156,6 +166,18 @@ export const dagRunSettings = {
             { dagOpen, opened, main }
         );
         if (!opened) return steps;
+
+        // the launcher's words for the same settings
+        const words = await h.ev(WORKER_WORDS);
+        rec(
+            "1b. Words: the modal says Workers at once, and Same as lead for the Worker route and Reviewers left unset",
+            words?.text.includes("Workers at once") === true &&
+                !words.text.includes("Worker parallelism") &&
+                !words.text.includes("Inherit the lead") &&
+                words.faces[0] === "Same as lead" &&
+                words.faces[1] === "Same as lead",
+            words
+        );
 
         // 2. Dirty
         await h.ev(`${MORE}?.click()`);
