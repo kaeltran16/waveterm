@@ -15,6 +15,7 @@ import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import { projectListAtom } from "@/app/view/agents/projectsstore";
 import { formatChordString } from "@/util/keysym";
 import { cn, fireAndForget } from "@/util/util";
@@ -231,7 +232,7 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
             briefUndo.notify(
                 autonomous
                     ? `Started the kickoff for “${title.trim()}”`
-                    : `Created “${title.trim()}” · ${lines.length} chunks`
+                    : `Created “${title.trim()}” · ${plural(lines.length, "chunk")}`
             );
             onClose();
             // a kickoff is a talk with the user, so it goes where that talk is

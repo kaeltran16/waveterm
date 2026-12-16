@@ -12,6 +12,8 @@ const MIN_QUIET_PROJECTS = 4;
 const CONDUCTOR_STATES = ["auto", "checkin", "done", "kickoff", "paused", "review", "stopped", "usage"];
 // the plan's 140ms actions fade and 360ms reveals, settled
 const SETTLE_MS = 700;
+// the two fills the bar used to share sit at 1.01, which reads as no track at all
+const MIN_TRACK_CONTRAST = 1.15;
 
 // what the hub fixture draws: each group's heading, its control and its rows
 const GROUPS = [
@@ -489,6 +491,96 @@ async function regionStep(h) {
     };
 }
 
+// the New initiative button names its shortcut in its title, not in its face
+async function newButtonStep(h) {
+    const got = await lookEval(h, `
+        const b = document.querySelector("[data-jarvis-new-initiative]");
+        return { text: flat(b), title: b?.getAttribute("title") ?? "" };
+    `);
+    return {
+        step: "6. the New initiative button reads without ⇧N and its title names the shortcut",
+        ok: got.text === "New initiative" && got.title.includes("⇧N"),
+        detail: JSON.stringify(got),
+    };
+}
+
+// the create is answered in the page, so no initiative is made in the dev app's store
+async function createToastStep(h) {
+    const name = "One chunk initiative";
+    const got = await lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const real = RpcApi.EffortCreateCommand;
+        const toast = () => flat(document.querySelector('[data-jarvis-brief-toast]'));
+        const type = (el, proto, value) => {
+            Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        RpcApi.EffortCreateCommand = async () => ({ effortoid: "hub-one-chunk" });
+        try {
+            document.querySelector("[data-jarvis-new-initiative]").click();
+            const title = () => document.querySelector('input[aria-label="Title"]');
+            await until(() => title() != null, 3000);
+            type(title(), window.HTMLInputElement.prototype, ${JSON.stringify(name)});
+            type(document.querySelector('textarea[aria-label="Chunks, one per line"]'), window.HTMLTextAreaElement.prototype, "Only chunk");
+            const submit = () => document.querySelector("[data-effort-submit]");
+            // the preview's row says the line is parsed: Create is enabled by the title alone
+            await until(() => document.querySelectorAll("[data-chunk-tick]").length === 1 && !submit().disabled, 3000);
+            submit().click();
+            await until(() => toast().includes(${JSON.stringify(name)}), 3000);
+            return { toast: toast() };
+        } finally {
+            RpcApi.EffortCreateCommand = real;
+        }
+    `);
+    await h.shot("cdp-shots/hub-initiatives-7-create-toast.png");
+    return {
+        step: "7. creating an initiative with one chunk toasts 1 chunk, not 1 chunks",
+        ok: got.toast === `Created “${name}” · 1 chunk`,
+        detail: JSON.stringify(got),
+    };
+}
+
+// an empty bar has no fill, so its track is all that says a bar is there
+async function selectedTrackStep(h) {
+    const got = await lookEval(h, `${LIB}
+        const name = "Atlas rules engine";
+        await seedPlan("effort:hub-atlas-kickoff");
+        row(name).scrollIntoView({ block: "center" });
+        row(name).click();
+        await until(() => row(name)?.getAttribute("aria-pressed") === "true", 3000);
+        await nap(${SETTLE_MS});
+        const r = row(name);
+        const track = [...r.querySelectorAll("div")].find((d) => flat(d.nextElementSibling) === "0/1");
+        const luminance = (c) => {
+            const [red, green, blue] = c.match(/[\\d.]+/g).slice(0, 3).map((v) => {
+                const s = Number(v) / 255;
+                return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        const fill = getComputedStyle(r).backgroundColor;
+        const colourOfTrack = track == null ? null : getComputedStyle(track).backgroundColor;
+        const [lo, hi] = [fill, colourOfTrack ?? fill].map(luminance).sort((a, b) => a - b);
+        return {
+            selected: r.getAttribute("aria-pressed"),
+            fill,
+            track: colourOfTrack,
+            width: track?.getBoundingClientRect().width ?? 0,
+            contrast: (hi + 0.05) / (lo + 0.05),
+        };
+    `);
+    await h.shot("cdp-shots/hub-initiatives-8-selected-track.png");
+    await lookEval(h, `
+        const W = await mod("app/view/agents/workspacestore.ts");
+        W.closeWorkspaceTab("hub", "initiative:hub-atlas-kickoff");
+    `);
+    return {
+        step: "8. the selected row with 0 done draws a track its fill does not swallow",
+        ok: got.selected === "true" && got.width > 0 && got.contrast >= MIN_TRACK_CONTRAST,
+        detail: JSON.stringify(got),
+    };
+}
+
 export const hubInitiatives = {
     name: "hub-initiatives",
     surface: "jarvis",
@@ -541,6 +633,9 @@ export const hubInitiatives = {
         steps.push(await moreOpenStep(h));
         steps.push(await revealStep(h));
         steps.push(await regionStep(h));
+        steps.push(await newButtonStep(h));
+        steps.push(await createToastStep(h));
+        steps.push(await selectedTrackStep(h));
         return steps;
     },
     async teardown(h) {
