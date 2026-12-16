@@ -165,10 +165,12 @@ function PinnedPromptBar({
     prompt,
     agent,
     onJump,
+    barRef,
 }: {
     prompt: PinnedPrompt | null;
     agent: AgentVM;
     onJump: () => void;
+    barRef: RefObject<HTMLButtonElement>;
 }) {
     // the bar keeps what it shows while it leaves
     const shownRef = useRef<PinnedPrompt | null>(null);
@@ -184,6 +186,7 @@ function PinnedPromptBar({
         >
             {/* the tint layers over an opaque fill, so the feed scrolling underneath never shows through */}
             <button
+                ref={barRef}
                 type="button"
                 data-pinned-prompt
                 aria-label="Jump to your last message"
@@ -350,6 +353,17 @@ export function RenderedView({
     const subagents = useAtomValue(subagentsByIdAtom)[agent.id];
     const rowOf = useEntryRowView(agent, entries);
     const pin = usePinnedPrompt(scrollRef, entries, ctx, rowOf);
+    // the pinned bar covers the feed's top: a row the cursor brings into view lands below it (W3-36), and a page
+    // counts only what shows under it. Layout offsets, so the bar's reveal transform does not skew the read
+    const barRef = useRef<HTMLButtonElement>(null);
+    useLayoutEffect(() => {
+        const el = scrollRef.current;
+        const bar = barRef.current;
+        if (el != null) {
+            el.style.scrollPaddingTop =
+                pin.prompt != null && bar != null ? `${bar.offsetTop + bar.offsetHeight}px` : "";
+        }
+    }, [pin.prompt]);
     const composerRef = useRef<AgentComposerHandle>(null);
     const askShown = askDocked(agent);
     const openFileLink = useReplyFileLink(model, agent);
@@ -418,7 +432,7 @@ export function RenderedView({
                         <RenderedBrainstorm model={model} agent={agent} />
                     </div>
                 </div>
-                <PinnedPromptBar prompt={pin.prompt} agent={agent} onJump={pin.jump} />
+                <PinnedPromptBar prompt={pin.prompt} agent={agent} onJump={pin.jump} barRef={barRef} />
                 <JumpToLatestPill show={!atBottom} onClick={jumpToBottom} />
             </div>
             <div className="shrink-0 px-6">

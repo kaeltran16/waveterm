@@ -7,9 +7,16 @@
 // listnav.ts does for lists: the keys stay in the registry, scroll and DOM stay in the view.
 
 import { atom, type PrimitiveAtom } from "jotai";
+import type { PageMove } from "./transcriptcursormodel";
 
-export interface TranscriptNav {
+// PgUp, PgDn, Home and End on a transcript. A view with no cursor (a finished worker's, a subagent's) publishes only
+// this, keyed by whose transcript it shows: the agent's id, or the subagent's
+export interface TranscriptPager {
     agentId: string;
+    page(move: PageMove): void;
+}
+
+export interface TranscriptNav extends TranscriptPager {
     step(delta: 1 | -1): void;
     // shift+G: the newest stop, following again
     newest(): void;
@@ -31,3 +38,5 @@ export function transcriptCursorAtom(agentId: string): PrimitiveAtom<string | nu
 }
 
 export const transcriptNavAtom = atom<TranscriptNav | null>(null) as PrimitiveAtom<TranscriptNav | null>;
+
+export const transcriptPagerAtom = atom<TranscriptPager | null>(null) as PrimitiveAtom<TranscriptPager | null>;

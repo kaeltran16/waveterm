@@ -28,6 +28,7 @@ import { focusSubagentAtom, subagentsByIdAtom, type FocusSubagent } from "./suba
 import { subagentBanner, subagentFromEntries, subagentViewLine } from "./subagentviewmodel";
 import { transcriptContextFor } from "./transcriptcontext";
 import { TranscriptSkeleton } from "./transcriptskeleton";
+import { useTranscriptPager } from "./usetranscriptcursor";
 
 const ICON_SIZE = 12;
 
@@ -143,7 +144,8 @@ export function SubagentView({
     const entries = useAtomValue(entriesAtomFor(streamId));
     const sub = useSubagent(focus, entries);
     const running = sub.state === "working";
-    const { scrollRef, onScroll, atBottom, jumpToBottom } = useStickToBottom(entries);
+    const { scrollRef, onScroll, atBottom, jumpToBottom, release } = useStickToBottom(entries);
+    useTranscriptPager(focus.agentId, { scrollRef, release, jumpToBottom });
     // a subagent holds no run role, so its first prompt (the parent's Agent call) is never read as an Arc brief
     const ctx = useMemo(() => transcriptContextFor({ model }), [model]);
     const tail = useMemo(
@@ -160,7 +162,12 @@ export function SubagentView({
         >
             <Banner sub={sub} parentName={parentName} nowAtom={model.nowAtom} />
             <div className="relative min-h-0 flex-1">
-                <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto px-[22px] py-[12px]">
+                <div
+                    ref={scrollRef}
+                    data-subagent-scroll
+                    onScroll={onScroll}
+                    className="h-full overflow-y-auto px-[22px] py-[12px]"
+                >
                     <div className={TRANSCRIPT_COLUMN}>
                         {entries.length > 0 ? (
                             <NarrationTimeline

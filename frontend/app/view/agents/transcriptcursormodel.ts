@@ -77,6 +77,31 @@ export function lastInView(boxes: StopBox[], top: number, bottom: number): strin
     return null;
 }
 
+// PgUp, PgDn, Home and End, on the transcript and the pane's shown tab
+export type PageMove = "up" | "down" | "top" | "bottom";
+
+// a scroller as paging reads it: its offset, the height it shows (less what a bar pinned over it covers), its largest
+// offset and its line height
+export interface PageBox {
+    top: number;
+    view: number;
+    max: number;
+    line: number;
+}
+
+// the offset a page move lands on: a page is the view less one line, so the line at the edge carries over
+export function pageTop(move: PageMove, b: PageBox): number {
+    if (move === "top") {
+        return 0;
+    }
+    if (move === "bottom") {
+        return b.max;
+    }
+    const page = Math.max(b.view - b.line, b.line);
+    const to = b.top + (move === "down" ? page : -page);
+    return Math.min(Math.max(to, 0), Math.max(b.max, 0));
+}
+
 // what Enter does on the drawn cursor: no cursor drawn, or the ask card, leaves it to the binding below
 export function openOutcome(cursor: string | null, hasAction: boolean): "acted" | "pass" | "none" {
     if (cursor == null || cursor === ASK_STOP) {

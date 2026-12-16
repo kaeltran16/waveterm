@@ -320,7 +320,7 @@ describe("move chips", () => {
             .map((c) => `${c.glyph ?? c.keys} ${c.label}`)
             .filter((c) => c.startsWith("↑↓") || c.startsWith("←→"));
     const publish = () =>
-        globalStore.set(transcriptNavAtom, { agentId: "m1", step() {}, newest() {}, open: () => "acted" as const });
+        globalStore.set(transcriptNavAtom, { agentId: "m1", step() {}, newest() {}, page() {}, open: () => "acted" as const });
 
     afterEach(() => {
         globalStore.set(transcriptNavAtom, null);

@@ -58,7 +58,7 @@ import { activeReviewAtom, reviewMarksAtom } from "@/app/view/agents/reviewmarks
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
-import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
+import { transcriptNavAtom, transcriptPagerAtom } from "@/app/view/agents/transcriptcursorstore";
 import { parseUnifiedDiff } from "@/app/view/agents/unifieddiff";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
@@ -3922,6 +3922,39 @@ describe("the Cockpit's zoomed view", () => {
         expect(globalStore.get(cockpitZoomAtom)).toBe(ZOOMED);
     });
 
+    it("PgDn pages the side holding the keyboard: the transcript, then the pane's shown tab", () => {
+        const page = vi.fn();
+        globalStore.set(transcriptNavAtom, { agentId: ZOOMED, step: vi.fn(), newest: vi.fn(), open: vi.fn(), page });
+        // the shown tab's scroller: 2000 tall in a 500 view, 20 px lines
+        const scroller = { scrollTop: 0, clientHeight: 500, scrollHeight: 2000 };
+        const pane = { checkVisibility: () => true, querySelector: () => null, querySelectorAll: () => [scroller] };
+        vi.stubGlobal("document", {
+            activeElement: null,
+            body: {},
+            querySelector: () => null,
+            querySelectorAll: (sel: string) => (sel === "[data-workspace-pane]" ? [pane] : []),
+        });
+        vi.stubGlobal("getComputedStyle", () => ({ overflowY: "auto", lineHeight: "20px", scrollPaddingTop: "auto" }));
+        // the transcript keys are the Agent builder's, registered for the zoom too
+        const withTranscript = [...all(), ...buildAgentBindings(model)];
+        const pressAll = (k: string): string | null => {
+            const r = matchBinding(key(k), ctx(), withTranscript);
+            return (r.kind === "run" ? r.candidates : []).find((b) => b.run(ctx()) !== false)?.id ?? null;
+        };
+        try {
+            expect(pressAll("PageDown")).toBe("transcript:page-down");
+            expect(page).toHaveBeenCalledWith("down");
+            press("l");
+            expect(pressAll("PageDown")).toBe("pane:page-down");
+            expect(scroller.scrollTop).toBe(480);
+            expect(pressAll("End")).toBe("pane:bottom");
+            expect(scroller.scrollTop).toBe(1500);
+            expect(page).toHaveBeenCalledOnce();
+        } finally {
+            globalStore.set(transcriptNavAtom, null);
+        }
+    });
+
     it("Esc returns to the grid", () => {
         expect(press("Escape")).not.toBeNull();
         expect(globalStore.get(cockpitZoomAtom)).toBeNull();
@@ -3946,6 +3979,7 @@ describe("transcript keys", () => {
         agentId: "r",
         step: vi.fn(),
         newest: vi.fn(),
+        page: vi.fn(),
         open: vi.fn(() => open),
     };
 
@@ -3979,6 +4013,50 @@ describe("transcript keys", () => {
         expect(b.keys).toBe("Shift:g");
         b.run(nav);
         expect(transcript.newest).toHaveBeenCalledOnce();
+    });
+
+    const PAGE_KEYS = [
+        ["transcript:page-down", "PageDown", "down"],
+        ["transcript:page-up", "PageUp", "up"],
+        ["transcript:top", "Home", "top"],
+        ["transcript:bottom", "End", "bottom"],
+    ] as const;
+
+    it.each(PAGE_KEYS)("%s (%s) pages the transcript: %s", (id, keys, move) => {
+        const b = find(id);
+        expect(b.keys).toBe(keys);
+        b.run(nav);
+        expect(transcript.page).toHaveBeenCalledWith(move);
+    });
+
+    it.each(PAGE_KEYS)("%s (%s) stays a field's", (id) => {
+        expect(find(id).when({ ...nav, editable: true })).toBe(false);
+    });
+
+    describe("a view with no cursor: a finished worker's transcript, a subagent's", () => {
+        const pager = { agentId: "", page: vi.fn() };
+        afterEach(() => {
+            globalStore.set(transcriptPagerAtom, null);
+            globalStore.set(focusSubagentAtom, null);
+            globalStore.set(model.focusIdAtom, "r");
+        });
+
+        it.each([
+            ["a finished worker", "ended:run1:t-1", () => globalStore.set(model.focusIdAtom, "ended:run1:t-1")],
+            ["a subagent", "s1", () => globalStore.set(focusSubagentAtom, { parentId: "r", agentId: "s1" } as any)],
+        ])("%s's view pages, and the transcript under it does not", (_name, id, show) => {
+            show();
+            globalStore.set(transcriptPagerAtom, { ...pager, agentId: id });
+            find("transcript:page-down").run(nav);
+            expect(pager.page).toHaveBeenCalledWith("down");
+            expect(transcript.page).not.toHaveBeenCalled();
+        });
+
+        it("a view not shown pages nothing", () => {
+            globalStore.set(transcriptPagerAtom, { ...pager, agentId: "gone" });
+            globalStore.set(focusSubagentAtom, { parentId: "r", agentId: "s1" } as any);
+            expect(find("transcript:page-down").when(nav)).toBe(false);
+        });
     });
 
     it.each([

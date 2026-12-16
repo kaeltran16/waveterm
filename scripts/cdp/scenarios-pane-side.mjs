@@ -12,7 +12,9 @@
 //
 // Task 4's steps press the keys that read the side: h and l on each host, Esc on the Run graph, the zoom's Changes tab
 // Shift+N (B works in a temp repo whose one edit its transcript makes), and a digit with A's permission prompt docked
-// beside its Brainstorm tab (a brainstorm.json the roster attaches in that step).
+// beside its Brainstorm tab (a brainstorm.json the roster attaches in that step). PgDn, PgUp, Home and End scroll the
+// zoom's Changes tab (B's transcript also writes a new 85-line file), A's File tab on its cited file's editor, and a
+// markdown File tab's preview, which scrolls as a note's reading view does.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +29,8 @@ import {
     restoreDefaultView,
     restoreRoster,
     setRoster,
+    toolResult,
+    toolUse,
     userText,
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
@@ -51,9 +55,17 @@ const SETTLE_MS = 700;
 // Hub's index rows j walks before giving up on reaching the fixture run's
 const MAX_J = 40;
 const DOCS_TAB = { kind: "docs", selected: null };
-const CITED = "notes.md";
-// B's repo: one committed file its transcript then edits, so its Changes tab has one hunk to step to
+// a code file taller than the File tab, so its editor has pages to scroll
+const CITED = "pane.go";
+const CITED_LINES = 200;
+// a markdown file, which the File tab shows in preview: the scrolling Markdown a note's reading view draws too
+const CITED_MD = "notes.md";
+const MD_PARAS = 60;
+// B's repo: one committed file its transcript then edits, so its Changes tab has one hunk to step to, and a new file
+// its transcript writes, taller than the tab
 const EDITED = "lag.txt";
+const NEW_FILE = "stats.txt";
+const NEW_LINES = 85;
 // the run graph's task the steps open Focus on (RUN_SHEET_POLISH_TASKS)
 const FOCUS_TASK = "t-2";
 const graphTab = (runId) => ({ kind: "run", runId, view: "graph", graph: { mode: "focus", focus: FOCUS_TASK, trail: [] } });
@@ -199,7 +211,10 @@ async function arrange(h) {
         // the Brief reads a boot-primed snapshot, and the pane's tabs live in memory: a reload starts both fresh
         await h.reload();
         const cited = join(ctx.dir, CITED).replace(/\\/g, "/");
-        writeFileSync(cited, "# pane side\n\nThe cited file.\n");
+        writeFileSync(cited, ["package pane", ...Array.from({ length: CITED_LINES - 1 }, (_, i) => `// pane line ${i + 2}`)].join("\n") + "\n");
+        ctx.cited = cited;
+        ctx.citedMd = join(ctx.dir, CITED_MD).replace(/\\/g, "/");
+        writeFileSync(ctx.citedMd, ["# pane side", ...Array.from({ length: MD_PARAS }, (_, i) => `Paragraph ${i + 1} of the notes.`)].join("\n\n") + "\n");
         const path = (n, reply, extra = []) =>
             writeTranscript(join(ctx.dir, "transcripts"), `pane-side-${n}-${tag}`, [userText(`Where are the ${n} notes?`), assistantText(reply), ...extra]);
         ctx.repo = join(ctx.dir, "repo");
@@ -209,7 +224,13 @@ async function arrange(h) {
         git(ctx.repo, "add", ".");
         git(ctx.repo, "commit", "-q", "-m", "seed");
         writeFileSync(join(ctx.repo, EDITED), "lag 15m\n");
-        const bEdit = editCall("toolu_paneside", join(ctx.repo, EDITED), "lag 5m\n", "lag 15m\n", { cwd: ctx.repo });
+        const newText = Array.from({ length: NEW_LINES }, (_, i) => `stats line ${i + 1}`).join("\n") + "\n";
+        writeFileSync(join(ctx.repo, NEW_FILE), newText);
+        const bEdit = [
+            ...editCall("toolu_paneside", join(ctx.repo, EDITED), "lag 5m\n", "lag 15m\n", { cwd: ctx.repo }),
+            toolUse("toolu_paneside_new", "Write", { file_path: join(ctx.repo, NEW_FILE), content: newText }, { cwd: ctx.repo }),
+            toolResult("toolu_paneside_new", "ok", { cwd: ctx.repo }),
+        ];
         await h.goto("agent");
         await pinDefaultView(h, "rendered");
         const a = await makeTab(h, ctx, { label: `pane-side-a-${tag}`, blockMeta: { view: "term", controller: null } });
@@ -501,6 +522,104 @@ async function assert(h, ctx) {
         await h.shot(SHOT(9, "zoom-changes-left"));
         const ok = markedOn(onPane, "pane") && before === 0 && stepped === 1 && markedOn(onLeft, "left") && held === 1;
         return [ok, { before, stepped, held, onPane, onLeft }];
+    });
+
+    // the shown tab's scroller in a pane: its offset, largest offset and height, and whether the last element lastSel
+    // names under it ends in view
+    const scrollOf = (pane, sel, lastSel) =>
+        h.ev(`(() => {
+            const sc = ${pane}?.querySelector(${JSON.stringify(sel)});
+            if (sc == null) return null;
+            const box = sc.getBoundingClientRect();
+            const r = [...sc.querySelectorAll(${JSON.stringify(lastSel)})].at(-1)?.getBoundingClientRect();
+            const shown = r != null && r.bottom > box.top && r.bottom <= box.bottom + 1;
+            return { top: Math.round(sc.scrollTop), max: sc.scrollHeight - sc.clientHeight, view: sc.clientHeight, shown };
+        })()`);
+    const scrollUntil = async (read, test) => {
+        const end = Date.now() + WAIT_MS;
+        let last = await read();
+        while (!(last != null && test(last)) && Date.now() < end) {
+            await polishNap(100);
+            last = await read();
+        }
+        return { ok: last != null && test(last), ...last };
+    };
+
+    await step("Cockpit zoom: with the keyboard on the pane, PgDn and PgUp scroll the Changes tab a page, End reads the new 85-line file to its end, Home goes back to its top", async () => {
+        const read = () => scrollOf(zoomPane, "[data-workspace-changes-scroll]", `[data-changes-file$=${JSON.stringify(NEW_FILE)}]`);
+        await press(h, "l", { from: FROM.zoom });
+        const onPane = await sidesOf(h, "zoom");
+        // the step into the new file opens it
+        await press(h, "N", { from: FROM.zoom, shift: true });
+        const open = await waitFor(h, `[...(${zoomPane}?.querySelectorAll("[data-changes-file][data-changes-open]") ?? [])].some((f) => f.dataset.changesFile.endsWith(${JSON.stringify(NEW_FILE)}))`);
+        await press(h, "Home", { from: FROM.zoom });
+        const top = await scrollUntil(read, (s) => s.max > s.view && s.top === 0);
+        await press(h, "PageDown", { from: FROM.zoom });
+        const down = await scrollUntil(read, (s) => s.top > s.view / 2 && s.top <= s.view);
+        await press(h, "PageUp", { from: FROM.zoom });
+        const up = await scrollUntil(read, (s) => s.top === 0);
+        await press(h, "End", { from: FROM.zoom });
+        const end = await scrollUntil(read, (s) => s.top >= s.max - 2 && s.shown);
+        await h.shot(SHOT(10, "zoom-changes-end"));
+        await press(h, "h", { from: FROM.zoom });
+        const ok = markedOn(onPane, "pane") && open && top.ok && down.ok && up.ok && end.ok;
+        return [ok, { onPane, open, top, down: down.top, up: up.top, end }];
+    });
+
+    await step("Agent: with the keyboard on the pane, PgDn and PgUp scroll a File tab's editor a page, End shows its last line, Home its first", async () => {
+        // the editor's whole line numbers inside its box
+        const read = () =>
+            h.ev(`(() => {
+                const ed = ${agentPane}?.querySelector("[data-code-peek] .monaco-editor");
+                if (ed == null) return null;
+                const box = ed.getBoundingClientRect();
+                const nums = [...ed.querySelectorAll(".line-numbers")]
+                    .filter((n) => { const r = n.getBoundingClientRect(); return r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; })
+                    .map((n) => Number(n.textContent))
+                    .filter((n) => n > 0);
+                return nums.length === 0 ? null : { first: Math.min(...nums), last: Math.max(...nums) };
+            })()`);
+        await zoomOn(h, null);
+        await focusAgent(h, ctx.aId);
+        // a user open: the tab shows and the keyboard goes to A's pane
+        const FILE = JSON.stringify({ kind: "file", path: ctx.cited, line: 1 });
+        await store(h, `W.openWorkspaceTab(${A}, ${FILE}); return true;`);
+        await paneShows("open");
+        const start = await scrollUntil(read, (s) => s.first === 1);
+        const onPane = await sidesOf(h, "agent");
+        await press(h, "PageDown", { from: FROM.agent });
+        const down = await scrollUntil(read, (s) => s.first > start.last / 2);
+        await press(h, "End", { from: FROM.agent });
+        // the file's closing newline is a last, empty line
+        const end = await scrollUntil(read, (s) => s.last >= CITED_LINES);
+        await h.shot(SHOT(10, "agent-file-end"));
+        await press(h, "PageUp", { from: FROM.agent });
+        const up = await scrollUntil(read, (s) => s.first < end.first && s.last < end.last);
+        await press(h, "Home", { from: FROM.agent });
+        const home = await scrollUntil(read, (s) => s.first === 1);
+        await store(h, `W.closeWorkspaceTab(${A}, ${JSON.stringify(`file:${ctx.cited}`)}); W.setKeyboardSide(null); return true;`);
+        const ok = start.ok && markedOn(onPane, "pane") && down.ok && end.ok && up.ok && home.ok;
+        return [ok, { start, onPane, down, end, up, home }];
+    });
+
+    await step("Agent: with the keyboard on the pane, PgDn, End and Home scroll a markdown File tab's preview, the Markdown a note's reading view draws", async () => {
+        // overlayscrollbars' stylesheet is not loaded, so its host is what scrolls
+        const read = () => scrollOf(agentPane, "[data-code-peek] [data-overlayscrollbars]", "p");
+        const FILE = JSON.stringify({ kind: "file", path: ctx.citedMd, line: null });
+        await store(h, `W.openWorkspaceTab(${A}, ${FILE}); return true;`);
+        await paneShows("open");
+        const start = await scrollUntil(read, (s) => s.max > s.view && s.top === 0);
+        const onPane = await sidesOf(h, "agent");
+        await press(h, "PageDown", { from: FROM.agent });
+        const down = await scrollUntil(read, (s) => s.top > s.view / 2 && s.top <= s.view);
+        await press(h, "End", { from: FROM.agent });
+        const end = await scrollUntil(read, (s) => s.top >= s.max - 2);
+        await h.shot(SHOT(10, "agent-markdown-end"));
+        await press(h, "Home", { from: FROM.agent });
+        const home = await scrollUntil(read, (s) => s.top === 0);
+        await store(h, `W.closeWorkspaceTab(${A}, ${JSON.stringify(`file:${ctx.citedMd}`)}); W.setKeyboardSide(null); return true;`);
+        const ok = start.ok && markedOn(onPane, "pane") && down.ok && end.ok && home.ok;
+        return [ok, { start, onPane, down: down.top, end, home: home.top }];
     });
 
     await step("Hub: the Run tab's graph takes Esc back to Lanes on the pane side", async () => {

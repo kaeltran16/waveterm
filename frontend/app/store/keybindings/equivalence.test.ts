@@ -424,7 +424,7 @@ function runGraph(mode: "lanes" | "focus"): void {
 
 // the on-screen Rendered view's transcript draws stops: its nav is published for `agentId`, and its Enter answers `open`
 const transcript = (agentId = id, open: "acted" | "pass" | "none" = "acted") =>
-    set(transcriptNavAtom, { agentId, step() {}, newest() {}, open: () => open });
+    set(transcriptNavAtom, { agentId, step() {}, newest() {}, page() {}, open: () => open });
 const zoomedTranscript = (open: "acted" | "pass" | "none" = "acted") => transcript(`zoomed-${id}`, open);
 
 const subagent = () => set(focusSubagentAtom, { parentId: id, agentId: "s1" } as any);

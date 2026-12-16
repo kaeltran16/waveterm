@@ -37,7 +37,7 @@ import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
-import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
+import { transcriptNavAtom, transcriptPagerAtom } from "@/app/view/agents/transcriptcursorstore";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { HUB_PANE } from "@/app/view/agents/workspacemodel";
 import { keyboardSideAtom, workspaceAtom } from "@/app/view/agents/workspacestore";
@@ -77,6 +77,7 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and the pane keys' host (panehost.ts)
     keyboardSideAtom, // the pane keys: h, l and Esc read which side has the keyboard
     transcriptNavAtom, // buildAgentBindings: the transcript:* keys
+    transcriptPagerAtom, // buildAgentBindings: transcript:page-* on a view with no cursor
 ];
 
 // also for a when() that reads the DOM (agent:insert's drawn input): its owner bumps once the DOM it reads has committed

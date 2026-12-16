@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { ASK_STOP, cursorStop, lastInView, openOutcome, stepCursor, stepFrom } from "./transcriptcursormodel";
+import { ASK_STOP, cursorStop, lastInView, openOutcome, pageTop, stepCursor, stepFrom } from "./transcriptcursormodel";
 
 const stops = ["a", "b", "c", "d"];
 
@@ -82,5 +82,22 @@ describe("openOutcome", () => {
         ["an entry with an action acts", "s4", true, "acted"],
     ] as const)("%s", (_name, cursor, hasAction, want) => {
         expect(openOutcome(cursor, hasAction)).toBe(want);
+    });
+});
+
+describe("pageTop", () => {
+    // a view of 500 over a scroll range of 0..1500, with 20 px lines
+    const box = { top: 600, view: 500, max: 1500, line: 20 };
+    it.each([
+        ["down moves the view less one line", "down", box, 1080],
+        ["up moves the view less one line", "up", box, 120],
+        ["down clamps at the end", "down", { ...box, top: 1400 }, 1500],
+        ["up clamps at the start", "up", { ...box, top: 100 }, 0],
+        ["top goes to the start", "top", box, 0],
+        ["bottom goes to the end", "bottom", box, 1500],
+        ["a view no taller than a line still moves a line", "down", { ...box, view: 15 }, 620],
+        ["nothing to scroll stays put", "down", { top: 0, view: 500, max: 0, line: 20 }, 0],
+    ] as const)("%s", (_name, move, b, want) => {
+        expect(pageTop(move, b)).toBe(want);
     });
 });

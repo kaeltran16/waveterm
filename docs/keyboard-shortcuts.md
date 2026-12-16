@@ -82,11 +82,16 @@ message, a tool call, a subagent row). The cursor is per agent and survives swit
 | `j` / `k` (or `↓` / `↑`) | Move the cursor to the next / previous entry and scroll it into view. Moving off the newest entry stops following |
 | `Enter` | Do what a click on the cursor entry does: expand or collapse a tool call, open a subagent, open a message's file link; on a message with no link, nothing |
 | `Shift`+`G` | Jump to the newest entry and follow again |
+| `PgDn` / `PgUp` | Scroll a page down / up (the view less one line). Stops following; the next `j` / `k` steps from what is in view |
+| `Home` | Scroll to the top of what is loaded (it loads no earlier part) |
+| `End` | As `Shift`+`G` |
 | `1`…`9` | With a permission prompt docked under the transcript: press that choice. With a question docked instead: pick that option (toggle it; a single-choice question moves on to the next) |
 | `Enter` | With the cursor on the docked question, or no cursor drawn: send the answer once every question is answered, else move to the next unanswered question |
 
 The docked prompt and question answer only from the transcript side; on the pane side the digits and `Enter` belong
 to the shown tab. With no entries to walk (an empty transcript), `j` / `k` step the agent tree as in Terminal.
+`PgDn`, `PgUp`, `Home` and `End` also scroll a finished worker's transcript and a subagent's view on the Agent
+surface, which have no cursor. In the message box they stay the box's.
 
 ## The workspace pane (Agent, Cockpit zoom, Hub)
 
@@ -101,6 +106,7 @@ Final stage row, in either view), the Cockpit's zoomed session and Hub, whenever
 | `l` / `→` | Keyboard to the pane (it must be open beside the left side) |
 | `h` / `←` | Keyboard to the left side: the transcript, or Hub's index; an expanded pane returns to its place |
 | `Esc` | With the keyboard on the pane: the shown tab's own back step first (see below), else back to the left side as `h` does |
+| `PgDn` / `PgUp`, `Home` / `End` | With the keyboard on the pane: scroll the shown tab a page down / up, or to its top / bottom (a File tab scrolls its editor). In a field (a note's editor) they stay the field's |
 
 **Which side has the keys.** The pane keys above work from either side. Shared keys (`j` / `k`, `↓` / `↑`, `Enter`,
 digits) act on the side holding the keyboard: the transcript or Hub's index on the left, the shown tab's list on the

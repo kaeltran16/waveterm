@@ -25,13 +25,15 @@ import { endedLine } from "./runrail";
 import { JumpToLatestPill, useStickToBottom } from "./sticktobottom";
 import { useTranscriptContext } from "./transcriptcontext";
 import { TranscriptSkeleton } from "./transcriptskeleton";
+import { useTranscriptPager } from "./usetranscriptcursor";
 
 export function EndedTranscript({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const lineage = useAtomValue(model.lineageAtom);
     const agents = useAtomValue(model.agentsAtom);
     const paths = useAtomValue(runTranscriptPathsAtom);
     const entries = useAtomValue(entriesAtomFor(agent.id));
-    const { scrollRef, onScroll, atBottom, jumpToBottom } = useStickToBottom(entries);
+    const { scrollRef, onScroll, atBottom, jumpToBottom, release } = useStickToBottom(entries);
+    useTranscriptPager(agent.id, { scrollRef, release, jumpToBottom });
     const ctx = useTranscriptContext(model, agent);
     // a cited file opens beside the transcript, in the workspace pane these rows have in place of the rail
     const openFileLink = useReplyFileLink(model, agent);
@@ -97,7 +99,12 @@ export function EndedTranscript({ model, agent }: { model: AgentsViewModel; agen
                 />
             ) : null}
             <div className="relative min-h-0 flex-1">
-                <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto px-[22px] py-[12px]">
+                <div
+                    ref={scrollRef}
+                    data-ended-scroll
+                    onScroll={onScroll}
+                    className="h-full overflow-y-auto px-[22px] py-[12px]"
+                >
                     <div className={TRANSCRIPT_COLUMN}>
                         {entries.length > 0 ? (
                             <FileLinkContext.Provider value={openFileLink}>

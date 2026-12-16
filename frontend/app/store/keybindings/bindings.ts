@@ -92,6 +92,7 @@ import {
     keyboardSide,
     moveKeyboard,
     onLeftSide,
+    pageShownTab,
     shownPaneHost,
     sideOf,
     stepPaneTab,
@@ -106,7 +107,13 @@ import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { isEndedWorkerId } from "@/app/view/agents/runlineage";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
-import { transcriptNavAtom, type TranscriptNav } from "@/app/view/agents/transcriptcursorstore";
+import type { PageMove } from "@/app/view/agents/transcriptcursormodel";
+import {
+    transcriptNavAtom,
+    transcriptPagerAtom,
+    type TranscriptNav,
+    type TranscriptPager,
+} from "@/app/view/agents/transcriptcursorstore";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageBackStep } from "@/app/view/agents/usagenav";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
@@ -748,6 +755,14 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
     });
     // the side keys are postures, pressed while looking at the screen
     const posture = (b: Binding): Binding => ({ ...b, paletteHidden: true });
+    const keyedPane = (ctx: KeyContext) => onSide(ctx, "pane");
+    const pageTab =
+        (move: PageMove) =>
+        (ctx: KeyContext): false | void => {
+            if (!keyedPane(ctx) || !pageShownTab(move)) {
+                return false;
+            }
+        };
     const shown = (ctx: KeyContext) => hostFor(ctx) != null;
     const shownNote = (ctx: KeyContext, mode: "read" | "edit"): { host: PaneHost; tab: NoteTab } | null => {
         const host = hostFor(ctx);
@@ -797,6 +812,10 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
             )
         ),
         pane("pane:toggle", "d", "Collapse or restore the pane", shown, act(togglePaneCollapsed)),
+        posture(pane("pane:page-down", "PageDown", "Scroll the shown tab down a page", keyedPane, pageTab("down"))),
+        posture(pane("pane:page-up", "PageUp", "Scroll the shown tab up a page", keyedPane, pageTab("up"))),
+        posture(pane("pane:top", "Home", "Scroll to the top of the shown tab", keyedPane, pageTab("top"))),
+        posture(pane("pane:bottom", "End", "Scroll to the bottom of the shown tab", keyedPane, pageTab("bottom"))),
         posture(
             pane(
                 "pane:to-left",
@@ -1333,6 +1352,22 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     };
     const transcriptKeys = (ctx: KeyContext) => transcriptNav(ctx) != null;
     const walk = (delta: 1 | -1) => (ctx: KeyContext) => transcriptNav(ctx)?.step(delta);
+    // what the paging keys scroll: the transcript the cursor walks, else a view with no cursor in the Agent surface's
+    // center (a finished worker's transcript, or a subagent's over its parent's), under the same guards
+    const shownPager = (ctx: KeyContext): TranscriptPager | null => {
+        const t = transcriptNav(ctx);
+        if (t != null) {
+            return t;
+        }
+        if (ctx.editable || ctx.modalOpen || ctx.surface !== "agent" || !onLeftSide(model, ctx)) {
+            return null;
+        }
+        const p = globalStore.get(transcriptPagerAtom);
+        const shown = globalStore.get(focusSubagentAtom)?.agentId ?? focusId();
+        return p != null && globalStore.get(shellTaskPeekAtom) == null && p.agentId === shown ? p : null;
+    };
+    const pageKeys = (ctx: KeyContext) => shownPager(ctx) != null;
+    const pageBy = (move: PageMove) => (ctx: KeyContext) => shownPager(ctx)?.page(move);
     // the Rendered view whose docked question and permission prompt the transcript side answers: the Agent surface's
     // focused agent, or the Cockpit zoom's session. The Agent surface stays mounted off-screen, so each host's docks are
     // read inside its own container, never another host's
@@ -1629,6 +1664,47 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             paletteHidden: true,
             when: transcriptKeys,
             run: (ctx) => transcriptNav(ctx)?.newest(),
+        },
+        {
+            id: "transcript:page-down",
+            layer: "view",
+            keys: "PageDown",
+            group: "Transcript",
+            label: "Scroll the transcript down a page",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("down"),
+        },
+        {
+            id: "transcript:page-up",
+            layer: "view",
+            keys: "PageUp",
+            group: "Transcript",
+            label: "Scroll the transcript up a page",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("up"),
+        },
+        {
+            id: "transcript:top",
+            layer: "view",
+            keys: "Home",
+            group: "Transcript",
+            label: "Scroll to the top of the loaded transcript",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("top"),
+        },
+        {
+            // Shift+G's twin
+            id: "transcript:bottom",
+            layer: "view",
+            keys: "End",
+            group: "Transcript",
+            label: "Jump to the newest entry and follow again",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("bottom"),
         },
         {
             id: "agent:brainstorm-review-next",

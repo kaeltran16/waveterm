@@ -509,7 +509,13 @@ describe("keybinding conflict invariant", () => {
             agentsAtom: atom([{ id: "a1", state: "asking", agent: "claude", blockId: "b1" }]),
         };
         globalStore.set(viewModeAtom("a1"), "rendered");
-        globalStore.set(transcriptNavAtom, { agentId: "a1", step() {}, newest() {}, open: () => "acted" as const });
+        globalStore.set(transcriptNavAtom, {
+            agentId: "a1",
+            step() {},
+            newest() {},
+            page() {},
+            open: () => "acted" as const,
+        });
         globalStore.set(cockpitZoomAtom, "a1");
         try {
             expect(() =>
