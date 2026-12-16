@@ -452,13 +452,26 @@ async function petRow(h, key, shot) {
     return row;
 }
 
+// The avatar draws, and so publishes its scene, only while the window is in sight (windowsight.ts): a Final's window
+// minimized, or a session locked, while the run goes on leaves the last frame up. So the step brings it back, as a
+// user's return does: restored, and an input.
+const OUT_OF_SIGHT = `document.documentElement.hasAttribute("data-out-of-sight")`;
+async function inSight(h) {
+    if (!(await h.ev(OUT_OF_SIGHT))) return "in sight";
+    await h.ev(`window.__TAURI_INTERNALS__.invoke("plugin:window|unminimize", { label: "main" })`);
+    await h.ev(`window.dispatchEvent(new PointerEvent("pointermove"))`);
+    return (await polishWaitFor(h, `!${OUT_OF_SIGHT}`, WAIT_MS)) ? "brought back" : "out of sight";
+}
+
 async function avatarStep(h, ctx, rec) {
     const agent = ctx.dialog;
     const item = agentItem(ctx, "agent-trust", agent, { text: TRUST_TEXT, channelid: CHANNEL, runid: RUN });
     await focusAgent(h, ctx.permission.tabId);
     await h.goto("usage");
     await listItems(h, [item]);
+    const sight = await inSight(h);
     const asks = await polishWaitFor(h, `window.__jarvisAvatarScene?.posture === "blocked-worker"`, WAIT_MS);
+    const posture = await h.ev(`window.__jarvisAvatarScene?.posture ?? null`);
     const trust = await petRow(h, item.key, `cdp-shots/${NAME}-9-avatar-agent.png`);
     const onTree = await polishWaitFor(h, onAgent(agent.tabId), WAIT_MS);
     const focused = await focusedAgent(h);
@@ -479,7 +492,7 @@ async function avatarStep(h, ctx, rec) {
             chunk.text.includes(CHUNK) &&
             onHub &&
             hub.effort === ctx.effortId,
-        JSON.stringify({ asks, trust, onTree, focused, chunk, onHub, hub })
+        JSON.stringify({ sight, asks, posture, trust, onTree, focused, chunk, onHub, hub })
     );
 }
 
