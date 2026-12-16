@@ -683,6 +683,19 @@ describe("initiativeLines", () => {
             { headline: "Run ab12cd34 failed", meta: "worker exited 1", chunk: "Fix the parser", tone: "warn" },
         ],
         ["chunk due: Warm-up gate", { headline: "Chunk due", chunk: "Warm-up gate", tone: "plain" }],
+        ["chunk unblocked: Warm-up gate", { headline: "Chunk unblocked", chunk: "Warm-up gate", tone: "plain" }],
+        [
+            'chunk unblocked: Warm-up gate (the user answered: "drop it (for now)")',
+            { headline: "Chunk unblocked", meta: "drop it (for now)", chunk: "Warm-up gate", tone: "plain" },
+        ],
+        [
+            'chunk unblocked: Gate: the "warm-up" (part 2) (the user answered: "drop it")',
+            { headline: "Chunk unblocked", meta: "drop it", chunk: 'Gate: the "warm-up" (part 2)', tone: "plain" },
+        ],
+        [
+            'chunk unblocked: Say "sorry" (twice)',
+            { headline: "Chunk unblocked", chunk: 'Say "sorry" (twice)', tone: "plain" },
+        ],
         ["idle: nothing of yours is live", { headline: "Idle", meta: "nothing of yours is live", tone: "plain" }],
         ["usage limit reset", { headline: "Usage limit reset", tone: "plain" }],
     ])("initiative: %s", (body, view) => {

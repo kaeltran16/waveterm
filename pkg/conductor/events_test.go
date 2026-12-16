@@ -6,6 +6,8 @@ package conductor
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,4 +160,86 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 	publishRunEvent(t, ch.OID, onBranch, waveobj.RunEventKindLanded, nil)
 	want = append(want, postedLine{auto, "initiative: run " + onBranch[:8] + ` landed (chunk "Docs")`})
 	expectPosts(t, posted, want...)
+}
+
+// a check-in left with nothing open by a landed run's ticks clears before the conductor hears of the land
+func TestALandedRunClearsTheCheckInItsTicksEnded(t *testing.T) {
+	ctx := context.Background()
+	const cleared = "initiative: check-in: cleared"
+	ch, err := wstore.CreateChannel(ctx, "clears", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// seed is an initiative at its check-in whose conductor's tab was closed, with last the status of its second chunk
+	seed := func(t *testing.T, last string) (oid, runId string) {
+		t.Helper()
+		e := &waveobj.Effort{Title: "init", Project: "proj", Status: effortActive,
+			Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 1, CheckInTs: 5, Workspace: seedWorkspace(t)},
+			Chunks:   []waveobj.EffortChunk{{Label: "a", Status: "done"}, {Label: "b", Status: last}}}
+		if err := effortstore.Create(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		return e.OID, seedRun(t, ch.OID, jarvis.RunMode_Orchestrator, &waveobj.RunEffortRef{EffortOID: e.OID}, nil)
+	}
+	note := func(runId, kind string) {
+		noteRunEvent(ctx, wps.WaveEvent{Event: wps.Event_RunEvent, Data: wshrpc.RunEventData{ChannelId: ch.OID, RunId: runId,
+			Event: waveobj.RunEvent{RunID: runId, ChannelID: ch.OID, Kind: kind}}})
+	}
+
+	landed := func(runId string) string { return "initiative: run " + runId[:8] + " landed" }
+	cases := []struct {
+		name, last, kind string
+		clears, told     bool
+	}{
+		{"landed, nothing open", "done", waveobj.RunEventKindLanded, true, true},
+		{"landed, one open", "pending", waveobj.RunEventKindLanded, false, true},
+		// a run with no tree of its own never lands: its final stage ticks its chunks
+		{"its final ended, nothing open", "done", waveobj.RunEventKindFinalEnded, true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
+			oid, runId := seed(t, c.last)
+			var posted []string
+			prev := Post
+			Post = func(_ context.Context, _, line string) {
+				if s := mustGet(t, oid).Autonomy.State; line == cleared && s != waveobj.EffortAuto_Auto {
+					t.Errorf("told of the clear in state %s", s)
+				}
+				posted = append(posted, line)
+			}
+			t.Cleanup(func() { Post = prev })
+
+			note(runId, c.kind)
+			var want []string
+			if c.clears {
+				want = append(want, cleared)
+			}
+			if c.told {
+				want = append(want, landed(runId))
+			}
+			if !slices.Equal(posted, want) {
+				t.Fatalf("posted %q, want %q", posted, want)
+			}
+			e := mustGet(t, oid)
+			if gone := e.Autonomy.State == waveobj.EffortAuto_Auto && len(e.Events) == 1; gone != c.clears {
+				t.Fatalf("state %s with events %+v, want cleared = %v", e.Autonomy.State, e.Events, c.clears)
+			}
+		})
+	}
+
+	t.Run("a closed conductor is opened for it", func(t *testing.T) {
+		f := fake(t)
+		canStart(t)
+		oid, runId := seed(t, "done")
+		note(runId, waveobj.RunEventKindLanded)
+		a, prompts := mustGet(t, oid).Autonomy, f.startPrompts()
+		if len(prompts) != 1 || !strings.Contains(prompts[0], cleared) || a.Conductor == "" {
+			t.Fatalf("started %q with conductor %q, want one opened with the cleared line", prompts, a.Conductor)
+		}
+		seeded{oid: oid, tabId: strings.TrimPrefix(a.Conductor, "tab:")}.releaseAtEnd(t)
+		if !slices.Equal(a.Pending, []string{landed(runId)}) {
+			t.Fatalf("owes %q, want the land's line kept for its prompt", a.Pending)
+		}
+	})
 }

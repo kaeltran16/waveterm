@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
@@ -130,9 +131,14 @@ func (ws *WshServer) EffortMutateCommand(ctx context.Context, data wshrpc.Comman
 		oid, _ := conductor.EffortOf(ctx, data.SourceBlock)
 		byConductor = oid == data.EffortOID
 	}
+	adds := slices.ContainsFunc(data.Ops, func(op wshrpc.EffortOp) bool { return op.Op == "addChunk" })
+	addsFromRun := adds && fromRun(ctx, data.SourceBlock)
 	var updated *waveobj.Effort
 	var owed []string
 	err := effortstore.Update(ctx, data.EffortOID, func(e *waveobj.Effort) error {
+		if addsFromRun && e.Autonomy != nil {
+			return fmt.Errorf("EC-AUTO-RUNCHUNK: a run adds no chunks to an autonomous initiative; list what is left in the run's report, and the initiative's conductor takes it in")
+		}
 		before := slices.Clone(e.Chunks)
 		now := time.Now().UnixMilli()
 		if err := jarvis.ApplyEffortOpsAs(e, data.Ops, data.Note, now, author); err != nil {
@@ -142,11 +148,14 @@ func (ws *WshServer) EffortMutateCommand(ctx context.Context, data wshrpc.Comman
 			attachSeenTicket(e, "lookup")
 		}
 		if e.Autonomy != nil {
-			if slices.ContainsFunc(data.Ops, func(op wshrpc.EffortOp) bool { return op.Op == "addChunk" }) {
+			if adds {
 				effortauto.NoteChunks(e, now)
 			}
+			if line := effortauto.ClearCheckIn(e, now); line != "" {
+				owed = append(owed, line)
+			}
 			if e.Autonomy.State != waveobj.EffortAuto_Done && !byConductor {
-				owed = effortauto.Unblocked(before, e.Chunks)
+				owed = append(owed, effortauto.Unblocked(before, e.Chunks)...)
 			}
 		}
 		updated = e
@@ -161,6 +170,33 @@ func (ws *WshServer) EffortMutateCommand(ctx context.Context, data wshrpc.Comman
 	}
 	linkSessionToEffort(ctx, data.SourceBlock, data.EffortOID)
 	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil
+}
+
+// fromRun reports a source block whose agent works for a run: its lead, a worker or a stage session, or an agent one of
+// those started.
+func fromRun(ctx context.Context, sourceBlock string) bool {
+	oref, err := waveobj.ParseORef(sourceBlock)
+	if err != nil || oref.OType != waveobj.OType_Block {
+		return false
+	}
+	tabId, err := wstore.DBFindTabForBlockId(ctx, oref.OID)
+	if err != nil {
+		log.Printf("effort: finding the tab of block %s: %v", oref.OID, err)
+		return false
+	}
+	// a corrupt parent cycle ends the walk
+	for seen := map[string]bool{}; tabId != "" && !seen[tabId]; {
+		seen[tabId] = true
+		tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
+		if err != nil || tab == nil {
+			return false
+		}
+		if tab.Meta.GetString(wstore.MetaKey_JarvisRunORef, "") != "" {
+			return true
+		}
+		tabId = agentworker.ParentOf(tab)
+	}
+	return false
 }
 
 func (ws *WshServer) EffortListCommand(ctx context.Context, data wshrpc.CommandEffortListData) (*wshrpc.CommandEffortListRtnData, error) {

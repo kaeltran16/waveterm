@@ -1,7 +1,7 @@
 // Scenario `transcript-arc`: Arc's own messages in a transcript (arcmessagerow.tsx): the run and task briefs, the
 // lead's wakes (plan review, a worker's question, recovery, Final failed, run finished, an unknown one), the Waited
 // fold before a wake, an earlier wake's sections closed under the latest one's open, the brainstorm judge's result, pane actions and the builder check, a pane pick left as the
-// human's bubble, compact wakes at 380 px, and texts joined mid-turn drawn where the agent read them.
+// human's bubble, the line a conductor gets for an unblocked chunk with and without the user's answer, compact wakes at 380 px, and texts joined mid-turn drawn where the agent read them.
 
 import { APP_MOD } from "./scenarios-shared.mjs";
 import { bash, clearTranscript, prose, ROOT, settle, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
@@ -56,6 +56,10 @@ const WAKE_ITEM_LINES = 3;
 // ~12 lines at the 736 px feed width
 const LONG_ITEM = Array.from({ length: 14 }, (_, i) => `t-${i + 2} landed on the lane and its suite passed after a retry of the flaky hit test.`).join(" ");
 const PANE_PICK = "One Final at a time";
+// a label with the marks the line itself uses around an answer
+const PARKED_LABEL = 'Gate: the "warm-up" day (part 2)';
+const UNBLOCK_ANSWER = "Drop the second half; the gate stays";
+const UNBLOCKED = `initiative: chunk unblocked: ${PARKED_LABEL}`;
 const AGENT_SENDER = "cache_fixer";
 const AGENT_BODY = "The cache fix landed on main; rebase before you touch store.ts.";
 // agentmsg.Envelope in pkg/agentmsg/agentmsg.go
@@ -245,6 +249,12 @@ export const fixtures = {
         seed: BS_SEED,
         entries: [prose("Question 3 is in the pane with the judge's pick.", T0), user(PANE_PICK, T0 + 30 * S)],
     },
+    unblockedAnswered: {
+        entries: [user(`${UNBLOCKED} (the user answered: "${UNBLOCK_ANSWER}")`, T0), prose("Dropping it and starting the gate.", T0 + 5 * S)],
+    },
+    unblockedPlain: {
+        entries: [user(UNBLOCKED, T0), prose("No answer came, so I am working it on my own call.", T0 + 5 * S)],
+    },
     unknownWake: {
         ctx: LEAD,
         entries: [user(UNKNOWN_WAKE, T0), prose("Noted; nothing to do for it.", T0 + 5 * S)],
@@ -314,6 +324,9 @@ const MESSAGES = probe(`
         dropped: [...el.querySelectorAll('[data-judge-dropped]')].map((d) => getComputedStyle(d.firstElementChild).textDecorationLine),
         counts: el.querySelector('[data-builder-counts]') ? textOf(el.querySelector('[data-builder-counts]')) : null,
         pane: [...el.querySelectorAll('[data-pane-action]')].map((p) => p.getAttribute('data-pane-action')),
+        headline: el.querySelector('[data-event-headline]') ? textOf(el.querySelector('[data-event-headline]')) : null,
+        meta: el.querySelector('[data-event-meta]') ? textOf(el.querySelector('[data-event-meta]')) : null,
+        chunk: el.querySelector('[data-initiative-chunk]') ? textOf(el.querySelector('[data-initiative-chunk]')) : null,
         loadError: !!el.querySelector('[data-load-error]'),
         overflows: el.scrollWidth > el.clientWidth + 1,
         inBubble: !!el.closest('[data-user-bubble]'),
@@ -559,6 +572,30 @@ export const transcriptArc = {
             step: "a pane pick is a plain user bubble: no Arc event, the human's words in the bubble",
             ok: pick.length === 0 && bubbles.some((b) => b.includes(PANE_PICK)),
             detail: JSON.stringify({ pick, bubbles }),
+        });
+
+        const answered = (await show(h, "unblockedAnswered"))[0];
+        await h.shot("cdp-shots/transcript-arc-unblocked-answered.png");
+        steps.push({
+            step: "a chunk unblocked with an answer: its whole label as the chunk, quotes and parentheses kept, and the answer as the row's detail",
+            ok:
+                answered?.kind === "initiative" &&
+                answered.headline === "Chunk unblocked" &&
+                answered.chunk === PARKED_LABEL &&
+                answered.meta === UNBLOCK_ANSWER,
+            detail: JSON.stringify(answered),
+        });
+
+        const unanswered = (await show(h, "unblockedPlain"))[0];
+        await h.shot("cdp-shots/transcript-arc-unblocked-plain.png");
+        steps.push({
+            step: "a chunk unblocked with no answer: its whole label as the chunk and no detail",
+            ok:
+                unanswered?.kind === "initiative" &&
+                unanswered.headline === "Chunk unblocked" &&
+                unanswered.chunk === PARKED_LABEL &&
+                unanswered.meta == null,
+            detail: JSON.stringify(unanswered),
         });
 
         const unknown = (await show(h, "unknownWake"))[0];

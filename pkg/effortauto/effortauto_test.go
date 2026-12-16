@@ -362,6 +362,11 @@ func TestNoteChunksRaisesTheCheckInAtEachDoubling(t *testing.T) {
 	if NoteChunks(paused, now) || len(paused.Events) != 0 {
 		t.Fatal("a paused initiative raised the check-in")
 	}
+	closed := &waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 1},
+		Chunks: []waveobj.EffortChunk{{Status: "done"}, {Status: "deferred"}}}
+	if NoteChunks(closed, now) {
+		t.Fatal("an initiative with nothing open raised the check-in")
+	}
 }
 
 // the actions the timeline tells record one event each; a refused one records none
@@ -434,11 +439,81 @@ func TestGateRunShapesEachMode(t *testing.T) {
 }
 
 func TestUnblockedLines(t *testing.T) {
-	before := []waveobj.EffortChunk{{Label: "a", Status: "blocked"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "active"}}
-	after := []waveobj.EffortChunk{{Label: "a", Status: "active"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "blocked"}}
-	got := Unblocked(before, after)
-	if want := []string{"initiative: chunk unblocked: a"}; !slices.Equal(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
+	status := func(text string) waveobj.EffortNote { return waveobj.EffortNote{Text: text, Author: "you"} }
+	parked := waveobj.EffortNote{Text: "marked blocked · amend the line, or drop the chunk?", Author: "agent"}
+	long := strings.Repeat("é", 1001)
+	cases := []struct {
+		name, label, from, to string
+		added                 []waveobj.EffortNote
+		want                  []string
+	}{
+		{"no note", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending")}, []string{"initiative: chunk unblocked: a"}},
+		{"a blank note", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending ·  \n ")}, []string{"initiative: chunk unblocked: a"}},
+		{"an answer", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending · drop it")},
+			[]string{`initiative: chunk unblocked: a (the user answered: "drop it")`}},
+		{"an answer on several lines", "a", "blocked", "active", []waveobj.EffortNote{status("marked active · drop it,\n\nthen  go on")},
+			[]string{`initiative: chunk unblocked: a (the user answered: "drop it, then go on")`}},
+		{"an answer of 1001 characters", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending · " + long)},
+			[]string{`initiative: chunk unblocked: a (the user answered: "` + strings.Repeat("é", 999) + `…")`}},
+		{"an answer with a later note in its batch", "a", "blocked", "pending", []waveobj.EffortNote{status("marked pending · drop it"), status("owner set to soc")},
+			[]string{`initiative: chunk unblocked: a (the user answered: "drop it")`}},
+		// another agent's reason is not the user's word
+		{"an agent's note", "a", "blocked", "active", []waveobj.EffortNote{{Text: "marked active · taking this", Author: "agent"}}, []string{"initiative: chunk unblocked: a"}},
+		{"still blocked", "a", "blocked", "blocked", []waveobj.EffortNote{status("more detail")}, nil},
+		{"was not blocked", "a", "active", "pending", []waveobj.EffortNote{status("marked pending · later")}, nil},
+		{"now blocked", "a", "active", "blocked", []waveobj.EffortNote{status("marked blocked · which?")}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := []waveobj.EffortChunk{{Label: "other", Status: "active"}, {Label: c.label, Status: c.from, Notes: []waveobj.EffortNote{parked}}}
+			after := []waveobj.EffortChunk{{Label: "other", Status: "active"}, {Label: c.label, Status: c.to, Notes: append([]waveobj.EffortNote{parked}, c.added...)}}
+			if got := Unblocked(before, after); !slices.Equal(got, c.want) {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// a check-in raised at 6 of a baseline of 3
+func TestClearCheckIn(t *testing.T) {
+	cases := []struct {
+		name, state string
+		statuses    []string
+		want        bool
+	}{
+		{"under the threshold", waveobj.EffortAuto_CheckIn, []string{"done", "done", "done", "active", "pending"}, true},
+		{"nothing open", waveobj.EffortAuto_CheckIn, []string{"done", "done", "skipped", "deferred", "done", "done"}, true},
+		{"one pending", waveobj.EffortAuto_CheckIn, []string{"done", "done", "done", "done", "done", "pending"}, false},
+		{"one parked", waveobj.EffortAuto_CheckIn, []string{"done", "done", "done", "done", "done", "blocked"}, false},
+		{"not at a check-in", waveobj.EffortAuto_Paused, []string{"done"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := &waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: c.state, Baseline: 3, CheckInTs: 5}}
+			for i, s := range c.statuses {
+				e.Chunks = append(e.Chunks, waveobj.EffortChunk{Label: fmt.Sprint(i), Status: s})
+			}
+			line := ClearCheckIn(e, now)
+			if !c.want {
+				if line != "" || e.Autonomy.State != c.state || e.Autonomy.CheckInTs != 5 || len(e.Events) != 0 {
+					t.Fatalf("owed %q leaving %+v with events %+v, want nothing changed", line, e.Autonomy, e.Events)
+				}
+				return
+			}
+			want := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 3}
+			if line != "initiative: check-in: cleared" || !reflect.DeepEqual(*e.Autonomy, want) {
+				t.Fatalf("owed %q leaving %+v, want %+v", line, e.Autonomy, want)
+			}
+			if events := []waveobj.EffortEvent{{Ts: now, Kind: "checkin-answered", Text: "cleared"}}; !reflect.DeepEqual(e.Events, events) {
+				t.Fatalf("events %+v, want %+v", e.Events, events)
+			}
+			if again := ClearCheckIn(e, now); again != "" || len(e.Events) != 1 {
+				t.Fatalf("cleared twice: %q", again)
+			}
+		})
+	}
+	if got := ClearCheckIn(&waveobj.Effort{}, now); got != "" {
+		t.Fatalf("an ordinary initiative owed %q", got)
 	}
 }
 

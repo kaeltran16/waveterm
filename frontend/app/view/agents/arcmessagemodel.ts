@@ -633,8 +633,10 @@ const RUN_TONE: Record<string, InitiativeLineView["tone"]> = {
     done: "pass",
     failed: "warn",
 };
-// pkg/effortauto: "chunk due: <label>", "chunk unblocked: <label>"
+// pkg/effortauto: "chunk due: <label>", "chunk unblocked: <label>[ (the user answered: "<answer>")]"
 const CHUNK_EVENT = "chunk ";
+// the answer holds no double quote (agentmsg.Quotable), so a label's own quotes and parentheses stay in the label
+const CHUNK_ANSWER = /^(.*) \(the user answered: "([^"]*)"\)$/;
 
 function initiativeLine(body: string): InitiativeLineView {
     const run = RUN_LINE.exec(body);
@@ -655,9 +657,11 @@ function initiativeLine(body: string): InitiativeLineView {
         return { headline, tone: "plain" };
     }
     const what = body.slice(at + 2);
-    return head.startsWith(CHUNK_EVENT)
-        ? { headline, chunk: what, tone: "plain" }
-        : { headline, meta: what, tone: "plain" };
+    if (!head.startsWith(CHUNK_EVENT)) {
+        return { headline, meta: what, tone: "plain" };
+    }
+    const [, chunk, answer] = CHUNK_ANSWER.exec(what) ?? [];
+    return answer ? { headline, meta: answer, chunk, tone: "plain" } : { headline, chunk: what, tone: "plain" };
 }
 
 // several lines owed while the conductor worked arrive as one entry, one per line

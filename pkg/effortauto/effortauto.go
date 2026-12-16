@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
@@ -45,11 +46,15 @@ const (
 	LinePrefix = "initiative: "
 
 	defaultHarness = "claude"
+	// noteAuthorAgent is waveobj.EffortNote.Author of a note an agent wrote
+	noteAuthorAgent = "agent"
 	// the check-in is raised when the chunk total reaches this multiple of the baseline
 	checkInFactor = 2
 	// the check-in's answers, as the conductor's line and the initiative's event say them
 	checkInKeepGoing = "keep going"
 	checkInStop      = "stop"
+	// the check-in cleared by itself, said as its answer would be
+	checkInCleared = "cleared"
 
 	// the conductor's status is a card, not a report: these keep it short
 	standingMaxPoints = 3
@@ -394,11 +399,19 @@ func ApplyTo(e *waveobj.Effort, action string, f Facts) (string, error) {
 	return line, nil
 }
 
-// NoteChunks raises the check-in on an auto initiative whose chunk total reached twice its baseline, records it on
-// the initiative, and reports whether it did.
+// checkInHolds reports a plan that grew to twice its baseline and has work left: with no open chunk there is nothing to
+// ask about going on with. A parked chunk is open.
+func checkInHolds(e *waveobj.Effort) bool {
+	return len(e.Chunks) >= checkInFactor*e.Autonomy.Baseline && slices.ContainsFunc(e.Chunks, func(c waveobj.EffortChunk) bool {
+		return c.Status != "done" && c.Status != "skipped" && c.Status != "deferred"
+	})
+}
+
+// NoteChunks raises the check-in on an auto initiative whose plan grew to it (checkInHolds), records it on the
+// initiative, and reports whether it did.
 func NoteChunks(e *waveobj.Effort, now int64) bool {
 	a, total := e.Autonomy, len(e.Chunks)
-	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Baseline == 0 || total < checkInFactor*a.Baseline {
+	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Baseline == 0 || !checkInHolds(e) {
 		return false
 	}
 	a.State, a.CheckInTs = waveobj.EffortAuto_CheckIn, now
@@ -406,18 +419,48 @@ func NoteChunks(e *waveobj.Effort, now int64) bool {
 	return true
 }
 
-// Unblocked is the lines owed for each chunk that was blocked before and is not after.
+// ClearCheckIn takes an initiative whose check-in no longer holds back to auto, records it on the initiative, and
+// returns the line owed for it, "" when nothing cleared. The baseline stays, so a chunk added past it asks again.
+func ClearCheckIn(e *waveobj.Effort, now int64) string {
+	a := e.Autonomy
+	if a == nil || a.State != waveobj.EffortAuto_CheckIn || checkInHolds(e) {
+		return ""
+	}
+	a.State, a.CheckInTs = waveobj.EffortAuto_Auto, 0
+	jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInAnswered, "", checkInCleared, now)
+	return Line("check-in: " + checkInCleared)
+}
+
+// Unblocked is the lines owed for each chunk that was blocked before and is not after, each with the answer the user
+// gave as the change's note.
 func Unblocked(before, after []waveobj.EffortChunk) []string {
 	var lines []string
 	for _, c := range after {
 		if c.Status == "blocked" {
 			continue
 		}
-		if i := slices.IndexFunc(before, func(b waveobj.EffortChunk) bool { return b.Label == c.Label }); i >= 0 && before[i].Status == "blocked" {
-			lines = append(lines, Line("chunk unblocked: "+c.Label))
+		i := slices.IndexFunc(before, func(b waveobj.EffortChunk) bool { return b.Label == c.Label })
+		if i < 0 || before[i].Status != "blocked" {
+			continue
 		}
+		line := Line("chunk unblocked: " + c.Label)
+		if answer := agentmsg.Quotable(userReason(c, len(before[i].Notes))); answer != "" {
+			line += fmt.Sprintf(" (the user answered: \"%s\")", answer)
+		}
+		lines = append(lines, line)
 	}
 	return lines
+}
+
+// userReason is the note the user gave with c's change to its status, among its notes from the index from on. An
+// agent's reason is not the user's word.
+func userReason(c waveobj.EffortChunk, from int) string {
+	for i := len(c.Notes) - 1; i >= from; i-- {
+		if reason := jarvis.StatusReason(c.Notes[i].Text, c.Status); reason != "" && c.Notes[i].Author != noteAuthorAgent {
+			return reason
+		}
+	}
+	return ""
 }
 
 // DueWakes clears each chunk wake whose time has come and returns the lines owed for it; a chunk already done or
