@@ -8,10 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 func git(t *testing.T, dir string, args ...string) {
@@ -764,10 +768,82 @@ func TestGetChangesSubdir(t *testing.T) {
 
 func TestWorktreePath(t *testing.T) {
 	t.Parallel()
-	got := WorktreePath("/home/u/code/payments-api", "feat/new-agent")
-	want := filepath.ToSlash(filepath.Join("/home/u/code", "payments-api-worktrees", "feat-new-agent"))
-	if filepath.ToSlash(got) != want {
-		t.Fatalf("WorktreePath = %q, want %q", filepath.ToSlash(got), want)
+	code := t.TempDir()
+	repo := filepath.Join(code, "payments-api")
+	got := WorktreePath(repo, "feat/new-agent")
+
+	repoDir := filepath.Dir(got)
+	if parent := filepath.Dir(repoDir); parent != filepath.Join(testScratchRoot, "worktrees") {
+		t.Errorf("WorktreePath = %q, want it under %q", got, filepath.Join(testScratchRoot, "worktrees"))
+	}
+	if !regexp.MustCompile(`^payments-api-[0-9a-f]{8}$`).MatchString(filepath.Base(repoDir)) {
+		t.Errorf("repo folder %q, want payments-api-<8 hex>", filepath.Base(repoDir))
+	}
+	if leaf := filepath.Base(got); leaf != "feat-new-agent" {
+		t.Errorf("branch folder %q, want feat-new-agent", leaf)
+	}
+	if other := WorktreePath(filepath.Join(code, "fork", "payments-api"), "feat/new-agent"); other == got {
+		t.Errorf("two repos named payments-api share the worktree %q", got)
+	}
+	unclean := code + string(filepath.Separator) + "x" + string(filepath.Separator) + ".." +
+		string(filepath.Separator) + "payments-api" + string(filepath.Separator)
+	if again := WorktreePath(unclean, "feat/new-agent"); again != got {
+		t.Errorf("WorktreePath(%q) = %q, want %q", unclean, again, got)
+	}
+	// windows names one folder in either case
+	if runtime.GOOS == "windows" {
+		if upper := WorktreePath(strings.ToUpper(repo), "feat/new-agent"); !strings.EqualFold(upper, got) {
+			t.Errorf("the upper-cased repo path got %q, want %q", upper, got)
+		}
+	}
+}
+
+// not parallel: it swaps the scratch root, the data dir and the environment
+func TestWorktreePathStaysBesideTheRepo(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) (repo string)
+	}{
+		{"with no scratch root", func(t *testing.T) string {
+			t.Cleanup(wavebase.UseScratchRootForTest(""))
+			return filepath.Join(t.TempDir(), "payments-api")
+		}},
+		{"in a snapshot app, inside its scratch dir", func(t *testing.T) string {
+			old := wavebase.DataHome_VarCache
+			wavebase.DataHome_VarCache = filepath.Join(t.TempDir(), "snap", "data")
+			t.Cleanup(func() { wavebase.DataHome_VarCache = old })
+			t.Setenv(wavebase.ArcSnapshotVarName, "1")
+			return filepath.Join(wavebase.SnapshotScratchDir(), "payments-api")
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := c.setup(t)
+			want := filepath.Join(filepath.Dir(repo), "payments-api-worktrees", "feat-new-agent")
+			if got := WorktreePath(repo, "feat/new-agent"); got != want {
+				t.Errorf("WorktreePath = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestAWorktreeLeftBesideTheRepoIsStillUsed(t *testing.T) {
+	t.Parallel()
+	dir := repoWithChange(t)
+	ctx := context.Background()
+	sibling := filepath.Join(filepath.Dir(dir), filepath.Base(dir)+"-worktrees", "feat-old")
+	t.Cleanup(func() { os.RemoveAll(filepath.Dir(sibling)) })
+	git(t, dir, "worktree", "add", sibling, "-b", "feat/old")
+
+	wt, err := CreateWorktree(ctx, dir, "feat/old")
+	if err != nil || wt != sibling {
+		t.Fatalf("CreateWorktree = %q, %v, want the existing %q", wt, err, sibling)
+	}
+	if err := RemoveWorktree(ctx, dir, "feat/old"); err != nil {
+		t.Fatalf("RemoveWorktree: %v", err)
+	}
+	if _, err := os.Stat(sibling); !os.IsNotExist(err) {
+		t.Errorf("worktree dir still there (stat err %v)", err)
 	}
 }
 
@@ -781,7 +857,7 @@ func TestCreateWorktreeNewBranch(t *testing.T) {
 	if _, err := os.Stat(wt); err != nil {
 		t.Fatalf("worktree dir not created: %v", err)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(wt), "-worktrees/feat-new-agent") {
+	if !wavebase.PathInside(filepath.Join(testScratchRoot, "worktrees"), wt) {
 		t.Fatalf("unexpected worktree path: %s", wt)
 	}
 	// idempotent: a second call reuses the existing worktree dir

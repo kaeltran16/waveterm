@@ -13,7 +13,8 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-// TestMain gives the tests a real wstore in a throwaway data dir, and a claude start's folder trust a config of its own.
+// TestMain gives the tests a real wstore in a throwaway data dir, a claude start's folder trust a config of its own,
+// and worker worktrees a scratch root of their own.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "agentworker-test-*")
 	if err != nil {
@@ -27,6 +28,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	jarvis.UseClaudeConfigForTest(filepath.Join(dir, ".claude.json"))
+	wavebase.UseScratchRootForTest(filepath.Join(dir, "arc-work"))
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

@@ -10,11 +10,13 @@ package gitinfo
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 // a var only so the package's tests can widen it (TestMain); production never changes it
@@ -729,15 +732,43 @@ func flattenBranch(branch string) string {
 	return strings.ReplaceAll(branch, "/", "-")
 }
 
-// WorktreePath is the sibling-dir location for a worktree of branch off the repo at repoPath:
+// WorktreePath is where the worktree of branch off the repo at repoPath lives:
 //
-//	<parent>/<basename>-worktrees/<flattened-branch>
+//	<scratch root>/worktrees/<basename>-<path hash>/<flattened-branch>
+//
+// It is the sibling <parent>/<basename>-worktrees/<flattened-branch> instead when that folder already exists, when
+// there is no scratch root, and in a snapshot app, which may start processes only under its own scratch dir: a
+// scratch repo's sibling lies inside it, the scratch root does not.
 func WorktreePath(repoPath, branch string) string {
-	return filepath.Join(filepath.Dir(repoPath), filepath.Base(repoPath)+"-worktrees", flattenBranch(branch))
+	leaf := flattenBranch(branch)
+	sibling := filepath.Join(filepath.Dir(repoPath), filepath.Base(repoPath)+"-worktrees", leaf)
+	root := wavebase.ScratchDir(wavebase.ScratchWorktrees)
+	if root == "" || wavebase.IsSnapshot() {
+		return sibling
+	}
+	if _, err := os.Stat(sibling); err == nil {
+		return sibling
+	}
+	return filepath.Join(root, repoDirName(repoPath), leaf)
 }
 
-// CreateWorktree creates (or reuses) a git worktree for branch off repoPath's current HEAD, in a
-// sibling dir. If the worktree dir already exists it is reused; if the branch exists it is checked
+// repoDirName is the repo's folder under the scratch worktrees. The path hash keeps two repos with one basename
+// apart: CreateWorktree reuses an existing dir, so a shared one would hand a repo the other's tree.
+func repoDirName(repoPath string) string {
+	abs, err := filepath.Abs(repoPath)
+	if err != nil {
+		abs = filepath.Clean(repoPath)
+	}
+	key := abs
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	sum := sha256.Sum256([]byte(key))
+	return fmt.Sprintf("%s-%x", filepath.Base(abs), sum[:4])
+}
+
+// CreateWorktree creates (or reuses) a git worktree for branch off repoPath's current HEAD, at
+// WorktreePath. If the worktree dir already exists it is reused; if the branch exists it is checked
 // out, otherwise a new branch is created off HEAD. Returns the worktree path.
 func CreateWorktree(ctx context.Context, repoPath, branch string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
