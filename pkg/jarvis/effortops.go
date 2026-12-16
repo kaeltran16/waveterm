@@ -41,6 +41,8 @@ var effortEventKinds = map[string]bool{
 const (
 	EffortEvent_AutoPaused      = "auto-paused"
 	EffortEvent_AutoResumed     = "auto-resumed"
+	EffortEvent_AutoStopped     = "auto-stopped"     // a stop outside the check-in
+	EffortEvent_AutoContinued   = "auto-continued"   // text what to do next, "" when the user gave none
 	EffortEvent_CheckInRaised   = "checkin-raised"   // text "<baseline> <total>"
 	EffortEvent_CheckInAnswered = "checkin-answered" // text "keep going", "stop" or "cleared"
 	EffortEvent_WorkerStarted   = "worker-started"   // text "<tabId> <worker name>"
@@ -62,6 +64,7 @@ const workerEndReasonMax = 200
 
 var initiativeEventKinds = map[string]bool{
 	EffortEvent_AutoPaused: true, EffortEvent_AutoResumed: true, EffortEvent_CheckInRaised: true,
+	EffortEvent_AutoStopped: true, EffortEvent_AutoContinued: true,
 	EffortEvent_CheckInAnswered: true, EffortEvent_WorkerStarted: true, EffortEvent_WorkerEnded: true,
 	EffortEvent_WorkerAnswered: true,
 }

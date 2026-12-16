@@ -323,10 +323,11 @@ func TestClosingTheConductorsTab(t *testing.T) {
 		name        string
 		state       string
 		session     string
-		worker      bool // a worker of its own runs
-		run         bool // a run of the initiative is live
-		replaced    bool // the initiative names a newer conductor than the closing tab
-		noWorkspace bool // the closing tab is in no workspace
+		worker      bool   // a worker of its own runs
+		run         bool   // a run of the initiative is live
+		replaced    bool   // the initiative names a newer conductor than the closing tab
+		noWorkspace bool   // the closing tab is in no workspace
+		status      string // the initiative's own, "" for active
 		want        string
 	}{
 		{name: "idle", state: waveobj.EffortAuto_Auto, session: atPrompt, want: "runs-on"},
@@ -351,6 +352,10 @@ func TestClosingTheConductorsTab(t *testing.T) {
 		{name: "a stale tab of a replaced conductor", state: waveobj.EffortAuto_Auto, session: working, replaced: true, want: "none"},
 		// nothing could open a conductor again, so it does not run on
 		{name: "idle in an unknown workspace", state: waveobj.EffortAuto_Auto, session: atPrompt, noWorkspace: true, want: "pauses"},
+		{name: "idle, the initiative archived", state: waveobj.EffortAuto_Auto, session: atPrompt, status: "archived", want: "pauses"},
+		{name: "idle at the usage limit, the initiative marked done", state: waveobj.EffortAuto_Usage, session: atPrompt, status: "done", want: "pauses"},
+		{name: "idle after a stop, the initiative marked done", state: waveobj.EffortAuto_Stopped, session: atPrompt, status: "done", want: "pauses"},
+		{name: "done, the initiative marked done", state: waveobj.EffortAuto_Done, session: atPrompt, status: "done", want: "stays"},
 		{name: "done in an unknown workspace", state: waveobj.EffortAuto_Done, session: atPrompt, noWorkspace: true, want: "stays"},
 	}
 	for _, c := range cases {
@@ -390,6 +395,11 @@ func TestClosingTheConductorsTab(t *testing.T) {
 				ref = "tab:" + uuid.NewString()
 			}
 			s.edit(t, func(a *waveobj.EffortAutonomy) { a.State, a.Conductor = c.state, ref })
+			if c.status != "" {
+				if err := effortstore.Update(ctx, s.oid, func(e *waveobj.Effort) error { e.Status = c.status; return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			outcome, state, err := CloseOutcome(ctx, s.tabId)
 			if err != nil {

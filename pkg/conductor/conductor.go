@@ -201,9 +201,10 @@ func readClosing(ctx context.Context, tab *waveobj.Tab) (closing, error) {
 	return c, err
 }
 
-// outcome is what the close does to the initiative with record a. Live workers and runs do not change it: what they
-// report opens a new conductor.
-func (c closing) outcome(a *waveobj.EffortAutonomy) string {
+// outcome is what the close does to the initiative e. Live workers and runs do not change it: what they report opens a
+// new conductor.
+func (c closing) outcome(e *waveobj.Effort) string {
+	a := e.Autonomy
 	// a stale tab of a conductor already replaced is not the initiative's
 	if a == nil || a.Conductor != c.ref {
 		return CloseNone
@@ -213,8 +214,8 @@ func (c closing) outcome(a *waveobj.EffortAutonomy) string {
 		// no event opens a conductor then, so it could not run on
 		return ClosePauses
 	case waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped:
-		// nor without a workspace to open it in
-		if c.midTurn || c.workspaceId == "" {
+		// nor without a workspace to open it in, or once the user archived the initiative or marked it done (replaceable)
+		if c.midTurn || c.workspaceId == "" || e.Status != effortActive {
 			return ClosePauses
 		}
 		return CloseRunsOn
@@ -245,7 +246,7 @@ func CloseOutcome(ctx context.Context, tabId string) (outcome, state string, err
 	if err != nil {
 		return "", "", fmt.Errorf("loading initiative %s: %w", c.oid, err)
 	}
-	if outcome = c.outcome(e.Autonomy); outcome == CloseNone {
+	if outcome = c.outcome(e); outcome == CloseNone {
 		return CloseNone, "", nil
 	}
 	return outcome, e.Autonomy.State, nil
@@ -272,7 +273,7 @@ func tabClosed(ctx context.Context, tabId string) {
 		return
 	}
 	err = effortstore.Update(ctx, c.oid, func(e *waveobj.Effort) error {
-		outcome := c.outcome(e.Autonomy)
+		outcome := c.outcome(e)
 		if outcome == CloseNone {
 			return errUnchanged
 		}

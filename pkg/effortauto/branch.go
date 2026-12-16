@@ -32,8 +32,8 @@ func CreateBranch(ctx context.Context, projectPath, effortOID string) (branch, t
 	return "wave/" + key, tree, !found, nil
 }
 
-// RemoveBranch removes the initiative's tree and branch: the undo of a hand off that created them and could not be
-// saved.
+// RemoveBranch removes the initiative's tree and branch: the undo of a hand off or a Continue that created them and
+// could not be saved.
 func RemoveBranch(ctx context.Context, projectPath, effortOID string) error {
 	return orchestrate.RemoveRunWorktree(ctx, projectPath, orchestrate.InitiativeKey(effortOID))
 }
