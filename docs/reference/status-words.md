@@ -82,6 +82,12 @@ The stored status is the word.
 | done | finished | success | nobody |
 | skipped | left out of the plan, and of the count's total | muted | nobody |
 
+## An initiative
+
+An autonomous initiative's row reads its mode (`autonomyFace` in `autonomymodel.ts`), with two words of this list: one
+whose conductor's tab is closed reads **asleep**, and one whose start the CPU or memory gate refused reads **queued**, both
+muted. "waiting" is kept for what waits on you. The Conductor tab's badge reads the same function, so it says the same.
+
 ## Who needs you
 
 The words say what a thing does. Whether it waits on you is decided once, in the needs-you list:
