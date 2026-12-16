@@ -788,11 +788,23 @@ async function footerAssert(h, ctx) {
         }
     };
 
-    await step(1, "the board shows its arrows, Space, Enter and d", async () => {
-        await footerStore(h, `globalStore.set(cockpitZoomAtom, null); globalStore.set(model.surfaceAtom, "cockpit");
-            await until(() => document.querySelector("[data-cockpit-stop]") != null, ${FOOTER_LOAD_WAIT_MS});
+    await step(1, "the board names only the keys that act: no d on an Idle name, none on an empty board", async () => {
+        const cursorOn = (id) =>
+            footerStore(h, `globalStore.set(model.cursorIdAtom, ${id});
+                await until(() => document.querySelector('[data-cockpit-stop="' + ${id} + '"]') != null, ${FOOTER_LOAD_WAIT_MS});
+                toHost("[data-cockpit-surface]"); return true;`);
+        await footerStore(h, `globalStore.set(cockpitZoomAtom, null); globalStore.set(model.surfaceAtom, "cockpit"); return true;`);
+        // B works, so it has a tile; A idles, so it is a name on the Idle line
+        await cursorOn(B);
+        const tile = await footer(["←↑↓→ move", "space zoom", "⏎ open", "d dismiss"]);
+        await cursorOn(A);
+        const idle = await footer(["←↑↓→ move", "space zoom", "⏎ open"], /dismiss/);
+        await setRoster(h, []);
+        await footerStore(h, `await until(() => document.querySelector("[data-cockpit-stop]") == null, ${FOOTER_LOAD_WAIT_MS});
             toHost("[data-cockpit-surface]"); return true;`);
-        return [await footer(["←↑↓→ move", "space zoom", "⏎ open", "d dismiss"])];
+        const empty = await footer([], /^(←↑↓→|space|⏎|d) /);
+        await setRoster(h, [ctx.a, ctx.b]);
+        return [tile, idle, empty];
     });
 
     await step(2, "the zoom shows i, Esc, Space and ⇧Enter", async () => {

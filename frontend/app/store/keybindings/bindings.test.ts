@@ -2163,19 +2163,6 @@ describe("global bindings", () => {
             expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
         });
 
-        // Diff keeps its compare when left by a key, and nothing on Settings or Setup could clear it
-        it("a compare left on Diff does not hold Escape on Settings or Setup", () => {
-            globalStore.set(diffScopeAtom, {
-                cwd: "/repo",
-                origin: { kind: "project", name: "p" },
-                range: { kind: "compare", a: "main", b: "dev", from: { kind: "working" } },
-            } as any);
-            const b = build().find("surface:back-home");
-            expect(b.when!(at("settings"))).toBe(true);
-            expect(b.when!(at("setup"))).toBe(true);
-            expect(b.when!(at("jarvis"))).toBe(false);
-        });
-
         it("goes home when no jump brought the user here", () => {
             const { model, find } = build("jarvis");
             find("surface:back-home").run(ctx("jarvis"));

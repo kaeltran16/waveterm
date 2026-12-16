@@ -395,7 +395,7 @@ describe("keybinding conflict invariant", () => {
 
     it("global + list-nav (controller active on a plain surface) has no key conflicts", () => {
         const model = stubModel();
-        globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: [], cursorId: undefined, setCursor() {} });
+        globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: ["a"], cursorId: "a", setCursor() {} });
         expect(() => assertNoConflicts([...buildGlobalBindings(model), ...buildListNavBindings(model)])).not.toThrow();
         globalStore.set(listNavAtom, null);
     });
@@ -448,7 +448,7 @@ describe("keybinding conflict invariant", () => {
     // be inert in.
     it("global + list-nav + code tree keys (tree focused) do not conflict", () => {
         const model = stubModel();
-        globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: [], cursorId: undefined, setCursor() {} });
+        globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: ["a"], cursorId: "a", setCursor() {} });
         globalStore.set(codeTreeFocusedAtom, true);
         try {
             expect(() =>
@@ -472,7 +472,7 @@ describe("keybinding conflict invariant", () => {
 
     it("global + list-nav + jarvis-surface bindings do not conflict (the Subjects cursor published)", () => {
         const model = stubModel();
-        globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: [], cursorId: undefined, setCursor() {} });
+        globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: ["a"], cursorId: "a", setCursor() {} });
         globalStore.set(graphPeekOpenAtom, false);
         expect(() =>
             assertNoConflicts([...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildJarvisBindings()])

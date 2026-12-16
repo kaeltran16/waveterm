@@ -460,7 +460,15 @@ const zoomKey = () => `zoomed-${id}`;
 function board(acts = true): void {
     surface("cockpit");
     const act = () => acts;
-    set(cockpitBoardAtom, { move: act, resize: act, zoom: act, dismiss: act, open: act });
+    set(cockpitBoardAtom, {
+        hasStops: act,
+        canDismiss: act,
+        move: act,
+        resize: act,
+        zoom: act,
+        dismiss: act,
+        open: act,
+    });
 }
 
 // the rows a tab key presses, inside its host's container: the Agent surface's (its Terminal center too) or the zoom's
@@ -1482,7 +1490,15 @@ const ROWS: Row[] = [
         "Escape",
         "final-shots:close",
     ],
-    ["compare left set on Hub: Escape stays put", () => (compare(), hub()), "Escape", "page"],
+    ["compare left set on Hub: Escape goes back", () => (compare(), hub()), "Escape", "surface:back-home"],
+    ...(["sessions", "usage", "code", "boards", "setup", "settings"] as SurfaceKey[]).map(
+        (s): Row => [
+            `compare left set on ${s}: Escape goes back`,
+            () => (compare(), surface(s)),
+            "Escape",
+            "surface:back-home",
+        ]
+    ),
     ["a ModalShell over a board owning Escape keeps it", () => (boardOwnsEscape(), modalShell()), "Escape", "page"],
     [
         "a board owning Escape with nothing registered to clear: Escape stays put",

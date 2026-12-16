@@ -1,13 +1,14 @@
 // Agent review scenario `agent-keys` (F2, F7, F11, F12, F14 `d`): the focus keys walk the tree in its rendered
 // order, booting and parked agents and terminals included; a Cockpit visit does not reorder the tree; a double
 // Ctrl+C on a plain terminal opens no close confirm; a terminal has no `d` chip; Ctrl+5 then Esc returns to the
-// agent at the same scroll. The roster is a fixture: a pinned
+// agent at the same scroll; with a compare on in Diff, `g c` then Esc returns to it. The roster is a fixture: a pinned
 // agent backed by a real tab with no controller (so its terminal mounts and nothing runs), an agent idle past the
 // grace window and a booting one, plus one real plain terminal tab. Keys are dispatched as keydown events from page
 // JS: CDP Input.dispatchKeyEvent often never reaches the WebView.
 
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -147,6 +148,60 @@ const leaveAndReturn = (h) =>
     );
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// a throwaway repository with one commit on main, enough for Diff to hold a compare
+function makeRepo(dir) {
+    const git = (...args) =>
+        execFileSync("git", ["-C", dir, "-c", "user.name=verify", "-c", "user.email=verify@example.invalid", ...args]);
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.txt"), "one\n");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "one");
+}
+
+// a compare turned on in Diff, left by `g c`, then Escape twice: where each press lands and whether the compare holds
+const compareTrip = (h, dir) =>
+    agentPage(
+        h,
+        `const model = agentsModel();
+        const C = await mod("app/view/agents/comparestore.ts");
+        const { projectDiffScope } = await mod("app/view/agents/agentdiffnav.ts");
+        window.__keysDiffScope = globalStore.get(model.diffScopeAtom);
+        globalStore.set(model.diffScopeAtom, projectDiffScope("keys-compare", ${JSON.stringify(dir)}));
+        globalStore.set(model.surfaceAtom, "files");
+        const chip = () => document.querySelector('[data-range-chip="compare"]');
+        await until(() => chip() != null && !chip().disabled, 10000);
+        await C.enterCompare(${JSON.stringify(dir)}, "main");
+        await until(() => chip()?.getAttribute("aria-pressed") === "true", 10000);
+        const press = async (init, to) => {
+            document.activeElement?.blur?.();
+            document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+            if (to != null) await until(to, 3000);
+            await nap(250);
+        };
+        const at = () => ({ surface: globalStore.get(model.surfaceAtom), compare: globalStore.get(C.compareOnAtom) });
+        const start = at();
+        const esc = { key: "Escape", code: "Escape" };
+        await press({ key: "g", code: "KeyG" });
+        await press({ key: "c", code: "KeyC" }, () => globalStore.get(model.surfaceAtom) === "jarvis");
+        const left = at();
+        await press(esc, () => globalStore.get(model.surfaceAtom) === "files");
+        const back = { ...at(), pressed: chip()?.getAttribute("aria-pressed") };
+        await press(esc, () => !globalStore.get(C.compareOnAtom));
+        return { start, left, back, exited: at() };`
+    );
+
+const restoreDiffScope = (h) =>
+    agentPage(
+        h,
+        `const C = await mod("app/view/agents/comparestore.ts");
+        C.leaveCompare();
+        if ("__keysDiffScope" in window) {
+            globalStore.set(agentsModel().diffScopeAtom, window.__keysDiffScope);
+            delete window.__keysDiffScope;
+        }
+        return true;`
+    );
 
 // ] then [ from outside any field, dispatched on `on` (the page's body when null): the surface after each
 const pressBrackets = (h, on) =>
@@ -425,6 +480,20 @@ export default function (_kit) {
                         trip.after.top === trip.before.top,
                     JSON.stringify(trip)
                 );
+
+                // 9. a compare left on in Diff holds Escape nowhere else
+                makeRepo(ctx.dir);
+                ctx.comparing = true;
+                const cmp = await compareTrip(h, ctx.dir);
+                await h.shot(SHOT(9, "compare-escape"));
+                rec(
+                    "9. with a compare on in Diff, g c then Esc lands back on Diff with it still on; a second Esc exits it",
+                    same(cmp.start, { surface: "files", compare: true }) &&
+                        same(cmp.left, { surface: "jarvis", compare: true }) &&
+                        same(cmp.back, { surface: "files", compare: true, pressed: "true" }) &&
+                        same(cmp.exited, { surface: "files", compare: false }),
+                    JSON.stringify(cmp)
+                );
                 return steps;
             },
             async teardown(h, ctx) {
@@ -437,6 +506,13 @@ export default function (_kit) {
                     await cancelModals(h);
                 } catch (e) {
                     console.error(`${NAME}: closing modals failed: ${e?.message ?? e}`);
+                }
+                if (ctx.comparing) {
+                    try {
+                        await restoreDiffScope(h);
+                    } catch (e) {
+                        console.error(`${NAME}: restoring Diff's scope failed: ${e?.message ?? e}`);
+                    }
                 }
                 await restoreRoster(h);
                 await closeTabs(h, ctx);

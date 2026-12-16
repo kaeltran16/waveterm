@@ -35,7 +35,7 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
 - **Leader (`g`, "go").** Press `g` outside a field, then a letter, to go to a surface. `Ctrl`+`G` opens the leader
   from inside a field or the terminal. The which-key bar at the bottom lists only the next keys that work here.
 - **Footer.** The bar at the bottom names the keys that act where you are: a chip shows only while its key would fire,
-  and the last chips drop off a narrow window.
+  and the last chips drop off a narrow window. A list with no rows has no `j` / `k` / `↑` / `↓`: they pass to the page.
 - **Cheat sheet.** `?` outside a field opens a searchable list of every registered binding, by layer. While typing,
   open it from Search (`Ctrl`+`P`) → Commands → "Keyboard shortcuts".
 
@@ -49,7 +49,7 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
 | `Ctrl`+`Shift`+`N` | Launch a Pi tab in the focused agent's folder, else the first project's; with neither, the New agent window opens |
 | `Ctrl`+`G` | Open the `g` leader from inside a field or the terminal |
 | `?` | Keyboard shortcuts (the cheat sheet) |
-| `Esc` | On Hub, Sessions, Diff, Usage, Code, Boards, Setup and Settings, with nothing there owning `Esc`: back to the surface you came from, else to the Cockpit. A switch by `Ctrl`+number, `g` or the rail remembers the surface left; jumps opened from there walk back one at a time first |
+| `Esc` | On Hub, Sessions, Diff, Usage, Code, Boards, Setup and Settings, with nothing there owning `Esc`: back to the surface you came from, else to the Cockpit. A switch by `Ctrl`+number, `g` or the rail remembers the surface left; jumps opened from there walk back one at a time first. A compare left on in Diff holds `Esc` on Diff only, and stays on until you leave it there |
 | `Esc` | With a dropdown menu open: close it |
 
 Setup and Settings have no `Ctrl`+number: the positions follow `SURFACE_ORDER`
@@ -212,7 +212,9 @@ review fills it and `↓` / `↑` stand down there; `d`, `f` and `F11` do not do
 
 ## Cockpit
 
-The board's keys work wherever focus sits outside a field; no click on the board is needed.
+The board's keys work wherever focus sits outside a field; no click on the board is needed. `d` acts only on a
+session's tile, not on an Idle name, and on an empty board none of these keys act; a key that does not act passes to
+the page.
 
 | Keys | Action |
 |---|---|

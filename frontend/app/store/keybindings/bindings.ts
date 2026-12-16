@@ -250,10 +250,6 @@ const ESC_HOME_SURFACES = new Set<SurfaceKey>([
     "settings",
 ]);
 
-// surfaces whose Escape a compare does not hold: Diff, where files:exit-compare takes it, and Setup and Settings,
-// which must lead back to the surface the user came from even with a compare left on
-const ESC_PAST_COMPARE = new Set<SurfaceKey>(["files", "setup", "settings"]);
-
 // Escape on a deep surface navigates (back, else home) only when nothing on screen owns it. A surface's own Escape
 // (Diff's compare and filters, a board's selection, Usage's Back step) and Hub's plan menu win by layer; these are
 // the owners that handle Escape themselves, outside the registry, which no layer order can see.
@@ -271,12 +267,10 @@ const escapeNavigates = (ctx: KeyContext): boolean =>
     !(ctx.surface === "jarvis" && globalStore.get(graphPeekOpenAtom)) &&
     !globalStore.get(autonomyPanelOpenAtom) &&
     // and the pet's peek, for the same reason again — it is global chrome, so it can be open
-    // on ANY of these surfaces, not just Jarvis
-    !globalStore.get(petPeekOpenAtom) &&
-    // on Diff, files:exit-compare takes Escape by layer; a compare left on after leaving Diff has always held
-    // Escape on the other deep surfaces too, which this keeps. The DAG modal is not here: over Hub it counts as a
-    // modal (deriveKeyContext), and only Hub mounts it, so its state left set elsewhere owns nothing
-    !(!ESC_PAST_COMPARE.has(ctx.surface) && globalStore.get(compareOnAtom));
+    // on ANY of these surfaces, not just Jarvis.
+    // The DAG modal is not here: over Hub it counts as a modal (deriveKeyContext), and only Hub mounts it, so its
+    // state left set elsewhere owns nothing
+    !globalStore.get(petPeekOpenAtom);
 
 // Usage's By work Back step while Usage shows, else null. The three atoms are all read whatever they
 // hold, so the PREDICATE_ATOMS completeness sweep sees each of them.
@@ -919,6 +913,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         return c != null && c.surface === ctx.surface && onLeftSide(model, ctx);
     };
     const rowPeek = () => globalStore.get(listNavAtom)?.peekTarget?.() ?? null;
+    const canMove = (ctx: KeyContext) => active(ctx) && globalStore.get(listNavAtom)!.navigableIds.length > 0;
     const move = (delta: number) => {
         const c = globalStore.get(listNavAtom);
         if (c == null) {
@@ -945,7 +940,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "j",
             group: "Navigation",
             label: "Next item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(1),
         },
@@ -955,7 +950,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "k",
             group: "Navigation",
             label: "Previous item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(-1),
         },
@@ -965,7 +960,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "ArrowDown",
             group: "Navigation",
             label: "Next item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(1),
         },
@@ -975,7 +970,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "ArrowUp",
             group: "Navigation",
             label: "Previous item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(-1),
         },
@@ -1144,15 +1139,26 @@ export function buildCockpitBindings(): Binding[] {
             !ctx.modalOpen &&
             (globalStore.get(cockpitZoomAtom) != null) === zoomed;
     // posture keys, pressed while looking at the board, so none is a palette row
-    const key = (id: string, keys: string, label: string, act: (b: CockpitBoardNav) => boolean): Binding => ({
+    const key = (
+        id: string,
+        keys: string,
+        label: string,
+        act: (b: CockpitBoardNav) => boolean,
+        can: (b: CockpitBoardNav) => boolean = (b) => b.hasStops()
+    ): Binding => ({
         id,
         layer: "surface",
         keys,
         group: "Cockpit",
         label,
-        when: on(false),
+        // a key with nothing to act on passes to the page, and the footer does not name it
+        when: (ctx) => {
+            // read whatever the ctx, so the PREDICATE_ATOMS completeness sweep sees it
+            const board = globalStore.get(cockpitBoardAtom);
+            return on(false)(ctx) && board != null && can(board);
+        },
         paletteHidden: true,
-        // a key the board cannot act on passes to the page
+        // run() still declines what when() lets through: a drag, or Alt+arrows with no size to take
         run: () => {
             const board = globalStore.get(cockpitBoardAtom);
             return board != null && act(board);
@@ -1185,7 +1191,13 @@ export function buildCockpitBindings(): Binding[] {
             key(`cockpit:resize-${dir}`, `Alt:${arrow}`, resize, (b) => b.resize(arrow)),
         ]),
         key("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in", (b) => b.zoom()),
-        key("cockpit:dismiss", "d", "Dismiss the session to the Idle line", (b) => b.dismiss()),
+        key(
+            "cockpit:dismiss",
+            "d",
+            "Dismiss the session to the Idle line",
+            (b) => b.dismiss(),
+            (b) => b.canDismiss()
+        ),
         key("cockpit:open", "Enter", "Open the session on the Agent surface", (b) => b.open()),
         {
             id: "cockpit:zoom-space",

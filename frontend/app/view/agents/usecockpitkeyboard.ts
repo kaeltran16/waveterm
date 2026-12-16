@@ -35,8 +35,11 @@ export type CockpitKeyDeps = {
     resize: (agentId: string, direction: Direction) => void;
 };
 
-// each returns whether it acted: false leaves the key to the page
 export interface CockpitBoardNav {
+    // the keys' when() reads these two: a tile or an Idle name to act on, and the cursor on a tile
+    hasStops(): boolean;
+    canDismiss(): boolean;
+    // each returns whether it acted: false leaves the key to the page
     move(key: ArrowKey): boolean;
     resize(key: ArrowKey): boolean;
     zoom(): boolean;
@@ -48,11 +51,14 @@ export const cockpitBoardAtom = atom<CockpitBoardNav | null>(null) as PrimitiveA
 
 const onGrid = (d: CockpitKeyDeps): boolean => d.cursorId != null && d.path.grid.includes(d.cursorId);
 const onIdle = (d: CockpitKeyDeps): boolean => d.cursorId != null && d.path.idle.includes(d.cursorId);
+const anyStop = (d: CockpitKeyDeps): boolean => d.path.grid.length > 0 || d.path.idle.length > 0;
 
 export function cockpitBoardNav(deps: () => CockpitKeyDeps): CockpitBoardNav {
     // read at press time: a drag starts and ends without the surface re-rendering
     const live = (): CockpitKeyDeps | null => (globalStore.get(cockpitDragAtom) != null ? null : deps());
     return {
+        hasStops: () => anyStop(deps()),
+        canDismiss: () => onGrid(deps()),
         move(key) {
             const d = live();
             if (d == null) {
@@ -107,9 +113,12 @@ export function cockpitBoardNav(deps: () => CockpitKeyDeps): CockpitBoardNav {
 export function useCockpitBoard(deps: CockpitKeyDeps): void {
     const ref = useRef(deps);
     ref.current = deps;
+    // the footer re-reads the keys' when() only when the atom changes, so a new controller goes out with each new answer
+    const stops = anyStop(deps);
+    const tile = onGrid(deps);
     useEffect(() => {
         const nav = cockpitBoardNav(() => ref.current);
         globalStore.set(cockpitBoardAtom, nav);
         return () => globalStore.set(cockpitBoardAtom, (prev) => (prev === nav ? null : prev));
-    }, []);
+    }, [stops, tile]);
 }

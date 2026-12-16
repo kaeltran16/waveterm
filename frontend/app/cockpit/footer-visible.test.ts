@@ -35,6 +35,7 @@ import { memoryProjectsAtom, memorySelectedAtom } from "@/app/view/agents/memory
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
+import { cockpitBoardAtom, cockpitBoardNav, type CockpitKeyDeps } from "@/app/view/agents/usecockpitkeyboard";
 import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
 import {
     closeWorkspaceTab,
@@ -530,6 +531,7 @@ describe("chips per surface and state", () => {
         globalStore.set(cockpitZoomAtom, null);
         globalStore.set(transcriptNavAtom, null);
         globalStore.set(listNavAtom, null);
+        globalStore.set(cockpitBoardAtom, null);
         globalStore.set(shellTaskPeekAtom, null);
         globalStore.set(codeTreeFocusedAtom, false);
         globalStore.set(codeIndexAtom, null);
@@ -656,10 +658,19 @@ describe("chips per surface and state", () => {
         );
     });
 
-    it("the board shows its arrows, Space, Enter and d", () => {
-        expect(chips("cockpit")).toEqual(
-            expect.arrayContaining(["←↑↓→ move", "space zoom", "⏎ open", "d dismiss"])
+    it.each<[string, string | undefined, string[], string[], string[]]>([
+        ["a tile", "t1", ["t1"], ["i1"], ["←↑↓→ move", "space zoom", "⏎ open", "d dismiss"]],
+        ["an Idle name", "i1", ["t1"], ["i1"], ["←↑↓→ move", "space zoom", "⏎ open"]],
+        ["an Idle name, with no tile", "i1", [], ["i1"], ["←↑↓→ move", "space zoom", "⏎ open"]],
+        ["nothing, the board empty", undefined, [], [], []],
+    ])("the board with the cursor on %s names only the keys that act", (_, cursorId, grid, idle, want) => {
+        // the keys' when() reads only the path and the cursor, not the actions
+        const deps = { path: { grid, idle, layout: {} }, cursorId } as unknown as CockpitKeyDeps;
+        globalStore.set(
+            cockpitBoardAtom,
+            cockpitBoardNav(() => deps)
         );
+        expect(chips("cockpit").filter((c) => /^(←↑↓→|space|⏎|d) /.test(c))).toEqual(want);
     });
 
     it("Hub shows its row keys, w only on a row with Work on", () => {
@@ -676,6 +687,8 @@ describe("chips per surface and state", () => {
         list("usage", { activate: undefined });
         expect(chips("usage")).toContain("↑↓ move");
         expect(chips("usage")).not.toContain("⏎ open");
+        list("usage", { navigableIds: [], cursorId: undefined });
+        expect(chips("usage")).not.toContain("↑↓ move");
         expect(chips("settings")).toContain("/ search");
     });
 

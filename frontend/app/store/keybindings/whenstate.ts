@@ -48,6 +48,7 @@ import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
 import { transcriptNavAtom, transcriptPagerAtom } from "@/app/view/agents/transcriptcursorstore";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
+import { cockpitBoardAtom } from "@/app/view/agents/usecockpitkeyboard";
 import { HUB_PANE } from "@/app/view/agents/workspacemodel";
 import { keyboardSideAtom, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
@@ -65,7 +66,7 @@ export const whenVersionAtom = atom(0) as PrimitiveAtom<number>;
 // shared helper (e.g. onStage, inCompare, inTree) — audited against every `globalStore.get(...)` call
 // site in that file and cross-checked by the completeness test described above.
 export const PREDICATE_ATOMS: Atom<unknown>[] = [
-    compareOnAtom, // buildFilesBindings: on/inCompare/inHistory/filtering, and escapeNavigates off Diff
+    compareOnAtom, // buildFilesBindings: inCompare/inHistory/filtering
     historyFiltersAtom, // buildFilesBindings: filtering
     graphPeekOpenAtom, // onStage (Hub and its pane keys), escapeNavigates
     chunkMoveAtom, // buildJarvisBindings: jarvis:chunk-up / jarvis:chunk-down
@@ -74,7 +75,8 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     petPeekOpenAtom, // escapeNavigates
     escapeMenusOpenAtom, // overlay:escape-menu, and the overlay Escapes and pane keys that stand down for it
     codeTreeFocusedAtom, // buildCodeBindings: inTree
-    listNavAtom, // buildListNavBindings: active
+    listNavAtom, // buildListNavBindings: active, and canMove for a list with rows
+    cockpitBoardAtom, // buildCockpitBindings: the board's keys act only with a stop, d only on a tile
     renamingRowAtom, // buildAgentBindings: subagent:back, shelltask:back
     focusSubagentAtom, // buildAgentBindings: subagent:back, agent:graph-lanes, agent:brainstorm-back
     shellTaskPeekAtom, // buildAgentBindings: shelltask:back, agent:graph-lanes, agent:brainstorm-back
