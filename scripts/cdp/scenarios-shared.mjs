@@ -1378,6 +1378,58 @@ export const releaseRpc = (h, command) =>
         delete window.__heldRpc?.[${JSON.stringify(command)}];
     `);
 
+// Answers every EffortMutateCommand in the page until releaseRpc: the chunk status changes land on the cached effort as
+// wavesrv writes them (pkg/jarvis/effortops.go), and takeMutates reads the ops sent since. A seeded fixture effort has
+// no object in wavesrv for a real write to find.
+export const recordMutates = (h) =>
+    lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        (window.__heldRpc ??= {}).EffortMutateCommand ??= RpcApi.EffortMutateCommand;
+        window.__effortMutates = [];
+        RpcApi.EffortMutateCommand = async (_client, data) => {
+            window.__effortMutates.push(...data.ops);
+            const cur = globalStore.get(effortDetailAtom).get("effort:" + data.effortoid);
+            const ts = Date.now();
+            const chunks = cur.chunks.map((c) => data.ops.filter((o) => o.op === "setChunkStatus" && o.chunk === c.label).reduce((at, o) => ({
+                ...at,
+                status: o.status,
+                updatedts: ts,
+                notes: [...(at.notes ?? []), { ts, text: "marked " + o.status + (o.note ? " · " + o.note : ""), author: "you" }],
+            }), c));
+            return { effort: { ...cur, chunks, updatedts: ts } };
+        };
+    `);
+export const takeMutates = (h) => h.ev(`(window.__effortMutates ?? []).splice(0)`);
+
+// A parked card's answer field, in the page: what it shows, typing in it, a key pressed in it. needs is the element
+// that says what the chunk was parked for.
+export const REPLY_LIB = `
+    const replyOf = (card) => card?.querySelector("[data-reply-field]") ?? null;
+    const readReply = (card, needs) => {
+        const el = replyOf(card);
+        const box = card?.getBoundingClientRect();
+        return {
+            open: el != null,
+            focused: el != null && document.activeElement === el,
+            text: el?.value ?? null,
+            needs: flat(needs),
+            needsAbove: el != null && needs != null && needs.getBoundingClientRect().bottom <= el.getBoundingClientRect().top,
+            inside: el != null && [...card.querySelectorAll("*")].every((x) => x.getBoundingClientRect().right <= box.right + 1),
+            send: flat(card?.querySelector("[data-reply-send]")),
+            error: flat(card?.querySelector("[data-chunk-unblock-error]")),
+        };
+    };
+    const typeReply = (card, text) => {
+        const el = replyOf(card);
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, text);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const pressReply = (card, key, shiftKey = false) =>
+        replyOf(card).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, code: key, shiftKey }));
+`;
+
 // The Skeleton placeholders under a root (Skeleton draws animate-pulse on bg-edge-strong), each with its size and
 // corner, and a step on the one at index i against what its class names: height or min-height in px, the width as a
 // share of its parent, the radius.

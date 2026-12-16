@@ -4,6 +4,7 @@
 // The Initiative tab's overview: where the whole initiative stands, what waits on you, and the runs and agents working
 // each chunk (initiativeoverviewmodel.ts decides it all). Every pick lands on its run's or agent's own row.
 
+import { pushToast } from "@/app/cockpit/notificationstore";
 import { DrawCheck } from "@/app/element/drawcheck";
 import { useChangeFlash } from "@/app/element/motionhooks";
 import {
@@ -16,6 +17,8 @@ import {
 } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import * as WOS from "@/app/store/wos";
+import { UnblockField, useUnblock } from "@/app/view/jarvis/chunkunblock";
+import type { UnblockUndo } from "@/app/view/jarvis/chunkunblockstore";
 import { openTarget } from "@/app/view/jarvis/openref";
 import { ChunkSegments } from "@/app/view/jarvis/peek/chunksegments";
 import { cn, fireAndForget } from "@/util/util";
@@ -443,17 +446,7 @@ export function WaitCardView({
                 </WaitFrame>
             );
         case "parked":
-            return (
-                <WaitFrame
-                    kind={card.kind}
-                    title="Parked"
-                    sub={chunkAt(card.n, card.chunk)}
-                    time={card.since ? `since ${eventTime(card.since, now)}` : ""}
-                    text={card.text}
-                >
-                    <CardLink onClick={() => onNotes(card.n)}>Open its notes</CardLink>
-                </WaitFrame>
-            );
+            return <ParkedCard effort={effort} card={card} now={now} onNotes={onNotes} />;
         case "checkin":
             return (
                 <WaitFrame
@@ -495,6 +488,55 @@ export function WaitCardView({
                 </WaitFrame>
             );
     }
+}
+
+// Hub alone draws the Brief's toast, so here an unblock's Undo is on the app's
+const APP_UNDO: UnblockUndo = {
+    notify: (text, undo) =>
+        pushToast({
+            title: text,
+            message: "The conductor picks it up again.",
+            level: "info",
+            action: undo != null ? { label: "Undo", run: undo } : undefined,
+        }),
+    error: (text) => pushToast({ title: "Couldn't undo the unblock", message: text, level: "error" }),
+};
+
+function ParkedCard({
+    effort,
+    card,
+    now,
+    onNotes,
+}: {
+    effort: Effort;
+    card: Extract<WaitCard, { kind: "parked" }>;
+    now: number;
+    onNotes: (n: number) => void;
+}) {
+    const unblock = useUnblock(effort.oid, card.chunk);
+    // an ordinary initiative has no conductor to take an answer: its blocked chunk stays read-only here
+    const conducted = effort.autonomy != null;
+    return (
+        <WaitFrame
+            kind={card.kind}
+            title="Parked"
+            sub={chunkAt(card.n, card.chunk)}
+            time={card.since ? `since ${eventTime(card.since, now)}` : ""}
+            text={card.text}
+        >
+            <div className="flex items-center gap-3">
+                {unblock.open || !conducted ? null : (
+                    <CardButton act="unblock" primary onClick={unblock.start}>
+                        Unblock
+                    </CardButton>
+                )}
+                <div className="flex">
+                    <CardLink onClick={() => onNotes(card.n)}>Open its notes</CardLink>
+                </div>
+            </div>
+            {conducted ? <UnblockField effort={effort} label={card.chunk} undo={APP_UNDO} /> : null}
+        </WaitFrame>
+    );
 }
 
 export function ReportCard({

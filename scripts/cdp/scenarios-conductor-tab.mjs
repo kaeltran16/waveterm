@@ -6,11 +6,11 @@
 // a fixture oid fails, and a failed refetch keeps the cached entry). The seen mark is set 100 minutes back, so two
 // landings, the live run's start, the call with its why and the answered ask are fresh; teardown puts it back.
 //
-// Steps: main, waits, stale, none, open-work, chunk-link, hub, zoom, paused, other-day, checkin, done, strip.
+// Steps: main, waits, stale, none, open-work, chunk-link, unblock (its writes answered in the page), hub, zoom, paused, other-day, checkin, done, strip.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, pinDefaultView, restoreDefaultView, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
-import { dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
+import { dayTime, failRpc, recordMutates, releaseRpc, REPLY_LIB, takeMutates, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const NAME = "conductor-tab";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -31,6 +31,9 @@ const LIVE_TITLE = "Pause gate on run and worker starts";
 const LANDED_TITLES = ["Conductor session per initiative", "Autonomy states on the effort", "Pause and resume commands"];
 const WORKER_CHUNK = "Read the lane merge flake logs";
 const PARKED_CHUNK = "Run the tests no check has run yet";
+const PARKED_FOR = "Needs a person: the tests poll the live collector, which the kickoff rules out.";
+const ANSWER = "Run them against the recorded collector.";
+const REFUSED = "the store is busy";
 const ASK_CHUNK = "Lane merge flake";
 const BRANCH = "arc/conductor-mode";
 const OLD_WORKER = "c0d0b102-old-worker";
@@ -98,7 +101,7 @@ function mainChunks(f, now) {
             notes: [note(now - 7 * MIN, `Put the flake logs to a worker. Why: ${WHY}`)],
         }),
         chunk(PARKED_CHUNK, "blocked", {
-            notes: [note(parkedAt(now), "marked blocked · Needs a person: the tests poll the live collector, which the kickoff rules out.")],
+            notes: [note(parkedAt(now), `marked blocked · ${PARKED_FOR}`)],
         }),
         // a note before the seen mark: its row opens, and the feed has no call for it
         chunk(ASK_CHUNK, "pending", { notes: [note(now - 110 * MIN, "Put the flake to a worker before its run.")] }),
@@ -564,6 +567,79 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                 return [ok, { fromFeed, feedWs, fromCard, cardWs }];
             });
 
+            await step("unblock: the parked card's Unblock opens an answer field under what the chunk needs; a refused send says why and keeps the text, here and on the Initiative tab's card; the next one writes it as the note, the card leaves, and the toast's Undo parks the chunk again for the same reason", async () => {
+                const lib = `${REPLY_LIB} const card = () => document.querySelector('${AGENT_PANE} [data-overview-card="parked"]');
+                    const needs = () => [...(card()?.querySelectorAll("div") ?? [])].find((el) => el.childElementCount === 0 && flat(el).includes(${JSON.stringify(PARKED_FOR)}));
+                    const look = () => readReply(card(), needs());`;
+                await waitRead(h, `(o) => o.body?.cards.length === 1`);
+                await failRpc(h, "EffortMutateCommand", REFUSED);
+                const opened = await agentPage(
+                    h,
+                    `${lib} card().querySelector('[data-overview-card-act="unblock"]').click();
+                    await until(() => look().focused, ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return { ...look(), notes: card().querySelector("[data-overview-card-link]") != null };`
+                );
+                await h.shot(SHOT(11, "unblock-open"));
+                const refused = await agentPage(
+                    h,
+                    `${lib} typeReply(card(), ${JSON.stringify(ANSWER)}); await nap(50); pressReply(card(), "Enter");
+                    await until(() => look().error !== "", ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return look();`
+                );
+                await h.shot(SHOT(11, "unblock-refused"));
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.activateWorkspaceTab(${JSON.stringify(COND)}, ${JSON.stringify(initiativeKey)});
+                    return true;`
+                );
+                const initiative = await agentPage(
+                    h,
+                    `${lib} await until(() => document.querySelector("${AGENT_PANE} [data-workspace-initiative]") != null && look().open, ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    return look();`
+                );
+                await h.shot(SHOT(11, "unblock-initiative"));
+                await showCond(h, f);
+                await recordMutates(h);
+                const left = await agentPage(
+                    h,
+                    `${lib} await until(() => document.querySelector("${AGENT_PANE} [data-conductor-tab]") != null && look().open, ${WAIT_MS});
+                    card().querySelector("[data-reply-send]").click();
+                    return until(() => card() == null, ${WAIT_MS});`
+                );
+                const sent = await takeMutates(h);
+                await h.shot(SHOT(11, "unblock-sent"));
+                const back = await agentPage(
+                    h,
+                    `${lib} const undo = () => [...document.querySelectorAll("[data-notification-toast-action]")].find((b) => flat(b) === "Undo");
+                    await until(() => undo() != null, ${WAIT_MS});
+                    undo()?.click();
+                    return until(() => card() != null && !look().open, ${WAIT_MS});`
+                );
+                const undone = await takeMutates(h);
+                await releaseRpc(h, "EffortMutateCommand");
+                await seedDetail(h, main(f, now));
+                const op = (status, note) => [{ op: "setChunkStatus", chunk: PARKED_CHUNK, status, note }];
+                const kept = (r) => r.text === ANSWER && r.error === REFUSED && r.needsAbove && r.inside;
+                const ok =
+                    opened.focused &&
+                    opened.needsAbove &&
+                    opened.inside &&
+                    opened.notes &&
+                    opened.send === "Unblock" &&
+                    kept(refused) &&
+                    refused.focused &&
+                    kept(initiative) &&
+                    left &&
+                    JSON.stringify(sent) === JSON.stringify(op("pending", ANSWER)) &&
+                    back &&
+                    JSON.stringify(undone) === JSON.stringify(op("blocked", PARKED_FOR));
+                return [ok, { opened, refused, initiative, left, sent, back, undone }];
+            });
+
             await step("hub: Open in Hub, and 'N more in Hub' with more than 12 fresh entries, open the initiative in Hub", async () => {
                 await waitRead(h, `(o) => o.body != null`);
                 await click(h, `${AGENT_PANE} [data-conductor-hub]`);
@@ -785,6 +861,7 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                 );
                 await step("clear start errors", () => clearStartErrors(h, f));
             }
+            await step("release the effort writes", () => releaseRpc(h, "EffortMutateCommand"));
             await step("focus the user's agent", () => focusAgent(h, FOCUS));
             await step("restore the roster", () => restoreRoster(h));
             await step("restore the default view", () => restoreDefaultView(h));
