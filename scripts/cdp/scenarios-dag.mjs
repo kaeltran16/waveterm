@@ -1156,9 +1156,17 @@ const dagPeekGeom = (sel, nodeId) => `(() => {
         clearControls: controls != null && !meets(card, controls),
     };
 })()`;
+// still: nothing above the pane is scaled, so the modal's scale-in is over (two equal reads can both fall inside it
+// when a busy machine draws no frame between them)
 const DAG_PEEK_FRAME = `(() => {
     ${DAG_PEEK_LIB}
-    return { pane: box(pane), transform: transform() };
+    let still = pane != null;
+    for (let el = pane; el && still; el = el.parentElement) {
+        const t = getComputedStyle(el).transform;
+        const m = new DOMMatrix(t === "none" ? undefined : t);
+        still = m.a === 1 && m.d === 1;
+    }
+    return { pane: box(pane), transform: transform(), still };
 })()`;
 // a point on the graph's empty background: a pan or a pane click starts there
 const DAG_PEEK_EMPTY = `(() => {
@@ -1223,7 +1231,7 @@ async function dagPeekSettled(h) {
     let last = null;
     for (let waited = 0; waited < 4000; waited += 300) {
         const now = await h.ev(DAG_PEEK_FRAME);
-        if (last != null && JSON.stringify(now) === JSON.stringify(last)) return now;
+        if (now.still && last != null && JSON.stringify(now) === JSON.stringify(last)) return now;
         last = now;
         await polishNap(300);
     }
@@ -1920,9 +1928,13 @@ export const dagPeekScenario = {
         const spawnedAt = dayTime(-1, 12, 0);
         await dagPeekPublish(h, ctx, dagPeekT3Events(spawnedAt));
         const openedLc = await dagPeekOpen(h, t3, "t-3");
-        await polishWaitFor(h, dagPeekLifecycleRows(t3, DAG_PEEK_T3_TITLES.length), 4000);
+        await polishWaitFor(h, `(${dagPeekCard(t3)}?.querySelectorAll("[data-dag-peek-lifecycle-row]").length ?? 0) >= ${DAG_PEEK_T3_TITLES.length}`, 4000);
         await polishNap(400);
         const lc = await h.ev(dagPeekLifecycle(t3));
+        // the live engine has started t-3 again during this step (run 3c1425e8), adding that attempt's rows on top: the
+        // five published are its first attempt, from its oldest row up to its first failure
+        const from = lc.titles.lastIndexOf(DAG_PEEK_T3_TITLES[0]);
+        const first = { titles: lc.titles.slice(from), attention: lc.attention.slice(from), times: lc.times.slice(from) };
         const railTask = await h.ev(DAG_PEEK_RAIL_STATE);
         // every text node in the popup and the rail: over the floor, and none in muted grey
         const read = await paintEval(h, `
@@ -1951,12 +1963,12 @@ export const dagPeekScenario = {
         await polishNap(300);
         const railAll = await h.ev(DAG_PEEK_RAIL_STATE);
         rec(
-            "n. t-3's card lists its five events newest first with the two failures amber, at 11.5/13/12px; the rail switches to Task · t-3 showing only t-3's rows, and back to All when the card closes; no text in either is muted or under the floor",
+            "n. t-3's card lists its first attempt's five events newest first with the two failures amber, at 11.5/13/12px, and counts every row it lists; the rail switches to Task · t-3 showing only t-3's rows, and back to All when the card closes; no text in either is muted or under the floor",
             () =>
                 openedLc &&
-                fstSame(lc.titles, DAG_PEEK_T3_TITLES) &&
-                fstSame(lc.attention, [true, true, false, false, false]) &&
-                lc.count === `${DAG_PEEK_T3_TITLES.length} events` &&
+                fstSame(first.titles, DAG_PEEK_T3_TITLES) &&
+                fstSame(first.attention, [true, true, false, false, false]) &&
+                lc.count === `${lc.titles.length} events` &&
                 fstSame(lc.sizes, DAG_PEEK_ROW_SIZES) &&
                 railTask.pressed.length === 1 &&
                 railTask.pressed[0].startsWith("Task · t-3") &&
@@ -1973,8 +1985,8 @@ export const dagPeekScenario = {
         rec(
             "n2. t-3's event from the day before shows its date and clock whole, and every row's text starts on one line",
             () =>
-                lc.times.length === DAG_PEEK_T3_TITLES.length &&
-                lc.times.at(-1).text === timeText(spawnedAt) &&
+                first.times.length === DAG_PEEK_T3_TITLES.length &&
+                first.times.at(-1).text === timeText(spawnedAt) &&
                 lc.times.every((t) => t.whole) &&
                 lc.textLefts.length === 1,
             { want: timeText(spawnedAt), times: lc.times, textLefts: lc.textLefts }

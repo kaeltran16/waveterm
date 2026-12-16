@@ -1104,6 +1104,8 @@ async function openDcRun(h, ctx, { until, q, rowSel }) {
             [{ ...stored, otype: "run", status: "done", report: "", evidence, landpath: tree }, false],
             FINAL_SHOTS_UICTX
         );
+        // UpdateObject publishes nothing, and a page that loaded the run before it keeps a planning run with no diff link
+        await lookEval(h, `const WOS = await mod("app/store/wos.ts"); await WOS.reloadWaveObject(${JSON.stringify(oref)});`);
         await h.goto("jarvis");
         await until(`typeof window.__openAddress === "function"`, 5000);
         await h.ev(`window.__openAddress(${JSON.stringify(oref)})`);
