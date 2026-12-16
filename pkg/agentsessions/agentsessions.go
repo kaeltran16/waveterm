@@ -281,8 +281,7 @@ type claudeLine struct {
 	} `json:"message"`
 }
 
-// parseClaudeLines unmarshals a transcript's lines once; both derivations below consume the same
-// slice so a scan never parses a file twice (extract + events used to each re-unmarshal every line).
+// parseClaudeLines unmarshals a transcript's lines once, for derivations that each consume the same slice.
 func parseClaudeLines(lines []string) []claudeLine {
 	recs := make([]claudeLine, 0, len(lines))
 	for _, line := range lines {
@@ -293,95 +292,6 @@ func parseClaudeLines(lines []string) []claudeLine {
 		recs = append(recs, rec)
 	}
 	return recs
-}
-
-func claudeSessionFrom(id string, recs []claudeLine) *SessionInfo {
-	if len(recs) > 0 && recs[0].IsSidechain {
-		return nil // a subagent's transcript; its parent holds the Task prompt and result
-	}
-	s := &SessionInfo{ID: id, TokensTotal: claudeTokens(recs)}
-	hasTask := false
-	fallback := ""
-	for _, rec := range recs {
-		if agentobserve.IsHeadlessEntrypoint(rec.Entrypoint) {
-			return nil
-		}
-		if s.ProjectPath == "" && rec.Cwd != "" {
-			s.ProjectPath = rec.Cwd
-			s.ProjectName = filepath.Base(rec.Cwd)
-		}
-		if s.Branch == "" && rec.GitBranch != "" {
-			s.Branch = rec.GitBranch
-		}
-		if rec.Message.Model != "" {
-			s.Model = rec.Message.Model // last assistant model wins
-		}
-		if !hasTask && rec.Type == "user" {
-			raw := stringContent(rec.Message.Content)
-			// a prompt sent with an image is recorded as blocks; a meta record's blocks are a skill body claude injected
-			if raw == "" && !rec.IsMeta {
-				raw = claudePromptText(rec.Message.Content)
-			}
-			if title := sessionTitle(raw); title == "" {
-				continue
-			} else if isBareCommand(raw, title) {
-				if fallback == "" {
-					fallback = title
-				}
-			} else {
-				s.Task = trimTo(title, maxTaskLen)
-				s.RunAgent = IsRunPrompt(raw)
-				s.ConductorEffort = ConductorEffortOf(raw)
-				hasTask = true
-			}
-		}
-	}
-	if !hasTask && fallback != "" {
-		s.Task = trimTo(fallback, maxTaskLen)
-		hasTask = true
-	}
-	if !hasTask {
-		return nil
-	}
-	return s
-}
-
-// claudeTokens sums a transcript's usage the way usagestats does, so Sessions and the Agent rail agree.
-func claudeTokens(recs []claudeLine) int {
-	total := 0
-	// claude writes one record per content block of a message, each repeating the message's usage
-	byMessage := map[string]struct{ total, output int }{}
-	for _, rec := range recs {
-		u := rec.Message.Usage
-		if u == nil {
-			continue
-		}
-		t := u.InputTokens + u.OutputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
-		if rec.Message.ID == "" {
-			total += t
-		} else if cur, ok := byMessage[rec.Message.ID]; !ok || u.OutputTokens > cur.output {
-			byMessage[rec.Message.ID] = struct{ total, output int }{t, u.OutputTokens}
-		}
-	}
-	for _, m := range byMessage {
-		total += m.total
-	}
-	return total
-}
-
-// claudeSubagentTokens sums the transcripts under <session>/subagents (nested ones too), which Usage bills
-// to the session. They are read when the parent's transcript is, so a running subagent's tokens show once
-// the parent next writes.
-func claudeSubagentTokens(path string) int {
-	total := 0
-	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), claudeSubagentsDir)
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".jsonl") {
-			total += claudeTokens(parseClaudeLines(readLines(p)))
-		}
-		return nil
-	})
-	return total
 }
 
 // shellRunCommand is the command of a `!` input record, "" for any other text.
@@ -426,107 +336,6 @@ func askText(b claudeBlock) string {
 		}
 	}
 	return "asked a question"
-}
-
-func claudeEventsFrom(recs []claudeLine) sessionEvents {
-	var raw []SessionEvent
-	cmdByID := map[string]string{}
-	var firstTs, lastTs int64
-	var firstUser, shellRun, lastAssistant string
-	// same unwrapping as the session title; a shell run names the session only while no prompt exists
-	noteUser := func(raw string) {
-		title := sessionTitle(raw)
-		switch {
-		case title == "" || firstUser != "":
-		case shellRunCommand(strings.TrimSpace(raw)) != "":
-			if shellRun == "" {
-				shellRun = title
-			}
-		default:
-			firstUser = title
-		}
-	}
-	// the last AskUserQuestion still waits only until its tool_result or any later assistant record:
-	// either means the session moved on, whatever event came last
-	var askPending bool
-	var askID string
-	for _, rec := range recs {
-		if ts := parseTs(rec.Timestamp); ts > 0 {
-			if firstTs == 0 {
-				firstTs = ts
-			}
-			lastTs = ts
-		}
-		ts := parseTs(rec.Timestamp)
-		switch rec.Type {
-		case "assistant":
-			askPending = false
-			var blocks []claudeBlock
-			if json.Unmarshal(rec.Message.Content, &blocks) != nil {
-				continue
-			}
-			for _, b := range blocks {
-				switch b.Type {
-				case "text":
-					if strings.TrimSpace(b.Text) != "" {
-						lastAssistant = b.Text
-					}
-				case "tool_use":
-					cmd := b.Input.Command
-					if b.ID != "" {
-						if cmd != "" {
-							cmdByID[b.ID] = cmd
-						} else {
-							cmdByID[b.ID] = b.Name
-						}
-					}
-					if b.Name == "AskUserQuestion" {
-						askPending, askID = true, b.ID
-						raw = append(raw, SessionEvent{Type: "asked", Ts: ts, Text: askText(b)})
-					} else if b.Name == "Bash" && commitRe.MatchString(cmd) {
-						raw = append(raw, SessionEvent{Type: "committed", Ts: ts, Text: commitSubject(cmd)})
-					}
-				}
-			}
-		case "user":
-			var str string
-			if json.Unmarshal(rec.Message.Content, &str) == nil {
-				noteUser(str)
-				continue
-			}
-			var blocks []claudeBlock
-			if json.Unmarshal(rec.Message.Content, &blocks) != nil {
-				continue
-			}
-			for _, b := range blocks {
-				if b.Type == "text" {
-					noteUser(b.Text)
-				}
-				if b.Type == "tool_result" && askID != "" && b.ToolUseID == askID {
-					askPending = false
-				}
-				if b.Type == "tool_result" && b.IsError && b.ToolUseID != "" {
-					cmd := cmdByID[b.ToolUseID]
-					if cmd == "" {
-						cmd = "a command"
-					}
-					raw = append(raw, SessionEvent{Type: "errored", Ts: ts, Text: "failed: " + clipText(cmd)})
-				}
-			}
-		}
-	}
-	if firstUser == "" {
-		firstUser = shellRun
-	}
-	startedText := "started session"
-	if firstUser != "" {
-		startedText = clipText(firstUser)
-	}
-	finishedText := "finished"
-	if lastAssistant != "" {
-		finishedText = clipText(lastAssistant)
-	}
-	return assembleEvents(raw, firstTs, lastTs, askPending, startedText, finishedText)
 }
 
 type codexLine struct {
@@ -835,13 +644,16 @@ func assembleEvents(raw []SessionEvent, firstTs, lastTs int64, waiting bool, sta
 	return sessionEvents{Events: events, Status: status, StartedTs: firstTs, DurationMs: dur}
 }
 
-// readLines reads non-blank lines from a transcript file. A package var so tests can assert
-// scanProvider's read-count invariant (only the newest candidates' content is read).
-var readLines = func(path string) []string {
-	data, err := os.ReadFile(path)
+// readLines reads non-blank lines from a transcript file, nil when it cannot be read.
+func readLines(path string) []string {
+	data, err := readFrom(path, 0)
 	if err != nil {
 		return nil
 	}
+	return nonBlankLines(data)
+}
+
+func nonBlankLines(data []byte) []string {
 	var lines []string
 	for _, ln := range strings.Split(string(data), "\n") {
 		if strings.TrimSpace(ln) != "" {
@@ -851,14 +663,23 @@ var readLines = func(path string) []string {
 	return lines
 }
 
-// provider's fused derives a candidate from its lines. Its error is a read of its own that failed (a lock, a
-// handle limit), which must not be cached: a malformed file is a nil session, not an error.
+// scanDerivation is what a provider derives from a candidate. fold is the state a claude transcript that grows
+// is derived on from; other runtimes leave it nil.
+type scanDerivation struct {
+	info  *SessionInfo // nil = parsed, but not a session
+	se    sessionEvents
+	turns []Turn
+	fold  *claudeFold
+}
+
+// provider's derive reads a candidate and derives it, on from prev when the provider folds. Its error is a read
+// that failed (a lock, a handle limit), which must not be cached: a malformed file is a nil session, not an error.
 type provider struct {
 	runtime   string
 	root      string
 	matches   func(name string) bool
 	skipDir   func(root, path string) bool // nil walks every dir
-	fused     func(path, stem string, lines []string) (*SessionInfo, sessionEvents, []Turn, error)
+	derive    func(c candidate, prev *claudeFold) (scanDerivation, error)
 	resumeCmd func(s *SessionInfo) string
 }
 
@@ -869,16 +690,8 @@ func claudeProvider(root string) provider {
 		matches: func(name string) bool { return strings.HasSuffix(name, ".jsonl") },
 		// Task subagents write <session>/subagents/agent-*.jsonl: sidechains, never a session of their own
 		skipDir: func(_, path string) bool { return filepath.Base(path) == claudeSubagentsDir },
-		// one shared unmarshal pass for every derivation — claude transcripts dominate the scan cost
-		fused: func(path string, id string, lines []string) (*SessionInfo, sessionEvents, []Turn, error) {
-			recs := parseClaudeLines(lines)
-			s := claudeSessionFrom(id, recs)
-			if s == nil {
-				return nil, sessionEvents{}, nil, nil
-			}
-			s.TokensTotal += claudeSubagentTokens(path)
-			return s, claudeEventsFrom(recs), claudeTurns(recs), nil
-		},
+		// claude transcripts dominate the scan cost and grow while their session runs, so they are folded on
+		derive:    deriveClaude,
 		resumeCmd: func(s *SessionInfo) string { return "claude --resume " + s.ID },
 	}
 }
@@ -892,12 +705,17 @@ func codexProvider(root string) provider {
 		},
 		// codex's session/event passes parse different payload shapes, so fusing would cost the same
 		// two unmarshals per line; its files are small, sequential is fine
-		fused: func(_ string, _ string, lines []string) (*SessionInfo, sessionEvents, []Turn, error) {
+		derive: func(c candidate, _ *claudeFold) (scanDerivation, error) {
+			data, err := readFrom(c.path, 0)
+			if err != nil {
+				return scanDerivation{}, err
+			}
+			lines := nonBlankLines(data)
 			s := extractCodexSession("", lines)
 			if s == nil {
-				return nil, sessionEvents{}, nil, nil
+				return scanDerivation{}, nil
 			}
-			return s, extractCodexEvents(lines), nil, nil
+			return scanDerivation{info: s, se: extractCodexEvents(lines)}, nil
 		},
 		resumeCmd: func(s *SessionInfo) string { return "codex resume " + s.ID },
 	}
@@ -906,10 +724,10 @@ func codexProvider(root string) provider {
 var readPiSession = pisession.Read
 
 // piProvider scans Pi's native session storage. root is …/pi/agent/sessions; walkCandidates walks its
-// encoded-cwd subdirs (lossy, never decoded — the v3 session header's cwd is authoritative). fused
-// parses the v3 file once (pisession) and threads it through both derivations, so a pi candidate
-// costs one read+parse instead of three. The full native file path is the resume key, so the FE
-// resumes via ResumeArgs (exact argv; the path must never be re-tokenized out of ResumeCommand).
+// encoded-cwd subdirs (lossy, never decoded — the v3 session header's cwd is authoritative). derive
+// reads and parses the v3 file once (pisession) and threads it through every derivation. The full
+// native file path is the resume key, so the FE resumes via ResumeArgs (exact argv; the path must never
+// be re-tokenized out of ResumeCommand).
 func piProvider(root string) provider {
 	return provider{
 		runtime: "pi",
@@ -921,21 +739,21 @@ func piProvider(root string) provider {
 			rel, err := filepath.Rel(root, path)
 			return err == nil && strings.ContainsRune(rel, filepath.Separator)
 		},
-		fused: func(path, _ string, _ []string) (*SessionInfo, sessionEvents, []Turn, error) {
-			file, err := readPiSession(path)
+		derive: func(c candidate, _ *claudeFold) (scanDerivation, error) {
+			file, err := readPiSession(c.path)
 			var pathErr *fs.PathError
 			if errors.As(err, &pathErr) {
-				return nil, sessionEvents{}, nil, err
+				return scanDerivation{}, err
 			}
 			if err != nil {
-				log.Printf("agentsessions: skipping malformed pi session %q: %v", path, err)
-				return nil, sessionEvents{}, nil, nil
+				log.Printf("agentsessions: skipping malformed pi session %q: %v", c.path, err)
+				return scanDerivation{}, nil
 			}
-			s := extractPiSession(file, path)
+			s := extractPiSession(file, c.path)
 			if s == nil {
-				return nil, sessionEvents{}, nil, nil
+				return scanDerivation{}, nil
 			}
-			return s, extractPiEvents(file), piTurns(file), nil
+			return scanDerivation{info: s, se: extractPiEvents(file), turns: piTurns(file)}, nil
 		},
 		resumeCmd: func(s *SessionInfo) string { return "pi --session " + s.TranscriptPath },
 	}
@@ -1066,16 +884,18 @@ func walkCandidates(p provider, windowDays int) []candidate {
 }
 
 // scanCacheEntry pins a parsed candidate to its on-disk state. Transcripts only change by append, so
-// mtime+size equality means the cached derivation is still the file's. A nil info caches a file that
-// carries no session (subagent/tool-only) — those dominate the candidate set and must not be re-read
-// on every scan.
+// mtime+size equality means the cached derivation is still the file's, and a claude one that changed is folded
+// on from its fold. A nil info caches a file that carries no session (subagent/tool-only) — those dominate the
+// candidate set and must not be re-read on every scan.
 type scanCacheEntry struct {
 	mtime time.Time
 	size  int64
-	info  *SessionInfo // nil = parsed, but not a session
-	se    sessionEvents
-	turns []Turn
+	scanDerivation
 }
+
+// foldKeepFor is how long after its last write a transcript keeps its fold. Past it the session is most likely
+// over, so the fold's memory goes, and a session resumed later is read whole once.
+const foldKeepFor = time.Hour
 
 var (
 	scanCacheMu sync.Mutex
@@ -1094,16 +914,20 @@ func cachedEntry(c candidate) (scanCacheEntry, bool) {
 	return e, ok && e.mtime.Equal(c.mtime) && e.size == c.size
 }
 
-// parseCandidate reads and derives one candidate, and caches the result unless the read failed.
+// parseCandidate derives one candidate, on from its cached fold, and caches the result unless the read failed.
 func parseCandidate(c candidate) scanCacheEntry {
-	lines := readLines(c.path)
-	s, se, turns, err := c.p.fused(c.path, c.stem, lines)
-	e := scanCacheEntry{mtime: c.mtime, size: c.size, info: s, se: se, turns: turns}
-	// a non-empty file that gave no line was not read (a lock, a handle limit), nor one whose provider's own
-	// read failed; caching that would hide a finished session until restart, since its mtime and size never
-	// change again
-	if (len(lines) == 0 && c.size > 0) || err != nil {
+	scanCacheMu.Lock()
+	prev := scanCache[c.path].fold
+	scanCacheMu.Unlock()
+	d, err := c.p.derive(c, prev)
+	e := scanCacheEntry{mtime: c.mtime, size: c.size, scanDerivation: d}
+	// a read that failed (a lock, a handle limit) is not cached: that would hide a finished session until restart,
+	// since its mtime and size never change again
+	if err != nil {
 		return e
+	}
+	if time.Since(c.mtime) >= foldKeepFor {
+		e.fold = nil
 	}
 	scanCacheMu.Lock()
 	if len(scanCache) >= scanCacheMax {
@@ -1172,15 +996,15 @@ func ExtractSession(path, runtime string) (*SessionInfo, error) {
 	default:
 		return nil, fmt.Errorf("agentsessions: unknown runtime %q", runtime)
 	}
-	lines := readLines(path)
 	stem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
-	s, se, _, err := p.fused(path, stem, lines)
+	d, err := p.derive(candidate{path: path, stem: stem, p: p}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("agentsessions: reading %s: %w", path, err)
 	}
-	if s == nil {
+	if d.info == nil {
 		return nil, nil
 	}
+	s, se := d.info, d.se
 	s.Runtime = runtime
 	s.TranscriptPath = path
 	s.Events = se.Events
