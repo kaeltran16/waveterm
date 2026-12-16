@@ -456,7 +456,8 @@ export const DOC_REVIEW_PANEL = `document.querySelector("[data-doc-review]")?.cl
 // inside it: arriving from the Agent surface left focus on <body> (the palette's restore target, the xterm, is
 // display:none by then) or on the nav button, and every Cockpit key was dead until a click. They are registry
 // bindings now (usecockpitkeyboard.ts' controller); steps 1-2 press where arrival leaves focus, and
-// steps 3-4 with focus on <body>. A key is dispatched at whatever holds focus, as a real keypress lands.
+// steps 3-4 with focus on <body>. A key is dispatched at whatever holds focus, as a real keypress lands. The
+// board's keys stand down with no tile or Idle name to act on, so steps 1-2 put a session on it first.
 const COCKPIT_SURFACE = `document.querySelector('[data-cockpit-surface]')`;
 const cockpitKeyReach = `(() => {
     const c = ${COCKPIT_SURFACE};
@@ -509,7 +510,9 @@ export const cockpitKeysOnArrival = {
     async assert(h) {
         const steps = [];
         await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
+        const onTile = `(s) => s.cursor === ${JSON.stringify(ARRIVAL_TILE.id)}`;
 
+        await setRoster(h, [ARRIVAL_TILE]);
         await h.goto("agent");
         await h.ev(focusAgentXterm);
         const opened = await openPalette(h);
@@ -519,20 +522,22 @@ export const cockpitKeysOnArrival = {
         await polishWaitFor(h, `!!${COCKPIT_SURFACE}`, 3000);
         await polishNap(300);
         const viaPalette = await h.ev(cockpitKeyReach);
+        const paletteCursor = await waitCockpit(h, onTile);
         steps.push({
             step: "Agent -> Ctrl+P 'cockpit' -> Enter: the Cockpit takes ArrowDown",
-            ok: opened === true && viaPalette.taken === true,
-            detail: `palette=${opened} active=${viaPalette.active}`,
+            ok: opened === true && viaPalette.taken === true && paletteCursor.ok,
+            detail: `palette=${opened} active=${viaPalette.active} cursor=${paletteCursor.cursor}`,
         });
 
         await h.goto("agent");
         await h.ev(focusAgentXterm);
         await h.goto("cockpit");
         const viaNav = await h.ev(cockpitKeyReach);
+        const navCursor = await waitCockpit(h, onTile);
         steps.push({
             step: "Agent -> nav click Cockpit: the Cockpit takes ArrowDown",
-            ok: viaNav.taken === true,
-            detail: `active=${viaNav.active}`,
+            ok: viaNav.taken === true && navCursor.ok,
+            detail: `active=${viaNav.active} cursor=${navCursor.cursor}`,
         });
 
         // 3. W3-3: a launch from New agent onto an empty Cockpit left focus on <body>, so the new tile, drawn
@@ -552,7 +557,7 @@ export const cockpitKeysOnArrival = {
             return true;`
         );
         await setRoster(h, [ARRIVAL_TILE]);
-        const cursorOnTile = await waitCockpit(h, `(s) => s.cursor === ${JSON.stringify(ARRIVAL_TILE.id)}`, WAIT_MS);
+        const cursorOnTile = await waitCockpit(h, onTile, WAIT_MS);
         const down = await h.ev(pressWhereFocused("ArrowDown"));
         const zoomIn = await h.ev(pressWhereFocused(" "));
         const zoomed = await waitCockpit(h, `(s) => s.zoom === ${JSON.stringify(ARRIVAL_TILE.id)}`);
