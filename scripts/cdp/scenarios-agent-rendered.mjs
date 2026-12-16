@@ -400,6 +400,13 @@ const MULTI_QUESTIONS = [
     },
 ];
 
+// three single-choice parts: a digit on each moves to the next, so Backspace is the only key back
+const THREE_PARTS = [
+    { header: "Format", question: "Which format should the export write?", options: [{ label: "CSV" }, { label: "JSON" }] },
+    { header: "Scope", question: "Which rows should it export?", options: [{ label: "All" }, { label: "Filtered" }] },
+    { header: "Name", question: "How should the file be named?", options: [{ label: "By date" }, { label: "By query" }] },
+];
+
 // every query is scoped to the Agent surface
 const SURF = `document.querySelector("[data-cockpit-surface-wrap]")`;
 const RV = `${SURF}?.querySelector("[data-rendered-view]")`;
@@ -1387,6 +1394,69 @@ export default function (_kit) {
                         seen.card.includes("Answered") &&
                         seen.box === "";
                     return [ok, { answers, ...seen }];
+                });
+                await step("rendered: three parts — Backspace on part 2 selects part 1 and stops there, a digit re-marks it, Enter sends once all are answered; the hint names the digits and Enter", async () => {
+                    const patched = await raiseAsk(THREE_PARTS);
+                    await wait(`(${ASK}?.querySelectorAll('[role="tab"]').length ?? 0) === ${THREE_PARTS.length}`);
+                    const selected = `[...(${ASK}?.querySelectorAll('[role="tab"]') ?? [])].findIndex((t) => t.getAttribute("aria-selected") === "true")`;
+                    const hint = () => h.ev(`(() => { ${flatJs} return flat(${ASK}?.querySelector("[data-ask-hint]")); })()`);
+                    // the answer goes to the agent's pty, which A has none of, so the call is caught here
+                    await agentPage(
+                        h,
+                        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                        window.__renderedAnswer = { orig: RpcApi.AnswerAgentCommand, calls: [] };
+                        RpcApi.AnswerAgentCommand = async (_c, data) => { window.__renderedAnswer.calls.push(data); };
+                        return true;`
+                    );
+                    const seen = {};
+                    try {
+                        seen.hintFirst = await hint();
+                        await pressOnSurface(h, "1");
+                        seen.onSecond = await wait(`${selected} === 1`, 2000);
+                        await pressOnSurface(h, "Backspace");
+                        seen.backToFirst = await wait(`${selected} === 0`, 2000);
+                        await pressOnSurface(h, "Backspace");
+                        seen.stayed = (await h.ev(selected)) === 0;
+                        await pressOnSurface(h, "2");
+                        seen.onSecondAgain = await wait(`${selected} === 1`, 2000);
+                        seen.hintSecond = await hint();
+                        await pressOnSurface(h, "1");
+                        await wait(`${selected} === 2`, 2000);
+                        seen.hintLast = await hint();
+                        await pressOnSurface(h, "1");
+                        await wait(`${ASK}?.querySelector('[data-ask-option="0"][data-picked]') != null`, 2000);
+                        seen.hintAll = await hint();
+                        seen.sentByDigits = await h.ev(`(window.__renderedAnswer?.calls.length ?? 0)`);
+                        await showCard("[data-rendered-ask]");
+                        await h.shot(SHOT(9, "three-parts"));
+                        await pressOnSurface(h, "Enter");
+                        await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
+                        seen.calls = await h.ev(`(window.__renderedAnswer?.calls ?? [])`);
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            if (window.__renderedAnswer) RpcApi.AnswerAgentCommand = window.__renderedAnswer.orig;
+                            delete window.__renderedAnswer;
+                            return true;`
+                        );
+                    }
+                    const sent = JSON.stringify(seen.calls?.[0]?.answers ?? null);
+                    const ok =
+                        patched &&
+                        seen.hintFirst === "0/3 answered · press 1–2 to mark" &&
+                        seen.onSecond &&
+                        seen.backToFirst &&
+                        seen.stayed &&
+                        seen.onSecondAgain &&
+                        seen.hintSecond === "1/3 answered · press 1–2 to mark" &&
+                        seen.hintLast === "2/3 answered · press 1–2 to mark, then Enter to send" &&
+                        seen.hintAll === "3/3 answered · press Enter to send" &&
+                        seen.sentByDigits === 0 &&
+                        seen.calls?.length === 1 &&
+                        // part 1 went out as its second mark, the one Backspace went back for
+                        sent === JSON.stringify([{ selectedindexes: [1] }, { selectedindexes: [0] }, { selectedindexes: [0] }]);
+                    return [ok, { patched, ...seen, sent }];
                 });
                 // the ask is not under test past its step
                 try {

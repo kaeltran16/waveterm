@@ -7,16 +7,16 @@
 //    (dimmed) when focus is in the terminal. In-terminal falls out of the filter, not a special case.
 // Mounted in layout flow (reserves ~28px), so it never overlays content.
 
-import { deriveKeyContext } from "@/app/store/keybindings/dispatcher";
 import { activeLeaderAtom } from "@/app/store/keybindings/leaderatom";
 import { bindingsAtom } from "@/app/store/keybindings/store";
-import { watchFocusedCanvas, whenVersionAtom } from "@/app/store/keybindings/whenstate";
+import { useKeyContext } from "@/app/store/keybindings/usekeycontext";
+import { watchFocusedCanvas } from "@/app/store/keybindings/whenstate";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { watchPaneHost } from "@/app/view/agents/panehost";
 import { formatChordString } from "@/util/keysym";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { ctrlHeldAtom } from "./ctrlheld";
 import { visibleHints } from "./footer-visible";
 import { GLOBAL_HINTS, SURFACE_HINTS } from "./footerhints";
@@ -82,23 +82,10 @@ export function HintsFooter({ model }: { model: AgentsViewModel }) {
     const leader = useAtomValue(activeLeaderAtom);
     const bindings = useAtomValue(bindingsAtom);
     const ctrlHeld = useAtomValue(ctrlHeldAtom);
-    // subscribe-only: some when(ctx) predicates read state ctx doesn't carry (see whenstate.ts), so
-    // this is what tells React to recompute chips below when that state changes.
-    useAtomValue(whenVersionAtom);
+    const ctx = useKeyContext();
     useEffect(() => watchFocusedCanvas(model), [model]);
     // here because the footer is mounted for the window's life, across every surface the keyboard side spans
     useEffect(() => watchPaneHost(model), [model]);
-    // `editable` reads document.activeElement (not atom-tracked); recompute on focus moves.
-    const [, recomputeOnFocus] = useState(0);
-    useEffect(() => {
-        const bump = () => recomputeOnFocus((n) => n + 1);
-        window.addEventListener("focusin", bump);
-        window.addEventListener("focusout", bump);
-        return () => {
-            window.removeEventListener("focusin", bump);
-            window.removeEventListener("focusout", bump);
-        };
-    }, []);
 
     // Leader posture: continuations for the active leader (ported from the old WhichKeyBar).
     if (leader != null) {
@@ -118,7 +105,6 @@ export function HintsFooter({ model }: { model: AgentsViewModel }) {
     }
 
     // Rest / in-terminal posture: both fall out of filtering hints by live when(ctx).
-    const ctx = deriveKeyContext();
     const chips = visibleHints(ctx, bindings, SURFACE_HINTS[surface] ?? [], GLOBAL_HINTS);
     return (
         <FooterBar model={model}>

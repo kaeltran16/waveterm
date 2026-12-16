@@ -15,7 +15,8 @@ import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { buildCockpitBindings } from "@/app/store/keybindings/bindings";
 import { focusClaimed } from "@/app/store/keybindings/dispatcher";
-import { useKeybindings } from "@/app/store/keybindings/store";
+import { bindingsAtom, useKeybindings } from "@/app/store/keybindings/store";
+import { useKeyContext } from "@/app/store/keybindings/usekeycontext";
 import * as WOS from "@/app/store/wos";
 import { landOn } from "@/app/view/jarvis/returnsurface";
 import { atom, useAtomValue } from "jotai";
@@ -39,11 +40,11 @@ import {
 import { ambientEnterExit, RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
 import { ambientSlideOf } from "./cockpittilefooter";
 import { CockpitZoom } from "./cockpitzoom";
-import { zoomTabFor, type ZoomAsk } from "./cockpitzoommodel";
+import { escReturnsToBoard, zoomTabFor, type ZoomAsk } from "./cockpitzoommodel";
 import { ensurePreviousInfo, prunePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
-import { useCockpitKeyboard } from "./usecockpitkeyboard";
+import { useCockpitBoard } from "./usecockpitkeyboard";
 import type { WorkspaceTab } from "./workspacemodel";
 
 // under this surface width the board takes each count's NARROW table
@@ -78,6 +79,34 @@ function useNarrow(ref: RefObject<HTMLElement>): boolean {
         return () => ro.disconnect();
     }, []);
     return narrow;
+}
+
+// the header's Esc hint, drawn only while a press would return to the board. Its own component, so a focus move
+// redraws the hint and not the board
+function ZoomEscHint({ zoomed, count }: { zoomed: boolean; count: number }) {
+    const bindings = useAtomValue(bindingsAtom);
+    const ctx = useKeyContext();
+    return (
+        <AnimatePresence initial={false}>
+            {zoomed && escReturnsToBoard(bindings, ctx) ? (
+                <motion.span
+                    key="zoom-hint"
+                    data-cockpit-zoom-hint
+                    variants={microFade}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted"
+                >
+                    {/* the space keeps "Esc returns" in the text; the flex gap draws it */}
+                    <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
+                        Esc
+                    </kbd>{" "}
+                    returns to all {count}
+                </motion.span>
+            ) : null}
+        </AnimatePresence>
+    );
 }
 
 export function CockpitSurface({ model }: { model: AgentsViewModel }) {
@@ -155,15 +184,15 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         }
     }, [zoomId, seeded, zoomed]);
 
-    // the zoomed body leaving takes focus with it when focus was inside, which would leave the board's keys dead
+    // the zoomed body leaving takes focus with it when focus was inside: it returns to the surface's focus home
     useEffect(() => {
         const active = document.activeElement;
         if (zoomId == null && (active === document.body || active?.closest("[data-cockpit-zoom-body]") != null)) {
             containerRef.current?.focus({ preventScroll: true });
         }
     }, [zoomId]);
-    // the keys are this container's own onKeyDown, so arriving without focus inside it (palette pick, nav click,
-    // Escape home) would leave them dead until a click
+    // arriving without focus inside it (palette pick, nav click, Escape home) leaves focus where the surface left had it,
+    // and a field there would still read as typing to the board's keys
     useEffect(() => {
         const el = containerRef.current;
         if (el && !el.contains(document.activeElement) && !focusClaimed()) {
@@ -197,14 +226,12 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         globalStore.set(model.focusReplyAtom, false);
         landOn(model.surfaceAtom, "agent");
     };
-    const onKeyDown = useCockpitKeyboard({
+    useCockpitBoard({
         path,
         cursorId,
-        zoomed,
         setCursorId,
         trailRef,
         zoom,
-        unzoom,
         zoomIdle,
         dismiss: (id, next) => {
             dismissSession(id);
@@ -223,7 +250,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         },
     });
 
-    // documentation-only bindings: the cheat sheet lists the Cockpit's keys, which onKeyDown above performs
+    // the board's keys, which run the controller useCockpitBoard publishes
     const cockpitBindings = useMemo(() => buildCockpitBindings(), []);
     useKeybindings(cockpitBindings);
 
@@ -236,7 +263,6 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
             data-cockpit-surface
             data-focus-home
             tabIndex={0}
-            onKeyDown={onKeyDown}
             className="relative flex h-full w-full flex-col bg-background text-secondary outline-none"
         >
             <div className="flex min-h-0 flex-1 flex-col">
@@ -255,25 +281,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                             <TickNumber value={view.turnCount} /> on your turn
                         </span>
                     ) : null}
-                    <AnimatePresence initial={false}>
-                        {zoomed ? (
-                            <motion.span
-                                key="zoom-hint"
-                                data-cockpit-zoom-hint
-                                variants={microFade}
-                                initial="initial"
-                                animate="animate"
-                                exit="exit"
-                                className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted"
-                            >
-                                {/* the space keeps "Esc returns" in the text; the flex gap draws it */}
-                                <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
-                                    Esc
-                                </kbd>{" "}
-                                returns to all {sessions.length}
-                            </motion.span>
-                        ) : null}
-                    </AnimatePresence>
+                    <ZoomEscHint zoomed={zoomed} count={sessions.length} />
                     <span className="flex-1" />
                     {changed ? (
                         <button

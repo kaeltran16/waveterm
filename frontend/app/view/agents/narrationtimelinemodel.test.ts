@@ -3,6 +3,7 @@ import {
     entryFades,
     foldOpen,
     foldSettledAtMount,
+    foldSettles,
     isJsonDocument,
     layoutInputs,
     noticeTones,
@@ -71,6 +72,16 @@ describe("turn fold", () => {
         ["a live turn stays open once settled", { unfold: false, live: true, settled: true, toggled: false }, true],
     ])("%s", (_, turn, open) => {
         expect(foldOpen(turn)).toBe(open);
+    });
+
+    it.each([
+        ["a live turn does not settle", { live: true, following: true }, false],
+        ["a finished turn settles while the reader follows", { live: false, following: true }, true],
+        // W3-9: the step the reader opened up the transcript closed under them and the view jumped
+        ["a finished turn holds while the reader is up the transcript", { live: false, following: false }, false],
+        ["a host with no reader state settles it at once", { live: false }, true],
+    ])("%s", (_, turn, settles) => {
+        expect(foldSettles(turn)).toBe(settles);
     });
 });
 

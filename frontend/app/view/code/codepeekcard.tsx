@@ -9,6 +9,7 @@ import { Markdown } from "@/app/element/markdown";
 import { ViewSwap } from "@/app/element/viewswap";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
+import { registerPages, type PageScroller } from "@/app/view/agents/usetranscriptcursor";
 import { CodeEditor } from "@/app/view/codeeditor/codeeditor";
 import { cn, fireAndForget } from "@/util/util";
 import {
@@ -155,9 +156,12 @@ function SourceView({ peek, blockId, text, inTab }: { peek: CodePeek; blockId: s
             fileName={MODEL_PREFIX + (peek.abs ?? peek.raw)}
             readonly
             options={inTab ? TAB_SOURCE_OPTIONS : undefined}
-            onMount={(ed) => {
+            onMount={(ed, monaco) => {
+                // the pane's PgUp, PgDn, Home and End scroll the editor, which no DOM scroll moves
+                const node = ed.getDomNode();
+                const unpage = node == null ? () => {} : registerPages(node, () => editorPages(ed, monaco));
                 if (line == null) {
-                    return () => {};
+                    return unpage;
                 }
                 ed.revealLineInCenter(line);
                 ed.setPosition({ lineNumber: line, column: 1 });
@@ -172,10 +176,24 @@ function SourceView({ peek, blockId, text, inTab }: { peek: CodePeek; blockId: s
                         },
                     },
                 ]);
-                return () => cited.clear();
+                return () => {
+                    cited.clear();
+                    unpage();
+                };
             }}
         />
     );
+}
+
+function editorPages(ed: MonacoTypes.editor.IStandaloneCodeEditor, monaco: typeof MonacoTypes): PageScroller {
+    const view = ed.getLayoutInfo().height;
+    return {
+        top: ed.getScrollTop(),
+        view,
+        max: ed.getScrollHeight() - view,
+        line: ed.getOption(monaco.editor.EditorOption.lineHeight),
+        to: (top) => ed.setScrollTop(top, monaco.editor.ScrollType.Immediate),
+    };
 }
 
 function DiffView({ peek, text }: { peek: CodePeek; text: string }) {
@@ -360,10 +378,13 @@ export function CodePeekCard({
     const { dir, file } = splitHeaderPath(path);
     const citedLine = peek.file.kind === "text" ? peek.line : null;
 
-    // a new anchor is a new card: it takes focus so Enter and Esc reach it
+    // a new anchor is a new card: it takes focus so Enter and Esc reach it. A File tab does not, so arriving on an agent
+    // or a zoom that shows one lands on the transcript
     useEffect(() => {
-        rootRef.current?.focus({ preventScroll: true });
-    }, [peek.blockId, peek.bufferLine, peek.start, peek.raw, peek.line]);
+        if (!inTab) {
+            rootRef.current?.focus({ preventScroll: true });
+        }
+    }, [peek.blockId, peek.bufferLine, peek.start, peek.raw, peek.line, inTab]);
 
     return (
         <div

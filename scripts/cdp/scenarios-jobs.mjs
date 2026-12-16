@@ -1,13 +1,27 @@
 // Job scenarios: the jobs agents start with `wsh job start` (pkg/jobs), as rows in the Agent tree (`jobs`, Task 6 of
 // docs/superpowers/plans/2026-12-11-background-jobs.md) and on their chunk in the Initiative tab (`jobs-initiative`,
-// Task 7). The roster is fixture agents backed by real tabs with
+// Task 7). `jobs` also draws the agent's `wsh job start` call as its job's row in its transcript, a stop of the
+// transcript's cursor on the Agent surface and in the Cockpit zoom, from a fixture transcript that names a real job (Task
+// 4 of docs/superpowers/plans/2026-12-16-keep-place-and-keys.md). The roster is fixture agents backed by real tabs with
 // no controller and no session, so Arc cannot resume them: a line routed to one is held unread on its row (Task 3's
 // routing), as the kill and exit steps expect. The jobs are real, started through JobStartCommand from the fixture
 // tabs' blocks, so the backend runs, kills and routes them; the steps read the rows they make.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentPage, closeTabs, focusAgent, makeTab, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import {
+    agentPage,
+    assistantText,
+    closeTabs,
+    focusAgent,
+    makeTab,
+    restoreRoster,
+    setRoster,
+    toolResult,
+    toolUse,
+    userText,
+    writeTranscript,
+} from "./agent-page-fixtures.mjs";
 import { polishNap, polishWaitFor, waveService } from "./scenarios-shared.mjs";
 
 const NAME = "jobs";
@@ -60,6 +74,98 @@ const LIB = `
         };
     };
 `;
+// the transcript's job row: P's session started a job, after a start that failed
+const SURF = `document.querySelector("[data-cockpit-surface-wrap]")`;
+const COCKPIT = `document.querySelector("[data-cockpit-surface]")`;
+const ZOOM_CENTER = "[data-cockpit-zoom-center]";
+const KEY_GAP_MS = 120;
+// past a peek's mount and a re-render or two, to see it stay
+const STAY_MS = 600;
+const FAILED_START = "wsh job start --total 9 -- ";
+const FAILED_TITLE = "Start the bench without its command";
+const KEYS = {
+    j: { key: "j", code: "KeyJ" },
+    k: { key: "k", code: "KeyK" },
+    down: { key: "ArrowDown", code: "ArrowDown" },
+    up: { key: "ArrowUp", code: "ArrowUp" },
+    enter: { key: "Enter", code: "Enter" },
+    esc: { key: "Escape", code: "Escape" },
+};
+
+// keys on a non-editable host (the surface wrapper, or the Cockpit surface), focused first, so the transcript holds the
+// keyboard; dispatched from page JS, since CDP key events need page focus the WebView often lacks
+const pressOn = (h, host, keys) =>
+    agentPage(
+        h,
+        `const el = ${host};
+        if (el == null) return false;
+        for (const k of ${JSON.stringify(keys.map((k) => KEYS[k]))}) {
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...k }));
+            await nap(${KEY_GAP_MS});
+        }
+        return true;`
+    );
+
+// the job's row in the transcript under root: its state, whether the cursor sits on it and its peek is its own, with the
+// peeks open for the job and the cursor ticks drawn under root
+const ROW = (root, oid) => `(() => {
+    const root = ${root};
+    const card = root?.querySelector('[data-transcript-job=${JSON.stringify(oid)}]') ?? null;
+    const row = card?.querySelector("[data-job-row]") ?? null;
+    const peeks = [...document.querySelectorAll('[data-shell-task-peek=${JSON.stringify(oid)}]')];
+    return {
+        row: row != null,
+        state: row?.getAttribute("data-job-state") ?? null,
+        cursorOn: card?.closest("[data-transcript-cursor]") != null,
+        ticks: root?.querySelectorAll("[data-transcript-cursor]").length ?? -1,
+        open: row?.hasAttribute("data-job-open") ?? false,
+        peeks: peeks.length,
+        peekState: peeks[0]?.querySelector("[data-shell-task-state]")?.textContent ?? null,
+        peekText: (peeks[0]?.textContent ?? "").slice(0, 400),
+        // the peek sits whole inside the window, beside or under its row
+        fits: (() => {
+            const r = peeks[0]?.getBoundingClientRect();
+            return r != null && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+        })(),
+        cards: root?.querySelectorAll("[data-transcript-job]").length ?? -1,
+    };
+})()`;
+const readRow = (h, root, oid) => h.ev(ROW(root, oid));
+const rowUntil = async (h, root, oid, test, ms = WAIT_MS) => {
+    const end = Date.now() + ms;
+    let last = await readRow(h, root, oid);
+    while (!test(last) && Date.now() < end) {
+        await polishNap(SETTLE_POLL_MS);
+        last = await readRow(h, root, oid);
+    }
+    return { ok: test(last), ...last };
+};
+
+const focusOf = (h) => agentPage(h, `return globalStore.get(agentsModel().focusIdAtom) ?? null;`);
+const zoomOf = (h) =>
+    agentPage(h, `return globalStore.get((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom) ?? null;`);
+const setZoom = (h, id) =>
+    agentPage(
+        h,
+        `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, ${JSON.stringify(id)});
+        return true;`
+    );
+
+// P's session: a start that failed, then one that started the job
+function writeJobTranscript(ctx, oid, outputPath) {
+    const t = Date.now() - 60_000;
+    const iso = (ms) => new Date(ms).toISOString();
+    return writeTranscript(ctx.dir, `jobs-p-${oid.slice(0, 8)}`, [
+        userText("Bench the parser in the background.", { ts: iso(t) }),
+        toolUse("toolu_jobs_failed", "Bash", { command: FAILED_START, description: FAILED_TITLE }, { ts: iso(t + 1_000) }),
+        toolResult("toolu_jobs_failed", "Error: Exit code 1\nno command after --", { ts: iso(t + 2_000), isError: true }),
+        assistantText("The start needs its command; starting it again.", { ts: iso(t + 3_000) }),
+        toolUse("toolu_jobs_start", "Bash", { command: `wsh job start -- ${LONG}`, description: "Start the bench as a job" }, { ts: iso(t + 4_000) }),
+        toolResult("toolu_jobs_start", `job ${oid} started\noutput: ${outputPath}\n`, { ts: iso(t + 5_000) }),
+    ]);
+}
+
 const readJob = (h, oid) => h.ev(`(() => { ${LIB} return read(${JSON.stringify(oid)}); })()`);
 const waitJob = (h, oid, cond, ms = WAIT_MS) =>
     polishWaitFor(h, `(() => { ${LIB} const j = read(${JSON.stringify(oid)}); return ${cond}; })()`, ms);
@@ -237,6 +343,112 @@ export const jobsScenario = {
             await h.shot(SHOT(7, "dismissed"));
             const ok = held && j.line.startsWith(`job ${id} exited ${EXIT_CODE} after`) && j.dismiss && gone;
             return [ok, { held, j, gone }];
+        });
+
+        await step("jobs: an agent's `wsh job start` reads as its job's row in its transcript, after a failed start drawn as its plain step", async () => {
+            ctx.rowJob = await startJob(h, ctx, "p", LONG);
+            const out = ((await h.rpc("joblist", null)) ?? []).find((j) => j.oid === ctx.rowJob)?.outputpath;
+            const path = writeJobTranscript(ctx, ctx.rowJob, out);
+            const roster = rosterOf(ctx, ctx.open).map((a) =>
+                a.id === P ? { ...a, state: "working", activeMs: 60_000, transcriptPath: path } : a
+            );
+            await setRoster(h, roster);
+            await agentPage(
+                h,
+                `const R = await mod("app/view/agents/renderedmode.ts");
+                globalStore.set(R.viewModeAtom(${JSON.stringify(P)}), "rendered");
+                return true;`
+            );
+            await focusAgent(h, P);
+            const r = await rowUntil(h, SURF, ctx.rowJob, (v) => v.row && v.state === "running");
+            const failed = await h.ev(`(() => {
+                const v = ${SURF}?.querySelector("[data-rendered-view]");
+                const heads = [...(v?.querySelectorAll("[data-transcript-stop] [data-step-head]") ?? [])];
+                return heads.some((e) => (e.textContent ?? "").includes(${JSON.stringify(FAILED_TITLE)}));
+            })()`);
+            await h.shot(SHOT(8, "transcript-row"));
+            return [r.ok && r.cards === 1 && failed, { ...r, failed }];
+        });
+
+        await step("jobs: j/k stop on the transcript's job row; Enter opens its output once, a second Enter or Esc closes it, and nothing moves under it", async () => {
+            await pressOn(h, SURF, ["k", "j"]);
+            const on = await rowUntil(h, SURF, ctx.rowJob, (v) => v.cursorOn && v.ticks === 1);
+            await pressOn(h, SURF, ["enter"]);
+            const opened = await rowUntil(h, SURF, ctx.rowJob, (v) => v.open && v.peeks === 1 && v.fits && v.peekText.includes("tick"));
+            await h.shot(SHOT(9, "transcript-peek"));
+            await pressOn(h, SURF, ["j", "k", "down", "up"]);
+            await polishNap(STAY_MS);
+            const held = await readRow(h, SURF, ctx.rowJob);
+            const focus = await focusOf(h);
+            await pressOn(h, SURF, ["enter"]);
+            const closed = await rowUntil(h, SURF, ctx.rowJob, (v) => v.peeks === 0 && v.cursorOn);
+            await pressOn(h, SURF, ["enter"]);
+            const again = await rowUntil(h, SURF, ctx.rowJob, (v) => v.peeks === 1);
+            await pressOn(h, SURF, ["esc"]);
+            const escaped = await rowUntil(h, SURF, ctx.rowJob, (v) => v.peeks === 0);
+            const stayed = (await focusOf(h)) === P && (await h.ev(`document.querySelector("[data-cockpit-surface-wrap]")?.checkVisibility() ?? false`));
+            const ok =
+                on.ok &&
+                opened.ok &&
+                held.peeks === 1 &&
+                held.ticks === 0 &&
+                focus === P &&
+                closed.ok &&
+                again.ok &&
+                escaped.ok &&
+                stayed;
+            return [ok, { on, opened, held, focus, closed, again, escaped, stayed }];
+        });
+
+        await step("jobs: zoomed on the agent, Enter on its job row shows exactly one peek, in the Cockpit, and it stays; j/k leave the zoom and Esc closes it", async () => {
+            await agentPage(h, `globalStore.set(agentsModel().surfaceAtom, "cockpit"); return true;`);
+            await setZoom(h, P);
+            const zoom = `document.querySelector("${ZOOM_CENTER}")`;
+            const shown = await rowUntil(h, zoom, ctx.rowJob, (v) => v.row && v.cursorOn);
+            await pressOn(h, COCKPIT, ["enter"]);
+            const opened = await rowUntil(h, zoom, ctx.rowJob, (v) => v.open && v.peeks === 1 && v.fits);
+            await polishNap(STAY_MS);
+            const stays = await readRow(h, zoom, ctx.rowJob);
+            const agentRowOpen = (await readRow(h, SURF, ctx.rowJob)).open;
+            await h.shot(SHOT(10, "zoom-peek"));
+            await pressOn(h, COCKPIT, ["j", "k"]);
+            const zoomAfterKeys = await zoomOf(h);
+            const held = await readRow(h, zoom, ctx.rowJob);
+            await pressOn(h, COCKPIT, ["esc"]);
+            const closed = await rowUntil(h, zoom, ctx.rowJob, (v) => v.peeks === 0);
+            const zoomAfterEsc = await zoomOf(h);
+            await setZoom(h, null);
+            await focusAgent(h, P);
+            const ok =
+                shown.ok &&
+                opened.ok &&
+                stays.open &&
+                stays.peeks === 1 &&
+                !agentRowOpen &&
+                zoomAfterKeys === P &&
+                held.peeks === 1 &&
+                held.ticks === 0 &&
+                closed.ok &&
+                zoomAfterEsc === P;
+            return [ok, { shown, opened, stays, agentRowOpen, zoomAfterKeys, held, closed, zoomAfterEsc }];
+        });
+
+        await step("jobs: a peek being read stays open as its job ends and leaves the store; the row reads ended and Enter opens its output", async () => {
+            const back = await rowUntil(h, SURF, ctx.rowJob, (v) => v.row && v.cursorOn);
+            await pressOn(h, SURF, ["enter"]);
+            const opened = await rowUntil(h, SURF, ctx.rowJob, (v) => v.peeks === 1);
+            await h.rpc("jobkill", { jobid: ctx.rowJob });
+            const killed = await rowUntil(h, SURF, ctx.rowJob, (v) => v.state === "held");
+            await h.rpc("jobdismiss", { jobid: ctx.rowJob });
+            const ended = await rowUntil(h, SURF, ctx.rowJob, (v) => v.state === "ended" && v.peekState === "ended");
+            await h.shot(SHOT(11, "ended-peek"));
+            await pressOn(h, SURF, ["esc"]);
+            const closed = await rowUntil(h, SURF, ctx.rowJob, (v) => v.peeks === 0);
+            await pressOn(h, SURF, ["enter"]);
+            const reopened = await rowUntil(h, SURF, ctx.rowJob, (v) => v.peeks === 1 && v.peekText.includes("tick"));
+            await pressOn(h, SURF, ["esc"]);
+            const ok = back.ok && opened.ok && killed.ok && killed.peeks === 1 && ended.ok && ended.peeks === 1 && closed.ok && reopened.ok;
+            return [ok, { back, opened, killed, ended, closed, reopened }];
         });
 
         return steps;

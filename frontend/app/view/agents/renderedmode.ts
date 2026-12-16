@@ -32,6 +32,10 @@ export type ViewMode = "terminal" | "rendered";
 
 export const DEFAULT_VIEW_MODE: ViewMode = "rendered";
 
+// what a field hands the keyboard to when Esc leaves it: the Agent surface's wrapper, or the Cockpit's container in
+// its zoom
+export const HOST_SURFACE = "[data-cockpit-surface-wrap], [data-cockpit-surface]";
+
 // getOnInit: toggleViewMode reads it outside React, before anything has mounted the atom
 export const defaultViewModeAtom = atomWithStorage<ViewMode>("agent.view.default", DEFAULT_VIEW_MODE, undefined, {
     getOnInit: true,

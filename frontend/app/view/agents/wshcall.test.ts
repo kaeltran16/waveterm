@@ -7,6 +7,7 @@ import {
     isCardKey,
     parseWshCalls,
     printsOnlyWsh,
+    startedJob,
     WSH_BOOL_FLAGS,
     wshJsonOutput,
     wshKey,
@@ -51,6 +52,9 @@ describe("wshKey", () => {
         ["wsh jira attachments SIEM-1748", "jira-attachments"],
         ["wsh brainstorm judge", "brainstorm-judge"],
         ["wsh ui reveal x", "ui-reveal"],
+        ["wsh job start -- npm test", "job-start"],
+        // the row reads its job by the id its result names, so a variable in the command keeps the key
+        ['wsh job start --total 9 --count ok -- ./bench.sh "$DIR"', "job-start"],
     ];
     it.each(table)("%s -> %s", (cmd, key) => {
         expect(keyOf(cmd)).toBe(key);
@@ -106,6 +110,22 @@ describe("wshKey", () => {
         expect(isCardKey("jira-attachments")).toBe(false);
         expect(isCardKey("chunk-status")).toBe(true);
         expect(isCardKey("other-change")).toBe(true);
+    });
+});
+
+describe("startedJob", () => {
+    it.each([
+        ["job 6f1c2d started\noutput: /data/jobs/6f1c2d.log\n", { oid: "6f1c2d", outputPath: "/data/jobs/6f1c2d.log" }],
+        // a Windows path, after another command's own line
+        [
+            "warming up\njob ab12 started\noutput: C:\\arc\\jobs\\ab12.log",
+            { oid: "ab12", outputPath: "C:\\arc\\jobs\\ab12.log" },
+        ],
+        ["starting the job: no route to the server", null],
+        ["", null],
+        [undefined, null],
+    ])("%j -> %j", (output, want) => {
+        expect(startedJob(output)).toEqual(want);
     });
 });
 

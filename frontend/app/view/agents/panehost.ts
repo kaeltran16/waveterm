@@ -14,7 +14,9 @@ import { cockpitZoomAtom } from "./cockpitsessionstore";
 import { stepTab } from "./cockpitzoommodel";
 import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
-import { HUB_PANE, paneShape, tabFixed, tabKey, type WorkspaceState } from "./workspacemodel";
+import type { PageMove } from "./transcriptcursormodel";
+import { pageWithin } from "./usetranscriptcursor";
+import { HUB_PANE, paneShape, tabFixed, tabKey, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
 import { noteTabCloses } from "./workspacenotestore";
 import {
     activateWorkspaceTab,
@@ -134,18 +136,33 @@ function conductorEffortId(paneKey: string): string | null {
     return conducted != null ? bareEffortId(conducted) : null;
 }
 
-// a fixed tab (tabFixed) has no close, so neither has the key. A note tab with unsaved edits asks for a second press
-export function closeShownTab(host: PaneHost): boolean {
+// the shown tab x closes: a fixed tab (tabFixed) has no close, so neither has the key
+export function closableShownTab(host: PaneHost): WorkspaceTab | null {
     const ws = paneOf(host);
     const shown = ws.tabs.find((t) => tabKey(t) === ws.active);
-    if (shown == null || tabFixed(shown, conductorEffortId(host.paneKey))) {
+    return shown == null || tabFixed(shown, conductorEffortId(host.paneKey)) ? null : shown;
+}
+
+// a note tab with unsaved edits asks for a second press
+export function closeShownTab(host: PaneHost): boolean {
+    const shown = closableShownTab(host);
+    if (shown == null) {
         return false;
     }
     if (shown.kind === "note" && !noteTabCloses(host.paneKey, shown.ref, "key")) {
         return true;
     }
-    closeWorkspaceTab(host.paneKey, ws.active!);
+    closeWorkspaceTab(host.paneKey, tabKey(shown));
     return true;
+}
+
+const PANE_DOM = "[data-workspace-pane]";
+
+// PgUp, PgDn, Home and End on the shown tab: whatever scrolls in it (a File tab registers its editor). The pane on
+// screen is the one drawn: the Agent surface's stays mounted, hidden, while another surface shows
+export function pageShownTab(move: PageMove): boolean {
+    const pane = Array.from(document.querySelectorAll(PANE_DOM)).find((p) => p.checkVisibility());
+    return pane != null && pageWithin(pane, move);
 }
 
 // a pane that collapses (Hub narrow: returns to its strip) lets go of the keyboard, so a restore lands left

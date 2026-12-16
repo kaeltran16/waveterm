@@ -6,6 +6,7 @@
 // and the narrow column stacking the option rows. kit is scenarios-rendered-brainstorm.mjs's RBS_KIT.
 
 import { agentPage, focusAgent, makeTab } from "./agent-page-fixtures.mjs";
+import { lookKey } from "./scenarios-shared.mjs";
 
 const NAME = "rendered-bs-question";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -563,6 +564,79 @@ export default (kit) => {
                 const back = await closePaneTabs(h, ctx);
                 const ok = typed && left && afterAgent === TYPED && away && afterTab === TYPED && back;
                 return [ok, { typed, left, afterAgent, away, afterTab, back }];
+            });
+
+            await step("Esc in the Brainstorm tab's answer field leaves it, its text kept and the keyboard still on the pane side, on the Agent surface and in the Cockpit zoom", async () => {
+                const TYPED = "Queue them";
+                const leave = async (surface) => {
+                    const FIELD = `document.querySelector('${surface} aside[aria-label="Workspace"] [data-brainstorm-answer]')`;
+                    const drew = await polishWaitFor(h, `${FIELD} != null`, kit.WAIT_MS);
+                    await h.ev(`(() => {
+                        const el = ${FIELD};
+                        el?.focus();
+                        if (el) {
+                            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ${JSON.stringify(TYPED)});
+                            el.dispatchEvent(new Event("input", { bubbles: true }));
+                        }
+                        return true;
+                    })()`);
+                    const read = () =>
+                        h.ev(`(() => {
+                            const el = ${FIELD};
+                            return {
+                                value: el?.value ?? null,
+                                inField: el != null && document.activeElement === el,
+                                onSurface: document.activeElement?.matches('${surface}') ?? false,
+                                side: el?.closest("[data-keyboard-side]")?.getAttribute("data-keyboard-side") ?? null,
+                            };
+                        })()`);
+                    const before = await read();
+                    await lookKey(h, "Escape", "Escape", 27);
+                    await polishNap(300);
+                    const after = await read();
+                    // the text is the draft's, which the next run of this step would find
+                    await h.ev(`(() => {
+                        const el = ${FIELD};
+                        if (el) {
+                            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "");
+                            el.dispatchEvent(new Event("input", { bubbles: true }));
+                        }
+                        return true;
+                    })()`);
+                    const ok =
+                        drew &&
+                        before.inField &&
+                        before.side === "pane" &&
+                        !after.inField &&
+                        after.onSurface &&
+                        after.value === TYPED &&
+                        after.side === "pane";
+                    return { ok, drew, before, after };
+                };
+                const zoom = (id) =>
+                    agentPage(
+                        h,
+                        `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, ${JSON.stringify(id)});
+                        return true;`
+                    );
+
+                await agentPage(
+                    h,
+                    `const S = await mod("app/view/agents/brainstormstore.ts");
+                    S.openBrainstormAt(${JSON.stringify(ctx.agentId)}, {});
+                    S.openBrainstormDesign(${JSON.stringify(ctx.agentId)}, false);
+                    return true;`
+                );
+                const agent = await leave("[data-cockpit-surface-wrap]");
+                await h.goto("cockpit");
+                await zoom(ctx.agentId);
+                const zoomed = await leave("[data-cockpit-surface]");
+                await h.shot(SHOT(15, "answer-left-zoom"));
+                await zoom(null);
+                await h.goto("agent");
+                await focusAgent(h, ctx.agentId);
+                const back = await closePaneTabs(h, ctx);
+                return [agent.ok && zoomed.ok && back, { agent, zoomed, back }];
             });
 
             await step("an edit typed on a part in the Brainstorm tab is still open with its text after another agent and back, and after another pane tab and back; the box takes the focus only on Edit, and Esc closes it", async () => {

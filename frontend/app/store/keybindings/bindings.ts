@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { launchPiTab } from "@/app/cockpit/cockpit-actions";
+import { paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
 import {
     confirmResMon,
     dispatchResMon,
@@ -17,7 +18,7 @@ import { confirmCloseSession, driveAgent } from "@/app/view/agents/agentactions"
 import { paneShown, showPane, type PaneKind } from "@/app/view/agents/agentpanes";
 import { AgentsViewModel, SURFACE_ORDER, type SurfaceKey } from "@/app/view/agents/agents";
 import { answerDigitTarget, moveCursor, type AgentVM } from "@/app/view/agents/agentsviewmodel";
-import { enterAction, pickAdvance } from "@/app/view/agents/askflow";
+import { backQuestion, enterAction, pickAdvance } from "@/app/view/agents/askflow";
 import {
     checkMain,
     checkReview,
@@ -58,6 +59,7 @@ import {
     stepCanvasWindow,
     type CanvasState,
 } from "@/app/view/agents/canvasstore";
+import type { ArrowKey } from "@/app/view/agents/cockpitgridmodel";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { sendPendingComments } from "@/app/view/agents/commentsend";
 import { sideJumpTarget, type CompareRow } from "@/app/view/agents/comparerows";
@@ -77,6 +79,7 @@ import { docReviewAtom, parseDocReview } from "@/app/view/agents/docreview";
 import { filesStateAtom, reloadChanges } from "@/app/view/agents/filesstore";
 import { listOrder, stepInList, treeModeAtom } from "@/app/view/agents/filetree";
 import { isFinalStageId } from "@/app/view/agents/finalstage";
+import { fallbackFocusAtom } from "@/app/view/agents/focusfallback";
 import {
     clearHistoryFilters,
     graphOnAtom,
@@ -86,12 +89,21 @@ import {
 } from "@/app/view/agents/githistorystore";
 import { anyFilterActive } from "@/app/view/agents/historyquery";
 import { judgeRecordsAtom } from "@/app/view/agents/judgestore";
-import { pressMemoryRow, shownMemoryKey, stepMemorySelection, undoMemoryLine } from "@/app/view/agents/memorystore";
 import {
+    memoryButtonRow,
+    memoryUndoLine,
+    pressMemoryRow,
+    shownMemoryKey,
+    stepMemorySelection,
+    undoMemoryLine,
+} from "@/app/view/agents/memorystore";
+import {
+    closableShownTab,
     closeShownTab,
     keyboardSide,
     moveKeyboard,
     onLeftSide,
+    pageShownTab,
     shownPaneHost,
     sideOf,
     stepPaneTab,
@@ -106,15 +118,22 @@ import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { isEndedWorkerId } from "@/app/view/agents/runlineage";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
-import { transcriptNavAtom, type TranscriptNav } from "@/app/view/agents/transcriptcursorstore";
+import type { PageMove } from "@/app/view/agents/transcriptcursormodel";
+import {
+    transcriptNavAtom,
+    transcriptPagerAtom,
+    type TranscriptNav,
+    type TranscriptPager,
+} from "@/app/view/agents/transcriptcursorstore";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageBackStep } from "@/app/view/agents/usagenav";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
+import { cockpitBoardAtom, type CockpitBoardNav } from "@/app/view/agents/usecockpitkeyboard";
 import { stepListBoard } from "@/app/view/agents/workspacecanvastabmodel";
 import { stepChangesHunk } from "@/app/view/agents/workspacechangesstore";
 import { kickoffPickable } from "@/app/view/agents/workspaceinitiativemodel";
 import { tabKey, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
-import { editNoteTab, noteTabAtom, noteTabBack } from "@/app/view/agents/workspacenotestore";
+import { editNoteTab, noteTabAtom, noteTabBack, resumeNoteTab } from "@/app/view/agents/workspacenotestore";
 import { graphEscapeKey, toLanes } from "@/app/view/agents/workspacerungraphmodel";
 import { rendersNow, updateWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { boardOwnsEscapeAtom, runBoardEscape } from "@/app/view/boards/boardstore";
@@ -157,7 +176,7 @@ import {
 import { checkJiraOpenAtom } from "@/app/view/jarvis/jiracheck";
 import { openTarget, peekTarget } from "@/app/view/jarvis/openref";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
-import { backToOrigin } from "@/app/view/jarvis/returnsurface";
+import { backToOrigin, switchSurface } from "@/app/view/jarvis/returnsurface";
 import { listNavAtom } from "./listnav";
 import { TO_PAGE, type Binding, type KeyContext } from "./types";
 
@@ -218,9 +237,18 @@ const navigateStrict = (ctx: KeyContext) => !ctx.editable && !ctx.modalOpen;
 // layer yields to. An overlay-layer Escape beside it cannot be ordered under it, so it stands down here instead.
 const noEscapeMenuOpen = () => globalStore.get(escapeMenusOpenAtom) === 0;
 
-// Deep (non-home) surfaces whose Escape returns to the Cockpit. Excludes cockpit (already home), agent
-// (owns Escape via buildAgentBindings: exit fullscreen / back), and settings.
-const ESC_HOME_SURFACES = new Set<SurfaceKey>(["jarvis", "sessions", "files", "usage", "code", "boards"]);
+// Deep (non-home) surfaces whose Escape goes back, else to the Cockpit. Excludes cockpit (already home) and agent
+// (owns Escape via buildAgentBindings: exit fullscreen / back).
+const ESC_HOME_SURFACES = new Set<SurfaceKey>([
+    "jarvis",
+    "sessions",
+    "files",
+    "usage",
+    "code",
+    "boards",
+    "setup",
+    "settings",
+]);
 
 // Escape on a deep surface navigates (back, else home) only when nothing on screen owns it. A surface's own Escape
 // (Diff's compare and filters, a board's selection, Usage's Back step) and Hub's plan menu win by layer; these are
@@ -239,12 +267,10 @@ const escapeNavigates = (ctx: KeyContext): boolean =>
     !(ctx.surface === "jarvis" && globalStore.get(graphPeekOpenAtom)) &&
     !globalStore.get(autonomyPanelOpenAtom) &&
     // and the pet's peek, for the same reason again — it is global chrome, so it can be open
-    // on ANY of these surfaces, not just Jarvis
-    !globalStore.get(petPeekOpenAtom) &&
-    // on Diff, files:exit-compare takes Escape by layer; a compare left on after leaving Diff has always held
-    // Escape on the other deep surfaces too, which this keeps. The DAG modal is not here: over Hub it counts as a
-    // modal (deriveKeyContext), and only Hub mounts it, so its state left set elsewhere owns nothing
-    !(ctx.surface !== "files" && globalStore.get(compareOnAtom));
+    // on ANY of these surfaces, not just Jarvis.
+    // The DAG modal is not here: over Hub it counts as a modal (deriveKeyContext), and only Hub mounts it, so its
+    // state left set elsewhere owns nothing
+    !globalStore.get(petPeekOpenAtom);
 
 // Usage's By work Back step while Usage shows, else null. The three atoms are all read whatever they
 // hold, so the PREDICATE_ATOMS completeness sweep sees each of them.
@@ -362,7 +388,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         group: "Global",
         label: `Jump to ${surface}`,
         paletteHidden: true, // duplicates the go-target for the same surface, with a worse label
-        run: () => globalStore.set(model.surfaceAtom, surface),
+        run: () => switchSurface(model.surfaceAtom, surface),
     }));
 
     const goBindings: Binding[] = GO_TARGETS.map((t) => ({
@@ -372,7 +398,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         group: "Go to",
         label: t.label,
         when: navigate,
-        run: () => globalStore.set(model.surfaceAtom, t.surface),
+        run: () => switchSurface(model.surfaceAtom, t.surface),
     }));
 
     return [
@@ -582,6 +608,8 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
     ];
 }
 
+const ZOOM_BOX = "[data-cockpit-zoom-center] [data-rendered-composer] textarea";
+
 // The Cockpit's zoomed view. Performed here, unlike the grid's keys (buildCockpitBindings), and always registered with
 // the global set, so they hold whatever the surface mounts. Esc and Enter stay the composer's while it has focus: Esc
 // there stops the agent, as on the Agent surface.
@@ -593,7 +621,8 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             keys: "Escape",
             group: "Cockpit",
             label: "Back to all sessions",
-            when: zoomKeys,
+            // an open output peek's Esc is shelltask:back's, in this layer
+            when: (ctx) => zoomKeys(ctx) && globalStore.get(shellTaskPeekAtom) == null,
             run: () => globalStore.set(cockpitZoomAtom, null),
         },
         {
@@ -603,8 +632,8 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             group: "Cockpit",
             label: "Type in the session's message box",
             paletteHidden: true, // a posture key, pressed while looking at the view
-            when: zoomKeys,
-            run: () => enterInput("[data-cockpit-zoom-center] [data-rendered-composer] textarea"),
+            when: (ctx) => zoomKeys(ctx) && shownInput(ZOOM_BOX) != null,
+            run: () => enterInput(ZOOM_BOX),
         },
         {
             // Shift+Enter, since Enter acts on the zoomed transcript's cursor (transcript:open, in buildAgentBindings)
@@ -667,6 +696,9 @@ function tabBackStep(
 // the hosts' focusable containers (renderedcomposer.tsx's HOST_SURFACE), whose keys need no focused control
 const PANE_HOST_DOM = { agent: "[data-cockpit-surface-wrap]", zoom: "[data-cockpit-surface]" } as const;
 const PANE_DOM = "[data-workspace-pane]";
+// focus inside a File tab's card (codepeekcard.tsx's tab variant), as against a peek card over the terminal
+const focusInFileTab = (): boolean =>
+    (globalThis.document?.activeElement as Element | null | undefined)?.closest?.('[data-peek-variant="tab"]') != null;
 // the Cockpit zoom's Rendered view, beside its pane: its docked question and permission prompt are read inside it
 const ZOOM_CENTER_DOM = "[data-cockpit-zoom-center]";
 
@@ -748,6 +780,14 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
     });
     // the side keys are postures, pressed while looking at the screen
     const posture = (b: Binding): Binding => ({ ...b, paletteHidden: true });
+    const keyedPane = (ctx: KeyContext) => onSide(ctx, "pane");
+    const pageTab =
+        (move: PageMove) =>
+        (ctx: KeyContext): false | void => {
+            if (!keyedPane(ctx) || !pageShownTab(move)) {
+                return false;
+            }
+        };
     const shown = (ctx: KeyContext) => hostFor(ctx) != null;
     const shownNote = (ctx: KeyContext, mode: "read" | "edit"): { host: PaneHost; tab: NoteTab } | null => {
         const host = hostFor(ctx);
@@ -770,15 +810,38 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
             shown,
             act((h) => stepPaneTab(h, 1))
         ),
-        pane("pane:close", "x", "Close the pane's shown tab", shown, act(closeShownTab)),
+        pane(
+            "pane:close",
+            "x",
+            "Close the pane's shown tab",
+            (ctx) => {
+                const host = hostFor(ctx);
+                return host != null && closableShownTab(host) != null;
+            },
+            act(closeShownTab)
+        ),
+        // in the editor, with the keyboard on the pane outside its fields (hostFor is strict), e types in it again
         pane(
             "pane:edit-note",
             "e",
-            "Edit the note in the pane's shown tab",
-            (ctx) => shownNote(ctx, "read") != null,
+            "Edit the note in the pane's shown tab, or type in its editor again",
             (ctx) => {
-                const note = shownNote(ctx, "read");
-                return note != null && editNoteTab(note.host.paneKey, note.tab.ref);
+                // read whatever the pane shows, so the completeness sweep sees it
+                const listed = globalStore.get(paletteNotesAtom);
+                const read = shownNote(ctx, "read");
+                // a note gone from the list has no editor to open (editNoteTab)
+                return (
+                    (read != null && listed?.some((n) => n.id === read.tab.ref) === true) ||
+                    (onSide(ctx, "pane") && shownNote(ctx, "edit") != null)
+                );
+            },
+            (ctx) => {
+                const read = shownNote(ctx, "read");
+                if (read != null) {
+                    return editNoteTab(read.host.paneKey, read.tab.ref);
+                }
+                const editing = onSide(ctx, "pane") ? shownNote(ctx, "edit") : null;
+                return editing != null && resumeNoteTab(editing.host.paneKey, editing.tab.ref);
             }
         ),
         // the note editor's back step, with the keyboard on the pane but not in its fields, which take their own Esc
@@ -797,6 +860,10 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
             )
         ),
         pane("pane:toggle", "d", "Collapse or restore the pane", shown, act(togglePaneCollapsed)),
+        posture(pane("pane:page-down", "PageDown", "Scroll the shown tab down a page", keyedPane, pageTab("down"))),
+        posture(pane("pane:page-up", "PageUp", "Scroll the shown tab up a page", keyedPane, pageTab("up"))),
+        posture(pane("pane:top", "Home", "Scroll to the top of the shown tab", keyedPane, pageTab("top"))),
+        posture(pane("pane:bottom", "End", "Scroll to the bottom of the shown tab", keyedPane, pageTab("bottom"))),
         posture(
             pane(
                 "pane:to-left",
@@ -846,6 +913,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         return c != null && c.surface === ctx.surface && onLeftSide(model, ctx);
     };
     const rowPeek = () => globalStore.get(listNavAtom)?.peekTarget?.() ?? null;
+    const canMove = (ctx: KeyContext) => active(ctx) && globalStore.get(listNavAtom)!.navigableIds.length > 0;
     const move = (delta: number) => {
         const c = globalStore.get(listNavAtom);
         if (c == null) {
@@ -872,7 +940,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "j",
             group: "Navigation",
             label: "Next item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(1),
         },
@@ -882,7 +950,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "k",
             group: "Navigation",
             label: "Previous item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(-1),
         },
@@ -892,7 +960,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "ArrowDown",
             group: "Navigation",
             label: "Next item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(1),
         },
@@ -902,7 +970,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "ArrowUp",
             group: "Navigation",
             label: "Previous item",
-            when: active,
+            when: canMove,
             paletteHidden: true,
             run: () => move(-1),
         },
@@ -912,7 +980,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "Enter",
             group: "Navigation",
             label: "Open / activate item",
-            when: active,
+            when: (ctx) => active(ctx) && globalStore.get(listNavAtom)?.activate != null,
             paletteHidden: true,
             run: activate,
         },
@@ -952,6 +1020,8 @@ const onStage = (ctx: KeyContext) => onJarvis(ctx) && !globalStore.get(graphPeek
 // keyboard, so the pane's keys stand down for it (no binding of either claims these keys, so this is the pane's own
 // domain, not a neighbour's)
 const onPane = (ctx: KeyContext) => onStage(ctx) && globalStore.get(trackerMenuAtom) == null && noEscapeMenuOpen();
+
+const WORK_ON_BUTTON = '[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]';
 
 export function buildJarvisGraphBindings(): Binding[] {
     return [
@@ -1016,8 +1086,9 @@ export function buildJarvisBindings(): Binding[] {
             keys: "w",
             group: "Hub",
             label: "Work on the initiative under the cursor, or go to its open agent",
-            when: onStage,
-            run: () => clickThrough('[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]'),
+            // only a row with a Work on button has one to press
+            when: (ctx) => onStage(ctx) && globalThis.document?.querySelector(WORK_ON_BUTTON) != null,
+            run: () => clickThrough(WORK_ON_BUTTON),
         },
         {
             id: "jarvis:chunk-up",
@@ -1055,13 +1126,10 @@ export function buildJarvisBindings(): Binding[] {
     ];
 }
 
-// Cockpit-grid triage keys. The rich cockpit surface handles these itself (usecockpitkeyboard.ts) —
-// they need live cursor + layout state (the board's tiles, the Idle line) that the registry has no clean
-// hold on. Registered here purely so the ONE cheat sheet (Shift+?) documents them: `run` returns TO_PAGE
-// so the dispatcher never consumes the key — it passes through to the surface's own onKeyDown. This is
-// the single source of truth for these keys' documentation (the old hand-written help overlay is gone).
-// While a session is zoomed the zoom's own keys (buildCockpitZoomBindings) hold Enter and the pane's (buildPaneBindings)
-// d instead, and Space returns to the board.
+// The Cockpit board's keys, run on the controller the board publishes (usecockpitkeyboard.ts), so they act wherever focus
+// sits. A control reached with Tab keeps Enter and Space, as the dispatcher lets it. While a session is zoomed the
+// zoom's own keys (buildCockpitZoomBindings) hold Enter and the pane's (buildPaneBindings) d instead, and Space returns
+// to the board.
 export function buildCockpitBindings(): Binding[] {
     const on =
         (zoomed: boolean) =>
@@ -1070,33 +1138,77 @@ export function buildCockpitBindings(): Binding[] {
             !ctx.editable &&
             !ctx.modalOpen &&
             (globalStore.get(cockpitZoomAtom) != null) === zoomed;
-    const doc = (id: string, keys: string, label: string, zoomed = false): Binding => ({
+    // posture keys, pressed while looking at the board, so none is a palette row
+    const key = (
+        id: string,
+        keys: string,
+        label: string,
+        act: (b: CockpitBoardNav) => boolean,
+        can: (b: CockpitBoardNav) => boolean = (b) => b.hasStops()
+    ): Binding => ({
         id,
         layer: "surface",
         keys,
         group: "Cockpit",
         label,
-        when: on(zoomed),
-        // documentation-only, so a palette row would be a dead button: run() deliberately performs
-        // nothing, and the surface's own onKeyDown never sees a click. The cheat sheet still lists them.
+        // a key with nothing to act on passes to the page, and the footer does not name it
+        when: (ctx) => {
+            // read whatever the ctx, so the PREDICATE_ATOMS completeness sweep sees it
+            const board = globalStore.get(cockpitBoardAtom);
+            return on(false)(ctx) && board != null && can(board);
+        },
         paletteHidden: true,
-        run: () => TO_PAGE, // never consume — usecockpitkeyboard.ts performs the action
+        // run() still declines what when() lets through: a drag, or Alt+arrows with no size to take
+        run: () => {
+            const board = globalStore.get(cockpitBoardAtom);
+            return board != null && act(board);
+        },
     });
-    return [
-        doc(
-            "cockpit:move",
+    const arrows: [string, ArrowKey, string, string][] = [
+        [
+            "left",
+            "ArrowLeft",
+            "The session to the left on the board (the one sharing most of that edge); along the Idle line, the previous name",
+            "Narrow the selected session's tile by one cell",
+        ],
+        [
+            "right",
+            "ArrowRight",
+            "The session to the right on the board (the one sharing most of that edge); along the Idle line, the next name",
+            "Widen the selected session's tile by one cell; the others refit around it",
+        ],
+        ["up", "ArrowUp", "The session above on the board", "Shorten the selected session's tile by one cell"],
+        [
+            "down",
             "ArrowDown",
-            "Move to the session across that edge (← → ↑ ↓); down from the board's bottom edge to the Idle line"
+            "The session below on the board; down from the board's bottom edge to the Idle line",
+            "Heighten the selected session's tile by one cell; the others refit around it",
+        ],
+    ];
+    return [
+        ...arrows.flatMap(([dir, arrow, move, resize]) => [
+            key(`cockpit:move-${dir}`, arrow, move, (b) => b.move(arrow)),
+            key(`cockpit:resize-${dir}`, `Alt:${arrow}`, resize, (b) => b.resize(arrow)),
+        ]),
+        key("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in", (b) => b.zoom()),
+        key(
+            "cockpit:dismiss",
+            "d",
+            "Dismiss the session to the Idle line",
+            (b) => b.dismiss(),
+            (b) => b.canDismiss()
         ),
-        doc(
-            "cockpit:resize",
-            "Alt:ArrowRight",
-            "Resize the selected session's tile by one cell: → ↓ grow it, ← ↑ shrink it"
-        ),
-        doc("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in"),
-        doc("cockpit:dismiss", "d", "Dismiss the session to the Idle line"),
-        doc("cockpit:open", "Enter", "Open the session on the Agent surface"),
-        doc("cockpit:zoom-space", "Space", "Back to all sessions, outside a text field", true),
+        key("cockpit:open", "Enter", "Open the session on the Agent surface", (b) => b.open()),
+        {
+            id: "cockpit:zoom-space",
+            layer: "surface",
+            keys: "Space",
+            group: "Cockpit",
+            label: "Back to all sessions, outside a text field",
+            when: on(true),
+            paletteHidden: true,
+            run: () => globalStore.set(cockpitZoomAtom, null),
+        },
     ];
 }
 
@@ -1178,21 +1290,28 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         }
         moveReviewCursor(b.agentId, reviewIds(b), delta);
     };
-    // the key picks for the row as its button does; with no row or no pick for it, or while the agent writes (the
-    // row's buttons are locked then too), the key passes on
-    const pickReview = (pickFor: (row: ReviewRow) => PartPick | null) => (ctx: KeyContext) => {
+    // the cursor row's pick for a key, as its button makes it: none with no row or no pick for it, or while the agent
+    // writes (the row's buttons are locked then too)
+    const reviewPick = (ctx: KeyContext, pickFor: (row: ReviewRow) => PartPick | null) => {
         const b = reviewAt(ctx);
         if (b == null || shownBrainstormFile(b.s)?.working != null) {
-            return false;
+            return null;
         }
         const row = reviewRow(b);
         const pick = row == null ? null : pickFor(row);
-        const agent = globalStore.get(model.agentsAtom).find((x) => x.id === b.agentId);
-        if (row == null || pick == null || agent == null) {
-            return false;
-        }
-        pickPart(agent, row.id, pick).catch((e) => reportSendFailure(agent.id, e));
+        return pick == null ? null : { agentId: b.agentId, rowId: row!.id, pick };
     };
+    const reviewPickKey = (pickFor: (row: ReviewRow) => PartPick | null): Pick<Binding, "when" | "run"> => ({
+        when: (ctx) => reviewPick(ctx, pickFor) != null,
+        run: (ctx) => {
+            const chosen = reviewPick(ctx, pickFor);
+            const agent = globalStore.get(model.agentsAtom).find((x) => x.id === chosen?.agentId);
+            if (chosen == null || agent == null) {
+                return false;
+            }
+            pickPart(agent, chosen.rowId, chosen.pick).catch((e) => reportSendFailure(agent.id, e));
+        },
+    });
     // the board the shown brainstorm opens the canvas window on: the focused answer's, else the asked question's first
     // (the judge's wait included), or the review cursor's part's first. null in the design list, while the agent
     // writes, and under the narrow history. The window decides its tabs itself
@@ -1314,7 +1433,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // session, with no field or modal holding the keys. Every transcript key reads this one predicate, so which side
     // holds the keyboard gates them in one place
     const transcriptNav = (ctx: KeyContext): TranscriptNav | null => {
-        if (ctx.editable || ctx.modalOpen || !onLeftSide(model, ctx)) {
+        if (ctx.editable || ctx.modalOpen || !onLeftSide(model, ctx) || globalStore.get(shellTaskPeekAtom) != null) {
             return null;
         }
         const t = globalStore.get(transcriptNavAtom);
@@ -1324,15 +1443,33 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         if (ctx.surface === "cockpit") {
             return zoomedOnCockpit(ctx) === t.agentId ? t : null;
         }
-        const shown =
-            ctx.surface === "agent" &&
-            globalStore.get(shellTaskPeekAtom) == null &&
-            renderableId() === t.agentId &&
-            rendered();
+        const shown = ctx.surface === "agent" && renderableId() === t.agentId && rendered();
         return shown ? t : null;
     };
     const transcriptKeys = (ctx: KeyContext) => transcriptNav(ctx) != null;
+    // where a shell task's output peek opens: the Agent surface (a tree row, a job's transcript row) and the Cockpit zoom
+    // (a job's transcript row)
+    const peekHost = (ctx: KeyContext) => ctx.surface === "agent" || zoomedOnCockpit(ctx) != null;
+    // an open peek holds the keys under it, outside a field
+    const peekHolds = (ctx: KeyContext) =>
+        peekHost(ctx) && !ctx.editable && !ctx.modalOpen && globalStore.get(shellTaskPeekAtom) != null;
     const walk = (delta: 1 | -1) => (ctx: KeyContext) => transcriptNav(ctx)?.step(delta);
+    // what the paging keys scroll: the transcript the cursor walks, else a view with no cursor in the Agent surface's
+    // center (a finished worker's transcript, or a subagent's over its parent's), under the same guards
+    const shownPager = (ctx: KeyContext): TranscriptPager | null => {
+        const t = transcriptNav(ctx);
+        if (t != null) {
+            return t;
+        }
+        if (ctx.editable || ctx.modalOpen || ctx.surface !== "agent" || !onLeftSide(model, ctx)) {
+            return null;
+        }
+        const p = globalStore.get(transcriptPagerAtom);
+        const shown = globalStore.get(focusSubagentAtom)?.agentId ?? focusId();
+        return p != null && globalStore.get(shellTaskPeekAtom) == null && p.agentId === shown ? p : null;
+    };
+    const pageKeys = (ctx: KeyContext) => shownPager(ctx) != null;
+    const pageBy = (move: PageMove) => (ctx: KeyContext) => shownPager(ctx)?.page(move);
     // the Rendered view whose docked question and permission prompt the transcript side answers: the Agent surface's
     // focused agent, or the Cockpit zoom's session. The Agent surface stays mounted off-screen, so each host's docks are
     // read inside its own container, never another host's
@@ -1340,17 +1477,43 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ctx.surface === "cockpit"
             ? { agentId: zoomedOnCockpit(ctx), scope: ZOOM_CENTER_DOM }
             : { agentId: renderableId(), scope: PANE_HOST_DOM.agent };
+    // the row the Agent surface focused by itself when the focused row left (focusfallback.ts): a key pressed next was
+    // meant for the row that left, so it answers nothing there until a click or another key
+    const fallbackHeld = (ctx: KeyContext) => {
+        const held = ctx.surface === "agent" ? globalStore.get(fallbackFocusAtom) : null;
+        return held != null && held === focusId();
+    };
     // the docks sit under the transcript, so they answer from the left side only, on either host
-    const askKeys = (ctx: KeyContext) => (nav(ctx) || zoomKeys(ctx)) && !ctx.editable && onLeftSide(model, ctx);
+    const askKeys = (ctx: KeyContext) =>
+        (nav(ctx) || zoomKeys(ctx)) && !ctx.editable && onLeftSide(model, ctx) && !fallbackHeld(ctx);
     // the ask dock draws only for an asking agent, and a host mounts one agent's view, so a dock in the host is its
     // agent's
     const renderedAsker = (host: AskHost): AgentVM | null => {
-        if (host.agentId == null || document.querySelector(`${host.scope} [data-rendered-ask]`) == null) {
+        if (host.agentId == null || globalThis.document?.querySelector(`${host.scope} [data-rendered-ask]`) == null) {
             return null;
         }
         const agent = globalStore.get(model.agentsAtom).find((a) => a.id === host.agentId);
         return agent?.state === "asking" ? agent : null;
     };
+    const permissionButton = (host: AskHost, i: number) =>
+        globalThis.document?.querySelector<HTMLButtonElement>(
+            `${host.scope} [data-permission-band] [data-permission-choice="${i}"]`
+        );
+    // the answer keys are live only with a prompt or a question docked to take them, which is also when the footer
+    // names them. The DOM reads come last, after the atoms the completeness test sweeps for
+    const digitDocked = (ctx: KeyContext, i: number): boolean => {
+        if (!askKeys(ctx)) {
+            return false;
+        }
+        const host = askHost(ctx);
+        return permissionButton(host, i) != null || renderedAsker(host) != null;
+    };
+    // Enter is the question's, not the transcript's, unless the cursor is on an entry and no control of the ask card
+    // has focus
+    const enterAnswers = (ctx: KeyContext): boolean =>
+        askKeys(ctx) &&
+        renderedAsker(askHost(ctx)) != null &&
+        ((transcriptNav(ctx)?.passes() ?? true) || document.activeElement?.closest?.("[data-rendered-ask]") != null);
     const askAnswers = (id: string) => ({
         sel: globalStore.get(model.answerSelAtom)[id] ?? {},
         txt: globalStore.get(model.answerTextAtom)[id] ?? {},
@@ -1416,19 +1579,57 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             run: () => globalStore.set(focusSubagentAtom, null),
         },
         {
-            // guarded as subagent:back is, so Esc in an open row rename or modal is theirs
+            // guarded as subagent:back is, so Esc in an open row rename or modal is theirs. The zoom's transcript draws a
+            // job's row too, whose peek this closes before cockpit:zoom-back
             id: "shelltask:back",
             layer: "view",
             keys: "Escape",
             group: "Agent",
             label: "Close the shell task output peek",
             when: (ctx) =>
-                ctx.surface === "agent" &&
+                peekHost(ctx) &&
                 !ctx.modalOpen &&
                 globalStore.get(renamingRowAtom) == null &&
                 globalStore.get(shellTaskPeekAtom) != null,
             run: () => globalStore.set(shellTaskPeekAtom, null),
         },
+        {
+            // Enter opened a job's peek from the transcript's cursor, which the peek hides, so Enter closes it too. A focused
+            // button keeps its own Enter, as does the code peek's card
+            id: "shelltask:close",
+            layer: "overlay",
+            keys: "Enter",
+            group: "Agent",
+            label: "Close the shell task output peek",
+            paletteHidden: true,
+            when: (ctx) => peekHolds(ctx) && !codePeekFocused(),
+            run: () => {
+                if (document.activeElement?.tagName === "BUTTON") {
+                    return false;
+                }
+                globalStore.set(shellTaskPeekAtom, null);
+            },
+        },
+        // the peek floats over the transcript, the tree and the pane: nothing under it moves while it is open
+        ...(
+            [
+                ["j", "j"],
+                ["k", "k"],
+                ["down", "ArrowDown"],
+                ["up", "ArrowUp"],
+            ] as const
+        ).map(
+            ([name, keys]): Binding => ({
+                id: `shelltask:hold-${name}`,
+                layer: "overlay",
+                keys,
+                group: "Agent",
+                label: "Nothing under an open output peek moves",
+                paletteHidden: true,
+                when: peekHolds,
+                run: () => {},
+            })
+        ),
         {
             // Esc in the terminal interrupts the agent, so the peek takes the key only while focus is inside its
             // card (codePeekFocusedAtom). It is not gated on editable: the card's Monaco textarea is editable. Every
@@ -1439,8 +1640,34 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "Escape",
             group: "Agent",
             label: "Close the code peek",
-            when: (ctx) => ctx.surface === "agent" && codePeekFocused() && !ctx.modalOpen && noEscapeMenuOpen(),
+            when: (ctx) =>
+                ctx.surface === "agent" &&
+                codePeekFocused() &&
+                !ctx.modalOpen &&
+                noEscapeMenuOpen() &&
+                !focusInFileTab(),
             run: () => closePeek(),
+        },
+        {
+            // a File tab's card is the tab, which only x closes: Esc moves focus out of it to the host, so the
+            // keyboard stays on the pane (focus inside the pane gave it the keyboard) and the next Esc is pane:return.
+            // On both hosts that draw the tab, the Agent surface and the Cockpit zoom
+            id: "codepeek:leave-tab",
+            layer: "overlay",
+            keys: "Escape",
+            group: "Agent",
+            label: "Leave a File tab's card, the keyboard staying on the pane",
+            paletteHidden: true,
+            when: (ctx) =>
+                (ctx.surface === "agent" || zoomedOnCockpit(ctx) != null) &&
+                codePeekFocused() &&
+                !ctx.modalOpen &&
+                noEscapeMenuOpen() &&
+                focusInFileTab(),
+            run: (ctx) =>
+                document
+                    .querySelector<HTMLElement>(ctx.surface === "agent" ? PANE_HOST_DOM.agent : PANE_HOST_DOM.zoom)
+                    ?.focus({ preventScroll: true }),
         },
         {
             id: "codepeek:open",
@@ -1606,7 +1833,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             label: "Act on the cursor entry: expand a tool call, open a subagent or a file link",
             paletteHidden: true,
             when: transcriptKeys,
-            // a focused button's Enter is its own press. "pass" (the ask card, or no cursor drawn) goes down to
+            // a focused button's Enter is its own press. "pass" (the ask card, or no cursor drawn) goes on to
             // agent:ask-submit; an entry with no action ends the walk, so a cursor on a message never answers a question
             run: (ctx) => {
                 const t = transcriptNav(ctx);
@@ -1629,6 +1856,47 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             paletteHidden: true,
             when: transcriptKeys,
             run: (ctx) => transcriptNav(ctx)?.newest(),
+        },
+        {
+            id: "transcript:page-down",
+            layer: "view",
+            keys: "PageDown",
+            group: "Transcript",
+            label: "Scroll the transcript down a page",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("down"),
+        },
+        {
+            id: "transcript:page-up",
+            layer: "view",
+            keys: "PageUp",
+            group: "Transcript",
+            label: "Scroll the transcript up a page",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("up"),
+        },
+        {
+            id: "transcript:top",
+            layer: "view",
+            keys: "Home",
+            group: "Transcript",
+            label: "Scroll to the top of the loaded transcript",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("top"),
+        },
+        {
+            // Shift+G's twin
+            id: "transcript:bottom",
+            layer: "view",
+            keys: "End",
+            group: "Transcript",
+            label: "Jump to the newest entry and follow again",
+            paletteHidden: true,
+            when: pageKeys,
+            run: pageBy("bottom"),
         },
         {
             id: "agent:brainstorm-review-next",
@@ -1671,8 +1939,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "y",
             group: "Agent",
             label: "Keep the review's change (confirm a guess)",
-            when: inReview,
-            run: pickReview((row) =>
+            ...reviewPickKey((row) =>
                 row.action === "keep-restore" ? "keep" : row.action === "confirm" ? "confirm" : null
             ),
         },
@@ -1682,8 +1949,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "u",
             group: "Agent",
             label: "Put mine back in the review",
-            when: inReview,
-            run: pickReview((row) => (row.action === "keep-restore" ? "restore" : null)),
+            ...reviewPickKey((row) => (row.action === "keep-restore" ? "restore" : null)),
         },
         {
             id: "agent:toggle-rail",
@@ -1767,12 +2033,10 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: `Answer the permission prompt with choice ${i + 1}`,
                 paletteHidden: true,
-                when: askKeys,
+                when: (ctx) => digitDocked(ctx, i),
                 run: (ctx) => {
                     const host = askHost(ctx);
-                    const button = document.querySelector<HTMLButtonElement>(
-                        `${host.scope} [data-permission-band] [data-permission-choice="${i}"]`
-                    );
+                    const button = permissionButton(host, i);
                     if (button == null) {
                         return pickAskDigit(host, i + 1);
                     }
@@ -1784,15 +2048,16 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             })
         ),
         {
-            // under transcript:open, which passes Enter down while the cursor is on the ask card or not drawn
+            // in transcript:open's layer and registered after it, so it takes what that passes on. A layer lower it would
+            // be shadowed, and the footer would never name it
             id: "agent:ask-submit",
-            layer: "surface",
+            layer: "view",
             keys: "Enter",
             group: "Agent",
             label: "Send the answer to the agent's question",
             paletteHidden: true,
             // the Agent surface's dock, or the Cockpit zoom's: its Rendered model is the Agent surface's
-            when: askKeys,
+            when: enterAnswers,
             // Enter on a button outside the dock is that button's own press. No lower layer claims Enter on either
             // host, so a decline reaches the page
             run: (ctx) => {
@@ -1808,6 +2073,28 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                     model.submitAnswer(asker.id);
                 } else {
                     selectAskQuestion(asker.id, action.qi);
+                }
+            },
+        },
+        {
+            // Backspace means back, as in Search: the previous part, so a wrong digit can be put right by key. The
+            // first part keeps the key, so a held Backspace stops there
+            id: "agent:ask-back",
+            layer: "surface",
+            keys: "Backspace",
+            group: "Agent",
+            label: "Back to the previous part of the agent's question",
+            paletteHidden: true,
+            when: (ctx) => askKeys(ctx) && (renderedAsker(askHost(ctx))?.ask?.questions?.length ?? 0) > 1,
+            run: (ctx) => {
+                const asker = renderedAsker(askHost(ctx));
+                const questions = asker?.ask?.questions ?? [];
+                if (asker == null || questions.length < 2) {
+                    return false;
+                }
+                const prev = backQuestion(questions, globalStore.get(model.answerTabAtom)[asker.id] ?? 0);
+                if (prev != null) {
+                    selectAskQuestion(asker.id, prev);
                 }
             },
         },
@@ -2119,6 +2406,27 @@ export function buildSessionsBindings(): Binding[] {
     ];
 }
 
+// Settings-surface keys, registered by the surface while it is mounted
+export function buildSettingsBindings(): Binding[] {
+    return [
+        {
+            id: "settings:search",
+            layer: "surface",
+            keys: "/",
+            group: "Settings",
+            label: "Search settings",
+            when: (ctx) => ctx.surface === "settings" && !ctx.editable && !ctx.modalOpen,
+            run: () => {
+                const el = document.querySelector<HTMLInputElement>("[data-settings-search]");
+                if (el == null) {
+                    return false;
+                }
+                el.focus();
+            },
+        },
+    ];
+}
+
 // false declines the key: no list showing, or already at that end (the list does not wrap)
 function stepFile(dir: 1 | -1): false | undefined {
     const active = globalStore.get(activeReviewAtom);
@@ -2414,6 +2722,8 @@ export function buildFilesBindings(): Binding[] {
 
 export function buildCodeBindings(model: AgentsViewModel): Binding[] {
     const on = (ctx: KeyContext) => ctx.surface === "code" && !ctx.editable && !ctx.modalOpen;
+    // a plain directory has no history to diff or blame against, as its disabled buttons say
+    const inRepo = (ctx: KeyContext) => on(ctx) && !globalStore.get(codePlainAtom);
     // Live whenever the tree pane holds focus. Focus is read from an atom, not the DOM:
     // store.test.ts evaluates every `when` in vitest's node environment, where document is
     // undefined. !editable matters because the inline name input lives INSIDE the tree — its
@@ -2481,12 +2791,8 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
             keys: "d",
             group: "Code",
             label: "Cycle the diff: HEAD, branch base, off (git repo)",
-            when: on,
+            when: inRepo,
             run: () => {
-                // a plain directory has no history to diff against, as its disabled Diff button says
-                if (globalStore.get(codePlainAtom)) {
-                    return false;
-                }
                 void cycleDiff();
             },
         },
@@ -2496,13 +2802,8 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
             keys: "b",
             group: "Code",
             label: "Toggle the blame column (switches to Source)",
-            when: on,
-            run: () => {
-                // a plain directory has no history, as its disabled Blame button says
-                if (!globalStore.get(codePlainAtom)) {
-                    toggleBlame();
-                }
-            },
+            when: inRepo,
+            run: () => toggleBlame(),
         },
         {
             id: "code:comment",
@@ -2771,13 +3072,19 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
 // enough to keep them off every other tab. a, x and u do what their button does, and nothing while it is disabled.
 export function buildMemoryBindings(): Binding[] {
     const on = (ctx: KeyContext) => ctx.surface === "setup" && !ctx.editable && !ctx.modalOpen;
-    const bind = (id: string, keys: string, label: string, run: () => void | boolean): Binding => ({
+    const bind = (
+        id: string,
+        keys: string,
+        label: string,
+        run: () => void | boolean,
+        can: () => boolean = () => true
+    ): Binding => ({
         id: `memory:${id}`,
         layer: "surface",
         keys,
         group: "Setup · Memory",
         label,
-        when: on,
+        when: (ctx) => on(ctx) && can(),
         run,
     });
     return [
@@ -2785,12 +3092,33 @@ export function buildMemoryBindings(): Binding[] {
         bind("prev", "k", "Previous row or line", () => stepMemorySelection(-1)),
         bind("next-arrow", "ArrowDown", "Next row or line", () => stepMemorySelection(1)),
         bind("prev-arrow", "ArrowUp", "Previous row or line", () => stepMemorySelection(-1)),
-        bind("apply", "a", "Press the selected row's main button", () => pressMemoryRow("primary")),
-        bind("keep", "x", "Press the selected row's keep button", () => pressMemoryRow("keep")),
-        bind("undo", "u", "Undo the selected line", () => {
-            const key = shownMemoryKey();
-            return key != null && undoMemoryLine(key);
-        }),
+        bind(
+            "apply",
+            "a",
+            "Press the selected row's main button",
+            () => pressMemoryRow("primary"),
+            () => memoryButtonRow("primary") != null
+        ),
+        bind(
+            "keep",
+            "x",
+            "Press the selected row's keep button",
+            () => pressMemoryRow("keep"),
+            () => memoryButtonRow("keep") != null
+        ),
+        bind(
+            "undo",
+            "u",
+            "Undo the selected line",
+            () => {
+                const key = shownMemoryKey();
+                return key != null && undoMemoryLine(key);
+            },
+            () => {
+                const key = shownMemoryKey();
+                return key != null && memoryUndoLine(key) != null;
+            }
+        ),
     ];
 }
 

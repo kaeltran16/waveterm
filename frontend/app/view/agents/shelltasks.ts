@@ -212,6 +212,15 @@ export function bufferedBy(command: string): string | undefined {
     return undefined;
 }
 
+/** Pure: the peek body's note in place of lines: none while the file is read or has lines; a file deleted (a job's
+ *  output is swept 7 days after it ends) is said to be gone, never to have no output yet. */
+export function outputNote(output: { lines: string[]; gone?: true } | null): string | null {
+    if (output == null || output.lines.length > 0) {
+        return null;
+    }
+    return output.gone ? "The output file is gone." : "No output yet.";
+}
+
 // a running command's output file unchanged this long reads as stalled rather than live
 const STALE_OUTPUT_MS = 60_000;
 

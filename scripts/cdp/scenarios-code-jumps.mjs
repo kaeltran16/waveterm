@@ -1,7 +1,20 @@
 // Code surface review fixes: code-jumps. Jumps land on their line (spec "Jumps into Code"): a search hit and F12
 // into another file land on the line, a hit deep in a markdown file scrolls Preview to its section, Back returns
 // to the earlier line, a folder link selects the folder, and in-page and cross-file anchors reach their heading.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { codeEval, makeCodeRepo, openFileInCode, openFolderInCode, removeCodeRepo } from "./scenarios-code-kit.mjs";
+import { polishWaitFor } from "./scenarios-shared.mjs";
+
+// the view model, read off the nav rail's props: surfaceAtom and diffScopeAtom live on the instance
+const AGENTS_MODEL = `(() => {
+    const nav = document.querySelector('nav');
+    const key = nav && Object.keys(nav).find((k) => k.startsWith('__reactFiber$'));
+    for (let f = key ? nav[key] : null; f != null; f = f.return) {
+        if (f.memoizedProps?.model?.surfaceAtom != null) return f.memoizedProps.model;
+    }
+    return null;
+})()`;
 
 const shot = (h, name) => h.shot(`cdp-shots/code-jumps-${name}.png`);
 
@@ -239,6 +252,71 @@ export const codeJumps = {
             step: "code-jumps: a doc.md#anchor link opens the doc at that heading",
             ok: cross?.landed === true && cross.at === true && cross.pending == null,
             detail: JSON.stringify(cross),
+        });
+
+        // 8. Enter on a file in Diff opens it in Code with the tree's cursor on it, not on the row left behind, and a
+        // pointer resting on another row does not read as a second cursor
+        await openFileInCode(h, "src/a.ts");
+        const changed = { "job.sh": "echo job\n", "test/stats.test.js": "// stats\n" };
+        for (const [rel, content] of Object.entries(changed)) {
+            mkdirSync(dirname(join(ctx.dir, rel)), { recursive: true });
+            writeFileSync(join(ctx.dir, rel), content);
+        }
+        await pageEval(h, `
+            const { projectDiffScope } = await mod("app/view/agents/agentdiffnav.ts");
+            S.globalStore.set((${AGENTS_MODEL}).diffScopeAtom, projectDiffScope("jumps", ${JSON.stringify(ctx.dir)}));
+        `);
+        const enterInDiff = async (name) => {
+            await h.goto("files");
+            const row = `document.querySelector('[data-changed-file-row="test/stats.test.js"]')`;
+            const listed = (await polishWaitFor(h, `!!${row}`, 10000)) === true;
+            await h.ev(`${row}?.click()`);
+            const shown = (await polishWaitFor(h, `document.querySelector('[data-diff-filename]')?.textContent?.includes("stats.test.js")`, 8000)) === true;
+            for (const type of ["keyDown", "keyUp"]) {
+                await h.cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+            }
+            const landed = await pageEval(h, `
+                const opened = await until(() => openPath() === "test/stats.test.js" && row("stats.test.js") != null, 8000);
+                await nap(SETTLE_MS);
+                const selected = rows().filter((r) => r.getAttribute("aria-selected") === "true");
+                return {
+                    opened,
+                    cursor: S.globalStore.get(C.codeCursorAtom),
+                    selected: selected.map((r) => r.querySelector("span.min-w-0")?.textContent),
+                };
+            `);
+            const at = await pageEval(h, `
+                const b = row("README.md")?.getBoundingClientRect();
+                return b == null ? null : { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+            `);
+            if (at != null) {
+                await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
+            }
+            const hover = await pageEval(h, `
+                const resting = await until(() => row("README.md")?.matches(":hover"), 4000);
+                const bg = (n) => { const r = row(n); return r == null ? null : getComputedStyle(r).backgroundColor; };
+                return { resting, hovered: bg("README.md"), cursor: bg("stats.test.js") };
+            `);
+            await shot(h, `diff-enter-${name}`);
+            await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+            const ok =
+                listed &&
+                shown &&
+                landed?.opened === true &&
+                landed.cursor === "test/stats.test.js" &&
+                landed.selected.join() === "stats.test.js" &&
+                !!hover?.resting &&
+                hover.hovered !== hover.cursor;
+            return { ok, listed, shown, landed, hover };
+        };
+        // Code already on the project, with another file under the cursor; then Code with nothing selected
+        const warm = await enterInDiff("warm");
+        await pageEval(h, `await C.selectProject(null); S.globalStore.set(C.lastCodeProjectAtom, null);`);
+        const cold = await enterInDiff("cold");
+        steps.push({
+            step: "code-jumps: Enter on a file in Diff opens it in Code with the tree's cursor on that file",
+            ok: warm.ok && cold.ok,
+            detail: JSON.stringify({ warm, cold }),
         });
         return steps;
     },

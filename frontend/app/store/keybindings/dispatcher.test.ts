@@ -251,7 +251,7 @@ describe("the Final check viewer over the Jarvis surface", () => {
     // the arrows would move the row selection under it and Escape would leave the surface
     function setup() {
         vi.stubGlobal("window", { addEventListener: () => {}, removeEventListener: () => {} });
-        vi.stubGlobal("document", { activeElement: null });
+        vi.stubGlobal("document", { activeElement: null, querySelector: () => null });
         const model = {
             surfaceAtom: atom<SurfaceKey>("jarvis"),
             paletteOpenAtom: atom(false),

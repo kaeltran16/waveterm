@@ -8,6 +8,7 @@
 // (ended). @theme tokens only — no hardcoded colors.
 
 import { cardVariants, MOTION } from "@/app/element/motiontokens";
+import { searchFieldKeys } from "@/app/element/searchfieldkeys";
 import { SkeletonLine, SkeletonRows } from "@/app/element/skeleton";
 import { ContextMenuModel } from "@/app/store/contextmenu";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -854,13 +855,7 @@ function SearchHeader({
                     placeholder="Search what was said"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === "Escape" && query !== "") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setQuery("");
-                        }
-                    }}
+                    onKeyDown={searchFieldKeys(() => setQuery(""))}
                     className="min-w-0 flex-1 bg-transparent text-[12.5px] text-primary outline-none placeholder:text-muted"
                 />
                 {query !== "" ? (

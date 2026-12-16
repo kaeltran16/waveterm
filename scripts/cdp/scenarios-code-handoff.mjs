@@ -616,6 +616,29 @@ export const codeHandoff = {
             countSent && afterCountSend?.sentTo === "second-block,first-block,first-block" && inEditor(afterCountSend),
             JSON.stringify({ countSent, afterCountSend })
         );
+
+        // opened from the editor, the list gives the focus back there as it closes, with Enter still down. Last, since
+        // a repeat that reaches the file leaves it edited
+        await seedComments(h, comment);
+        await polishWaitFor(h, `!!${REVIEW_SEND}`, 3000);
+        await caretInEditor(h);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        const toReviewSend = await tabTo(REVIEW_SEND, SHIFT);
+        const openSamples = [];
+        await press(h, "Enter", { repeats: 5, onDown: async () => openSamples.push(await h.ev(REVIEW_SEND_OPEN)) });
+        await h.shot("cdp-shots/code-handoff-held-enter-from-editor.png");
+        const afterHeldFromEditor = await onlyOpen("");
+        rec(
+            "holding Enter on Send review, its list opened from the editor, closes the list once and types nothing into the file",
+            toReviewSend &&
+                openSamples.length === 6 &&
+                openSamples.every((open) => open === false) &&
+                afterHeldFromEditor.lists === "" &&
+                afterHeldFromEditor.unsaved === false &&
+                afterHeldFromEditor.sentTo === "second-block,first-block,first-block",
+            JSON.stringify({ toReviewSend, openSamples, afterHeldFromEditor })
+        );
+        await closeLeftovers();
         return steps;
     },
     async teardown(h, ctx) {

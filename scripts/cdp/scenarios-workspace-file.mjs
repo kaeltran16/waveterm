@@ -1,10 +1,13 @@
 // Scenario `workspace-file`: the workspace pane's File tab (Task 7 of docs/superpowers/plans/2026-11-17-workspace-pane.md;
 // the File board; the Main, Diff and Image boards of docs/superpowers/plans/2026-11-19-file-tab-polish.md). The roster is a
-// fixture claude agent backed by a real tab with no controller, in the Rendered view, whose transcript's reply cites
-// files of a temp git repo by absolute path, three with a line and one image. A click on a cited path opens a File tab
-// holding the Code peek, landed on that line; Esc in the card closes its tab; Open in Code lands on the Code surface.
-// The same session zoomed in the Cockpit draws the same tab beside Agent's mounted one, and a tab that throws shows its
-// error in its own place and is drawn again by a click on it. The default view and the viewport are put back in teardown.
+// fixture claude agent A backed by a real tab with no controller, in the Rendered view, whose transcript's reply cites
+// files of a temp git repo by absolute path, three with a line and one image, and a second agent B with no tabs. A click
+// on a cited path opens a File tab holding the Code peek, landed on that line; Open in Code lands on the Code surface.
+// Ctrl+Tab from B to A, and Space on A in the Cockpit, land on the transcript though A's pane shows a File tab; Esc in
+// the card returns the keyboard to the pane and keeps the tab, on both hosts, and x closes it (Task 3 of
+// docs/superpowers/plans/2026-12-16-keep-place-and-keys.md). The same session zoomed in the Cockpit draws the same tab
+// beside Agent's mounted one, and a tab that throws shows its error in its own place and is drawn again by a click on
+// it. The default view and the viewport are put back in teardown.
 
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,10 +78,15 @@ const IMAGE_SIZE = { w: 1280, h: 800 };
 const LINKS = 4;
 const PROMPT = "Where does the tag count live?";
 const ESC = { key: "Escape", code: "Escape", keyCode: 27 };
+const KEY_X = { key: "x", code: "KeyX", keyCode: 88, text: "x" };
 
 const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
 const CARD = `${PANE}?.querySelector('[data-code-peek][data-peek-variant="tab"]')`;
 const ZOOM_PANE = `document.querySelector('[data-cockpit-zoom-body] aside[aria-label="Workspace"]')`;
+const ZOOM_CARD = `${ZOOM_PANE}?.querySelector('[data-code-peek][data-peek-variant="tab"]')`;
+// each host's row, which names the side holding the keyboard (data-keyboard-side)
+const AGENT_ROW = `document.querySelector("[data-cockpit-surface-wrap] [data-keyboard-side]")`;
+const ZOOM_ROW = `document.querySelector("[data-cockpit-zoom-center]")?.parentElement`;
 const TAB_ERROR = `${PANE}?.querySelector("[data-error-boundary]")`;
 const THROWN = "workspace-file: this tab throws";
 const tabSel = (key) => `[data-workspace-tab=${JSON.stringify(key)}]`;
@@ -148,6 +156,9 @@ export const workspaceFile = {
             await pinDefaultView(h, "rendered");
             const a = await makeTab(h, ctx, { label: `workspace-file-${tag}`, blockMeta: { view: "term", controller: null } });
             ctx.aId = a.tabId;
+            const bTranscript = writeTranscript(join(ctx.dir, "transcripts"), `workspace-file-b-${tag}`, [userText("Anything left?"), assistantText("Nothing here.")]);
+            const b = await makeTab(h, ctx, { label: `workspace-file-b-${tag}`, blockMeta: { view: "term", controller: null } });
+            ctx.bId = b.tabId;
             await setRoster(h, [
                 {
                     id: a.tabId,
@@ -159,6 +170,17 @@ export const workspaceFile = {
                     model: "claude-opus-5-5",
                     blockId: a.blockId,
                     transcriptPath: transcript,
+                },
+                {
+                    id: b.tabId,
+                    name: `workspace-file-b-${tag}`,
+                    project: "linkshelf",
+                    task: "workspace file arrival",
+                    state: "idle",
+                    agent: "claude",
+                    model: "claude-opus-5-5",
+                    blockId: b.blockId,
+                    transcriptPath: bTranscript,
                 },
             ]);
             await focusAgent(h, ctx.aId);
@@ -205,6 +227,29 @@ export const workspaceFile = {
                 h,
                 `(${CARD})?.querySelector(".line-numbers.active-line-number")?.textContent.trim() === ${JSON.stringify(String(line))}`,
                 ms
+            );
+        const key = async (k) => {
+            await h.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: k.key, code: k.code, text: k.text, windowsVirtualKeyCode: k.keyCode });
+            await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode });
+        };
+        // the row's side and whether focus is in its File tab's card; then j, pressed where focus is, and whether it drew
+        // the transcript's cursor outside the pane
+        const jOnArrival = (row) =>
+            page(
+                h,
+                `const row = ${row};
+                if (row == null) return null;
+                const pane = row.querySelector('aside[aria-label="Workspace"]');
+                const card = pane?.querySelector("[data-code-peek]") ?? null;
+                const seen = { side: row.dataset.keyboardSide ?? null, card: card != null, inCard: card?.contains(document.activeElement) ?? false };
+                const cursorShown = () => {
+                    const c = [...row.querySelectorAll("[data-transcript-cursor]")].find((x) => !pane?.contains(x));
+                    const el = c?.matches("[data-step]") ? c.firstElementChild : c;
+                    return el != null && getComputedStyle(el, "::before").content !== "none";
+                };
+                (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", bubbles: true, cancelable: true }));
+                seen.cursor = await until(cursorShown, 2000);
+                return seen;`
             );
         const facts = () =>
             page(
@@ -300,14 +345,50 @@ export const workspaceFile = {
             return [landed && f.active === statsKey && f.path === `${STATS_REL}:${STATS_LINE}`, { landed, ...f }];
         });
 
-        await step("Esc in the card closes its tab, and the other File tab shows its file", async () => {
+        await step("Ctrl+Tab from B to A, whose pane shows a File tab, lands on the transcript: j draws its cursor at once", async () => {
+            await focusAgent(h, ctx.bId);
+            const onB = await polishWaitFor(h, `${CARD} == null`, WAIT_MS);
+            await page(
+                h,
+                `const wrap = document.querySelector("[data-cockpit-surface-wrap]");
+                wrap.focus();
+                wrap.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", ctrlKey: true, bubbles: true, cancelable: true }));
+                return until(() => globalStore.get(agentsModel().focusIdAtom) === ${A}, ${WAIT_MS});`
+            );
+            const landed = await landedOn(STATS_LINE);
+            await polishNap(SETTLE_MS);
+            const arrival = await jOnArrival(AGENT_ROW);
+            await h.shot("cdp-shots/workspace-file-arrival.png");
+            const ok = onB && landed && arrival?.card && arrival.side === "left" && !arrival.inCard && arrival.cursor;
+            return [ok, { onB, landed, arrival }];
+        });
+
+        await step("Esc in the card returns the keyboard to the pane and keeps the tab; x then closes it, and the other File tab shows its file", async () => {
             const focused = await h.ev(`(() => { const c = ${CARD}; c?.focus(); return c != null && c.contains(document.activeElement); })()`);
-            await h.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: ESC.key, code: ESC.code, windowsVirtualKeyCode: ESC.keyCode });
-            await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: ESC.key, code: ESC.code, windowsVirtualKeyCode: ESC.keyCode });
+            await key(ESC);
+            await polishNap(SETTLE_MS);
+            const kept = await h.ev(`({
+                tab: document.querySelector('${tabSel(statsKey)}') != null,
+                card: ${CARD} != null,
+                inCard: (${CARD})?.contains(document.activeElement) ?? false,
+                side: ${AGENT_ROW}?.dataset.keyboardSide ?? null,
+            })`);
+            await key(KEY_X);
             const closed = await polishWaitFor(h, `document.querySelector('${tabSel(statsKey)}') == null`, WAIT_MS);
             const landed = await landedOn(DEDUPE_LINE);
             const f = await facts();
-            return [focused && closed && landed && f.tabs.length === 1 && f.active === dedupeKey && f.path === `${DEDUPE_REL}:${DEDUPE_LINE}`, { focused, closed, landed, ...f }];
+            const ok =
+                focused &&
+                kept.tab &&
+                kept.card &&
+                !kept.inCard &&
+                kept.side === "pane" &&
+                closed &&
+                landed &&
+                f.tabs.length === 1 &&
+                f.active === dedupeKey &&
+                f.path === `${DEDUPE_REL}:${DEDUPE_LINE}`;
+            return [ok, { focused, kept, closed, landed, ...f }];
         });
 
         await step("Source on a changed file: no minimap, the long line wrapped, 12.5 px text on 20 px lines, the cited line in its accent band with its accent number (Main board)", async () => {
@@ -558,6 +639,71 @@ export const workspaceFile = {
             const path = `${GROUPS_REL}:${GROUPS_LINE}`;
             const ok = landed && zoomed && zoom.path === path && zoom.editors === 2 && left && back && f.active === groupsKey && f.path === path;
             return [ok, { landed, zoomed, zoom, left, back, ...f }];
+        });
+
+        await step("Space on A in the Cockpit, its pane showing a File tab, lands on the zoom's transcript: j draws its cursor at once; Esc in the zoom's card returns the keyboard to the pane and keeps the tab", async () => {
+            await h.goto("cockpit");
+            await page(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                C.undismissSession(${A});
+                globalStore.set(C.cockpitZoomAtom, null);
+                globalStore.set(agentsModel().cursorIdAtom, ${A});
+                await nap(300);
+                return true;`
+            );
+            const zoomedIn = await page(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                const board = document.querySelector("[data-cockpit-surface]");
+                board.focus();
+                board.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true }));
+                return until(() => globalStore.get(C.cockpitZoomAtom) === ${A}, ${WAIT_MS});`
+            );
+            const drawn = await polishWaitFor(
+                h,
+                `${ZOOM_PANE}?.querySelector(".peek-cited-line-number")?.textContent.trim() === ${JSON.stringify(String(GROUPS_LINE))}`,
+                WAIT_MS
+            );
+            await polishNap(SETTLE_MS);
+            const arrival = await jOnArrival(ZOOM_ROW);
+            await h.shot("cdp-shots/workspace-file-zoom-arrival.png");
+            const focused = await h.ev(`(() => { const c = ${ZOOM_CARD}; c?.focus(); return c != null && c.contains(document.activeElement); })()`);
+            await key(ESC);
+            await polishNap(SETTLE_MS);
+            const kept = await page(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                return {
+                    zoom: globalStore.get(C.cockpitZoomAtom) === ${A},
+                    tab: ${ZOOM_PANE}?.querySelector('${tabSel(groupsKey)}') != null,
+                    card: ${ZOOM_CARD} != null,
+                    inCard: (${ZOOM_CARD})?.contains(document.activeElement) ?? false,
+                    side: ${ZOOM_ROW}?.dataset.keyboardSide ?? null,
+                };`
+            );
+            const left = await page(
+                h,
+                `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, null);
+                return until(() => ${ZOOM_PANE} == null, ${WAIT_MS});`
+            );
+            await focusAgent(h, ctx.aId);
+            await polishNap(SETTLE_MS);
+            const ok =
+                zoomedIn &&
+                drawn &&
+                arrival?.card &&
+                arrival.side === "left" &&
+                !arrival.inCard &&
+                arrival.cursor &&
+                focused &&
+                kept.zoom &&
+                kept.tab &&
+                kept.card &&
+                !kept.inCard &&
+                kept.side === "pane" &&
+                left;
+            return [ok, { zoomedIn, drawn, arrival, focused, kept, left }];
         });
 
         const pick = (key) => h.ev(`document.querySelector('${tabSel(key)} [role="tab"]')?.click()`);

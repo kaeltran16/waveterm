@@ -10,6 +10,7 @@
 import { composerReveal } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { globalStore } from "@/app/store/jotaiStore";
+import { useDrawnForKeys } from "@/app/store/keybindings/usekeycontext";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget } from "@/util/util";
@@ -99,6 +100,7 @@ function AskCard({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const texts = useAtomValue(model.answerTextAtom)[agent.id] ?? {};
     const activeQuestion = useAtomValue(model.answerTabAtom)[agent.id] ?? 0;
     const sent = useAtomValue(model.sentIdsAtom).has(askSentKey(agent) ?? "");
+    useDrawnForKeys(agent.ask?.questions?.length);
     return (
         <div data-rendered-ask data-transcript-stop={ASK_STOP} className="mt-1 flex flex-col pb-2">
             <NeedsInputPill />
@@ -165,10 +167,12 @@ function PinnedPromptBar({
     prompt,
     agent,
     onJump,
+    barRef,
 }: {
     prompt: PinnedPrompt | null;
     agent: AgentVM;
     onJump: () => void;
+    barRef: RefObject<HTMLButtonElement>;
 }) {
     // the bar keeps what it shows while it leaves
     const shownRef = useRef<PinnedPrompt | null>(null);
@@ -184,6 +188,7 @@ function PinnedPromptBar({
         >
             {/* the tint layers over an opaque fill, so the feed scrolling underneath never shows through */}
             <button
+                ref={barRef}
                 type="button"
                 data-pinned-prompt
                 aria-label="Jump to your last message"
@@ -208,15 +213,19 @@ function PinnedPromptBar({
     );
 }
 
-// the line under the last waiting message, counting them
+// the line under the last waiting message, counting them. It names Esc only while the box holds the keyboard:
+// anywhere else Esc leaves and the turn runs on
 function QueuedLine({ count }: { count: number }) {
     return (
         <div data-queued-line className="mt-1.5 flex items-center gap-1.5 text-[12px] text-muted">
-            {`${count === 1 ? "Queued" : `${count} queued`} · `}
-            <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
-                Esc
-            </kbd>
-            {" to stop and send now"}
+            {count === 1 ? "Queued" : `${count} queued`}
+            <span className="hidden group-has-[[data-rendered-composer]_textarea:focus]/rendered:contents">
+                {" · "}
+                <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
+                    Esc
+                </kbd>
+                {" to stop and send now"}
+            </span>
         </div>
     );
 }
@@ -330,7 +339,8 @@ export function RenderedView({
     const ctx = useTranscriptContext(model, agent);
     useAutoOpen(model, agent, entries);
     const canvasReveal = useMemo(() => lastCanvasReveal(entries) ?? undefined, [entries]);
-    const timelineCtx = useMemo(() => ({ ...ctx, canvasReveal }), [ctx, canvasReveal]);
+    // following holds a turn that ends open while the reader is up the transcript (W3-9)
+    const timelineCtx = useMemo(() => ({ ...ctx, canvasReveal, following: atBottom }), [ctx, canvasReveal, atBottom]);
     const working = useWorkingTail(model.nowAtom, agent, entries);
     const turnLive = useTurnLive(agent.blockId, turnOpen(agent), entries);
     const foot = useQueuedFoot(agent, entries);
@@ -350,6 +360,17 @@ export function RenderedView({
     const subagents = useAtomValue(subagentsByIdAtom)[agent.id];
     const rowOf = useEntryRowView(agent, entries);
     const pin = usePinnedPrompt(scrollRef, entries, ctx, rowOf);
+    // the pinned bar covers the feed's top: a row the cursor brings into view lands below it (W3-36), and a page
+    // counts only what shows under it. Layout offsets, so the bar's reveal transform does not skew the read
+    const barRef = useRef<HTMLButtonElement>(null);
+    useLayoutEffect(() => {
+        const el = scrollRef.current;
+        const bar = barRef.current;
+        if (el != null) {
+            el.style.scrollPaddingTop =
+                pin.prompt != null && bar != null ? `${bar.offsetTop + bar.offsetHeight}px` : "";
+        }
+    }, [pin.prompt]);
     const composerRef = useRef<AgentComposerHandle>(null);
     const askShown = askDocked(agent);
     const openFileLink = useReplyFileLink(model, agent);
@@ -363,7 +384,7 @@ export function RenderedView({
         }
     };
     return (
-        <div data-rendered-view className="flex min-h-0 flex-1 flex-col">
+        <div data-rendered-view className="group/rendered flex min-h-0 flex-1 flex-col">
             <div className="relative min-h-0 flex-1">
                 <div
                     data-rendered-scroll
@@ -418,7 +439,7 @@ export function RenderedView({
                         <RenderedBrainstorm model={model} agent={agent} />
                     </div>
                 </div>
-                <PinnedPromptBar prompt={pin.prompt} agent={agent} onJump={pin.jump} />
+                <PinnedPromptBar prompt={pin.prompt} agent={agent} onJump={pin.jump} barRef={barRef} />
                 <JumpToLatestPill show={!atBottom} onClick={jumpToBottom} />
             </div>
             <div className="shrink-0 px-6">

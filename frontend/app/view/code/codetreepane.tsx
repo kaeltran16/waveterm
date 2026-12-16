@@ -209,9 +209,10 @@ export function CodeTreePane({ model }: { model: AgentsViewModel }) {
             },
             style: { paddingLeft: 8 + row.depth * 12 },
             className: cn(
-                "flex w-full cursor-pointer items-center gap-1.5 py-[3px] pr-2 text-left text-[12.5px] text-secondary hover:bg-accent/10 hover:text-primary",
+                "flex w-full cursor-pointer items-center gap-1.5 py-[3px] pr-2 text-left text-[12.5px] text-secondary hover:text-primary",
                 row.path === openFile && "text-accent-soft",
-                row.path === cursor && "bg-accent/10"
+                // hover must not share the cursor's tint, or a resting pointer reads as a second cursor
+                row.path === cursor ? "bg-accent/10" : "hover:bg-surface-hover"
             ),
         };
         const body = renderRowBody(row);

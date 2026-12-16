@@ -1,8 +1,10 @@
 // Agent review scenario `agent-queued`: messages waiting on a working agent, drawn at the foot of the Rendered
 // transcript. The roster is one fixture claude agent Q, backed by a real tab with no controller and no arc mod, working
 // on a Bash call. A box message sent mid-turn is typed into the terminal, so it waits in Claude Code's own queue: the
-// scenario drives that queue by appending queue-operation records to Q's transcript. Teardown publishes a Stop,
-// restores the roster, closes the tab and removes the temp dir.
+// scenario drives that queue by appending queue-operation records to Q's transcript. The same agent then checks the box's
+// Esc and, in the Cockpit zoom, that a send hands the keyboard back; its sends are answered locally, none reaching a
+// backend. Focus emulation is on throughout, since the Queued line and the zoom's hint follow focus. Teardown publishes
+// a Stop, restores the roster, closes the tab and removes the temp dir.
 
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,6 +45,8 @@ const M1 = "Only touch renderedcomposer.tsx, leave agentcomposer.tsx alone.";
 const M2 = "and keep the Esc order as it is";
 const CMD = { text: "/review the slash panel", name: "/review", args: "the slash panel" };
 const LINE_TAIL = "· Esc to stop and send now";
+const ANSWER = "Take the second file";
+const STEER = "Run the slash panel tests only.";
 const WORKING_PLACEHOLDER = "Steer the agent; it reads this before its next step";
 
 // Claude Code's queue records, and the attachment it writes for a message taken mid-turn
@@ -64,6 +68,8 @@ const FOOT = `(() => {
     const foot = rv.querySelector("[data-queued-foot]");
     const items = [...(foot?.querySelectorAll("[data-queued-item]") ?? [])];
     const lines = [...rv.querySelectorAll("[data-queued-line]")];
+    // as drawn: the key is named only while the box holds the keyboard
+    const drawn = (el) => el.innerText.replace(/\\s+/g, " ").trim();
     const working = rv.querySelector("[data-working-line]");
     const lastItem = items[items.length - 1];
     return {
@@ -71,7 +77,7 @@ const FOOT = `(() => {
             const chip = el.querySelector("[data-command-chip]");
             return { command: chip != null, text: chip ? chipText(chip) : flat(el.firstElementChild) };
         }),
-        lines: lines.map(flat),
+        lines: lines.map(drawn),
         lineInLast: lines.length === 1 && lastItem != null && lastItem.contains(lines[0]),
         footAboveWorking: foot != null && working != null && (foot.compareDocumentPosition(working) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
         timeline: [...rv.querySelectorAll("[data-rendered-feed] [data-user-bubble]")].map(flat),
@@ -152,6 +158,7 @@ const FOCUS = `(() => {
     return a.tagName;
 })()`;
 const ESC = "\x1b";
+const ZOOM_HINT = `document.querySelector("[data-cockpit-zoom-hint]")`;
 // how long a key's send, if it made one, is given to leave before none is taken to mean none was made
 const SEND_SETTLE_MS = 400;
 
@@ -163,7 +170,14 @@ const watchSends = (h) =>
         window.__queuedSent = [];
         c.wshRpcCall = function (cmd, data, opts) {
             if (cmd === "controllerinput") window.__queuedSent.push({ cmd, block: data.blockid, text: atob(data.inputdata64) });
-            if (cmd === "agentprompt") window.__queuedSent.push({ cmd, block: data.blockid, text: data.text });
+            if (cmd === "agentprompt") {
+                window.__queuedSent.push({ cmd, block: data.blockid, text: data.text });
+                return Promise.resolve();
+            }
+            if (cmd === "answeragent") {
+                window.__queuedSent.push({ cmd, block: data.oref.split(":")[1], text: JSON.stringify(data.answers) });
+                return Promise.resolve();
+            }
             return window.__queuedRpc.call(this, cmd, data, opts);
         };
         return true;
@@ -195,6 +209,9 @@ export default function (_kit) {
                         assistantText(REPLY, { ts: iso(t0 - 110_000) }),
                         toolUse("toolu_q_test", "Bash", { command: TEST_CMD }, { ts: iso(t0 - 72_000) }),
                     ]);
+                    // a page without OS focus matches no :focus and fires no focus events
+                    await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+                    ctx.focusEmulated = true;
                     await h.goto("agent");
                     const q = await makeTab(h, ctx, { label: `queued-q-${tag}`, blockMeta: { view: "term", controller: null } });
                     Object.assign(ctx, { qId: q.tabId, qBlock: q.blockId });
@@ -253,7 +270,8 @@ export default function (_kit) {
                 const append = (lines) => appendFileSync(ctx.path, lines.join("\n") + "\n");
                 const waitBox = (want) => polishWaitFor(h, `${BOX_VALUE} === ${JSON.stringify(want)}`, WAIT_MS);
 
-                await step("queued: one message — its bubble with Queued · Esc to stop and send now above the working line", async () => {
+                await step("queued: one message — its bubble with Queued, naming no key from the transcript, above the working line", async () => {
+                    await h.ev(`${SURF}?.focus()`);
                     append([queueOp("enqueue", Date.now(), { content: M1 })]);
                     const { met, foot } = await waitFoot(`f.items.length === 1 && f.lines.length === 1`);
                     await h.shot(SHOT(1, "one-queued"));
@@ -261,21 +279,30 @@ export default function (_kit) {
                         met &&
                         foot.items[0].text === M1 &&
                         !foot.items[0].command &&
-                        foot.lines[0] === `Queued ${LINE_TAIL}` &&
+                        foot.lines[0] === "Queued" &&
                         foot.lineInLast &&
                         foot.footAboveWorking &&
                         foot.placeholder === WORKING_PLACEHOLDER;
                     return [ok, foot];
                 });
 
-                await step("queued: two messages — a second bubble under the first, one line 2 queued · Esc to stop and send now under the last", async () => {
+                await step("queued: with the caret in the box the line says Esc to stop and send now; back on the transcript it names no key", async () => {
+                    await h.ev(`${BOX}?.focus()`);
+                    const inBox = await waitFoot(`f.lines[0] === ${JSON.stringify(`Queued ${LINE_TAIL}`)}`);
+                    await h.shot(SHOT(1, "one-queued-box"));
+                    await h.ev(`${SURF}?.focus()`);
+                    const out = await waitFoot(`f.lines[0] === "Queued"`);
+                    return [inBox.met && out.met, { inBox: inBox.foot?.lines, out: out.foot?.lines }];
+                });
+
+                await step("queued: two messages — a second bubble under the first, one line 2 queued under the last", async () => {
                     append([queueOp("enqueue", Date.now(), { content: M2 })]);
                     const { met, foot } = await waitFoot(`f.items.length === 2 && f.lines.length === 1 && f.lineInLast`);
                     await h.shot(SHOT(2, "two-queued"));
                     const ok =
                         met &&
                         foot.items.map((i) => i.text).join("|") === [M1, M2].join("|") &&
-                        foot.lines[0] === `2 queued ${LINE_TAIL}` &&
+                        foot.lines[0] === "2 queued" &&
                         foot.footAboveWorking;
                     return [ok, foot];
                 });
@@ -285,7 +312,7 @@ export default function (_kit) {
                     const { met, foot } = await waitFoot(`f.items.length === 3 && f.lines.length === 1 && f.lineInLast`);
                     await h.shot(SHOT(3, "command-queued"));
                     const last = foot.items[2];
-                    const ok = met && last.command && last.text === `${CMD.name} ${CMD.args}` && foot.lines[0] === `3 queued ${LINE_TAIL}`;
+                    const ok = met && last.command && last.text === `${CMD.name} ${CMD.args}` && foot.lines[0] === "3 queued";
                     return [ok, foot];
                 });
 
@@ -309,7 +336,7 @@ export default function (_kit) {
                     const order = foot.timeline.indexOf(M1) < foot.timeline.indexOf(M2);
                     // the foot only lags its record by a render, so a frame between the two may show neither; it never shows two
                     const never2 = [M1, M2].every((t) => frames?.max[t] === 1);
-                    const ok = met && order && never2 && foot.items[0].command && foot.lines[0] === `Queued ${LINE_TAIL}`;
+                    const ok = met && order && never2 && foot.items[0].command && foot.lines[0] === "Queued";
                     return [ok, { foot, frames, order }];
                 });
 
@@ -437,6 +464,74 @@ export default function (_kit) {
                     return [ok, { zoomed, entered, idle, idleLeft, idleSent, idleZoom, working, workingLeft, workingSent, workingZoom }];
                 });
 
+                const zoomedOn = () => agentPage(h, `return globalStore.get((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom);`);
+                const zoomIn = async () => {
+                    await agentPage(h, `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, ${JSON.stringify(ctx.qId)}); return true;`);
+                    const zoomed = await polishWaitFor(h, `${ZOOM_BOX} != null`, WAIT_MS);
+                    await h.ev(`${COCKPIT}?.focus()`);
+                    return zoomed;
+                };
+                const hint = (shown) => polishWaitFor(h, `(${ZOOM_HINT} != null) === ${shown}`, WAIT_MS);
+
+                await step("Cockpit zoom: the header's Esc hint is absent while the caret is in the box", async () => {
+                    const zoomed = await zoomIn();
+                    const before = await hint(true);
+                    await pressOn(h, COCKPIT, "i", { code: "KeyI" });
+                    const entered = await focus();
+                    const inBox = await hint(false);
+                    await h.shot(SHOT(12, "zoom-box-no-hint"));
+                    await pressOn(h, ZOOM_BOX, "Escape", { shiftKey: true });
+                    const after = await hint(true);
+                    return [zoomed && before && entered === "zoom box" && inBox && after, { zoomed, before, entered, inBox, after }];
+                });
+
+                // sends text from the zoom's box, then presses Esc wherever the send left the keyboard
+                const sendThenEsc = async (text, cmd, shot) => {
+                    await watchSends(h);
+                    await pressOn(h, COCKPIT, "i", { code: "KeyI" });
+                    const typed = await h.ev(`(() => {
+                        const ta = ${ZOOM_BOX};
+                        if (!ta || document.activeElement !== ta) return false;
+                        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, ${JSON.stringify(text)});
+                        ta.dispatchEvent(new Event("input", { bubbles: true }));
+                        return true;
+                    })()`);
+                    await pressOn(h, ZOOM_BOX, "Enter");
+                    const sentIt = await polishWaitFor(h, `${sentTo(ctx.qBlock)}.some((s) => s.cmd === ${JSON.stringify(cmd)})`, WAIT_MS);
+                    const left = await focus();
+                    const hinted = await hint(true);
+                    await h.shot(SHOT(shot, "zoom-sent"));
+                    await pressOn(h, "document.activeElement", "Escape");
+                    const returned = await polishWaitFor(h, `${ZOOM_BOX} == null`, WAIT_MS);
+                    const sent = await settledSends();
+                    const zoom = await zoomedOn();
+                    await h.shot(SHOT(shot, "zoom-esc-after-send"));
+                    const interrupted = sent.some((s) => s.text === ESC);
+                    const ok = typed && sentIt && left === "cockpit" && hinted && returned && zoom == null && !interrupted;
+                    return [ok, { typed, sentIt, left, hinted, returned, zoom, sent }];
+                };
+
+                await step("Cockpit zoom: a message sent mid-turn hands the keyboard back, and Esc returns to the board", async () => {
+                    const zoomed = await zoomIn();
+                    const working = await setQ("working", ZOOM_BOX);
+                    const [ok, detail] = await sendThenEsc(STEER, "agentprompt", 13);
+                    return [zoomed && working && ok, { zoomed, working, ...detail }];
+                });
+
+                await step("Cockpit zoom: a question answered from the box hands the keyboard back, and Esc returns to the board with the turn running on", async () => {
+                    const ask = {
+                        askId: `ask-${ctx.qId}`,
+                        oref: `block:${ctx.qBlock}`,
+                        questions: [{ header: "File", question: "Which file?", multiSelect: false, options: [{ label: "composer" }, { label: "view" }] }],
+                    };
+                    ctx.roster = ctx.roster.map((r) => ({ ...r, state: "asking", ask }));
+                    await setRoster(h, ctx.roster);
+                    const zoomed = await zoomIn();
+                    const asking = await polishWaitFor(h, `(${ZOOM_BOX}?.placeholder ?? "").startsWith("Answer ")`, WAIT_MS);
+                    const [ok, detail] = await sendThenEsc(ANSWER, "answeragent", 14);
+                    return [zoomed && asking && ok, { zoomed, asking, ...detail }];
+                });
+
                 return steps;
             },
             async teardown(h, ctx) {
@@ -448,6 +543,9 @@ export default function (_kit) {
                     }
                 };
                 await step("stop watching sends", () => unwatchSends(h));
+                if (ctx.focusEmulated) {
+                    await step("turn focus emulation off", () => h.cdp("Emulation.setFocusEmulationEnabled", { enabled: false }));
+                }
                 await step("drop the zoom", () =>
                     agentPage(h, `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, null); return true;`)
                 );

@@ -17,7 +17,7 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { projectListAtom } from "@/app/view/agents/projectsstore";
 import { formatChordString } from "@/util/keysym";
-import { cn } from "@/util/util";
+import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Check, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -43,6 +43,7 @@ import { openJiraSettings } from "./jiraactions";
 import { fromLookupError, lookupLine, shouldLookUp, type LookupState } from "./jiralookup";
 import { normalizeKey } from "./jiraticket";
 import { APPROVAL_NOTE, bareOid, createInitiative, planCreate, type Approval, type FormField } from "./newinitiative";
+import { openTarget } from "./openref";
 import { ProjectChips } from "./projectchips";
 import { TicketChip } from "./recordpicker";
 
@@ -233,6 +234,10 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
                     : `Created “${title.trim()}” · ${lines.length} chunks`
             );
             onClose();
+            // a kickoff is a talk with the user, so it goes where that talk is
+            if (autonomous) {
+                fireAndForget(() => openTarget(model, { kind: "effort", effortId: createdOid.current }));
+            }
         } catch (e) {
             // a conductor that could not start leaves an ordinary initiative behind (the server removes the
             // autonomy)

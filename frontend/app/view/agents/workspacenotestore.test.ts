@@ -20,13 +20,16 @@ import { tabKey } from "./workspacemodel";
 import {
     editNoteDraft,
     editNoteTab,
+    noteFieldLeft,
     noteKeyUp,
     noteTabAtom,
     noteTabBack,
     noteTabCloses,
     openNewNoteTab,
     openNoteTab,
+    resumeNoteTab,
     saveNoteTab,
+    takeEditorFocus,
 } from "./workspacenotestore";
 import { closeWorkspaceTab, workspaceAtom } from "./workspacestore";
 
@@ -152,6 +155,57 @@ describe("editNoteTab", () => {
         openNoteTab(p, note("gone"), false);
         expect(editNoteTab(p, "gone")).toBe(false);
         expect(stateOf(p, "gone").mode).toBe("read");
+    });
+});
+
+describe("resumeNoteTab", () => {
+    // setSelectionRange clamps an index past the text to its end
+    const END = Number.MAX_SAFE_INTEGER;
+
+    it("puts the caret back where it left its field, and only for the next draw", () => {
+        const p = pane();
+        openNoteTab(p, note("n1"), true);
+        takeEditorFocus(p, "n1");
+        editNoteDraft(p, "n1", { title: "Restart list" });
+        noteFieldLeft(p, "n1", { field: "title", start: 3, end: 7 });
+        expect(resumeNoteTab(p, "n1")).toBe(true);
+        expect(takeEditorFocus(p, "n1")).toEqual({ field: "title", start: 3, end: 7 });
+        expect(takeEditorFocus(p, "n1")).toBeNull();
+        // the draft is the one typed, nothing lost
+        expect(stateOf(p, "n1").draft).toMatchObject({ title: "Restart list" });
+    });
+
+    it("puts it at the body's end when no field has let go of it", () => {
+        const p = pane();
+        openNoteTab(p, note("n1"), true);
+        takeEditorFocus(p, "n1");
+        expect(resumeNoteTab(p, "n1")).toBe(true);
+        expect(takeEditorFocus(p, "n1")).toEqual({ field: "body", start: END, end: END });
+    });
+
+    it("declines in the reading view", () => {
+        const p = pane();
+        openNoteTab(p, note("n1"), false);
+        expect(resumeNoteTab(p, "n1")).toBe(false);
+        expect(takeEditorFocus(p, "n1")).toBeNull();
+    });
+
+    it("forgets the caret of an edit left for reading, so the next edit starts at the body's end", () => {
+        const p = pane();
+        globalStore.set(paletteNotesAtom, [note("n1")]);
+        openNoteTab(p, note("n1"), true);
+        noteFieldLeft(p, "n1", { field: "title", start: 1, end: 1 });
+        noteTabBack(p, "n1", "key");
+        editNoteTab(p, "n1");
+        expect(takeEditorFocus(p, "n1")).toEqual({ field: "body", start: END, end: END });
+        expect(resumeNoteTab(p, "n1")).toBe(true);
+        expect(takeEditorFocus(p, "n1")).toEqual({ field: "body", start: END, end: END });
+    });
+
+    it("starts a new note untitled in its title", () => {
+        const p = pane();
+        openNewNoteTab(p, "");
+        expect(takeEditorFocus(p, newRef(p))).toEqual({ field: "title", start: END, end: END });
     });
 });
 

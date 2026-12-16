@@ -8,6 +8,7 @@
 // Three plain inputs, deliberately not a prefix query language: a parser buys one fewer field and
 // costs an error state plus a discoverability problem.
 
+import { searchFieldKeys } from "@/app/element/searchfieldkeys";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Search, X } from "lucide-react";
@@ -85,13 +86,7 @@ export function HistoryFilterRow() {
                     title="Filter by message (/)"
                     placeholder="Filter by message"
                     onChange={(e) => setHistoryFilter({ text: e.target.value })}
-                    onKeyDown={(e) => {
-                        // Escape here means "leave the field", not "clear the filters" — the key's
-                        // surface-level meaning is claimed by a binding that only fires outside a field.
-                        if (e.key === "Escape") {
-                            (e.target as HTMLInputElement).blur();
-                        }
-                    }}
+                    onKeyDown={searchFieldKeys(() => setHistoryFilter({ text: "" }))}
                     className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-ink-hi outline-none placeholder:text-muted"
                 />
             </div>

@@ -171,16 +171,19 @@ export function shellTaskPollIds(trackedIds: string[], byId: Record<string, Shel
 export interface ShellTaskOutput {
     lines: string[];
     modTs?: number; // the file's last write
+    gone?: true; // the file no longer exists
 }
 
-/** The last lines of a task's output file, trimmed for the output peek, and when it was last written. A
- *  missing or unreadable file reads as no output rather than an error. */
+/** The last lines of a task's output file, trimmed for the output peek, and when it was last written. An
+ *  unreadable file reads as no output rather than an error, and a missing one as gone. */
 export async function readShellTaskOutput(path: string): Promise<ShellTaskOutput> {
     try {
         const tr = await RpcApi.GetAgentTranscriptCommand(TabRpcClient, { path, maxlines: OUTPUT_TAIL_LINES });
         return { lines: outputTail((tr.lines ?? []).map(cleanToolText)), ...(tr.modts ? { modTs: tr.modts } : {}) };
     } catch {
-        return { lines: [] };
+        // FileInfo reports a missing path as notfound rather than throwing
+        const info = await RpcApi.FileInfoCommand(TabRpcClient, { info: { path } }).catch(() => null);
+        return info?.notfound ? { lines: [], gone: true } : { lines: [] };
     }
 }
 

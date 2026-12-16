@@ -17,7 +17,7 @@ import { pushToast } from "@/app/cockpit/notificationstore";
 import { composerReveal, microFade } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { useEscapeClose } from "@/app/hook/useEscapeClose";
-import { bumpWhenVersion } from "@/app/store/keybindings/whenstate";
+import { useDrawnForKeys } from "@/app/store/keybindings/usekeycontext";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtom, useAtomValue } from "jotai";
 import { ArrowUp, ChevronRight, FileDiff } from "lucide-react";
@@ -26,7 +26,6 @@ import {
     forwardRef,
     useCallback,
     useEffect,
-    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -61,6 +60,7 @@ import {
     brainstormRoute,
     composerBox,
     contextRing,
+    HOST_SURFACE,
     pickerRefusal,
     sendRoutedLine,
     type BrainstormRoute,
@@ -75,8 +75,6 @@ import { openBeside, openWorkspaceTab } from "./workspacestore";
 const BoxMinH = 22; // one line of 14px text
 const BoxMaxShare = 0.4; // of the window: grows to here, then the textarea scrolls
 const SENDS_BOTH_HINT = "Enter sends both";
-// the surface the box sits on: the Agent surface's wrapper, or the Cockpit's container in its zoom
-const HOST_SURFACE = "[data-cockpit-surface-wrap], [data-cockpit-surface]";
 // the ring's circle (r 5.5 in a 14 box): its circumference sets the dash the percent fills
 const RING_R = 5.5;
 const RING_C = 2 * Math.PI * RING_R;
@@ -330,12 +328,23 @@ export const RenderedComposer = forwardRef<
               ? (b: string, t: string) =>
                     carriesJudge(t) ? sendWithJudge(agent.id, b, staged.id, t) : sendTypedText(b, t)
               : sendTypedText;
+    const focusHost = () => taRef.current?.closest<HTMLElement>(HOST_SURFACE)?.focus({ preventScroll: true });
+    // in the zoom a send hands the keyboard back to the transcript, so the next Esc returns to the board instead of
+    // stopping the agent just answered. As the send starts, not as it lands: an Esc in between would stop it too
+    const handBack = () => {
+        const composer = taRef.current?.closest("[data-composer-box]");
+        if (composer?.closest("[data-cockpit-zoom-center]") && composer.contains(document.activeElement)) {
+            focusHost();
+        }
+    };
     // a bare session command opens the Session tab instead of the TUI's dialog; resolving clears the box as a send does
     const sendOrOpen = (b: string, t: string): Promise<void> => {
         const refusal = pickerRefusal(box, t, agent.agent);
         if (refusal != null) {
+            // nothing goes out, so the keyboard stays with the text
             return Promise.reject(new Error(refusal));
         }
+        handBack();
         const section = sessionSection(t, agent.agent);
         if (section == null) {
             return deliver(b, t);
@@ -350,15 +359,20 @@ export const RenderedComposer = forwardRef<
         minH: BoxMinH,
         maxH: Math.round(window.innerHeight * BoxMaxShare),
         // idle, Esc hands the keyboard to the surface the box sits on, where the surface's keys work
-        onEscape: boxEscape(box, onInterrupt, () =>
-            taRef.current?.closest<HTMLElement>(HOST_SURFACE)?.focus({ preventScroll: true })
-        ),
+        onEscape: boxEscape(box, onInterrupt, focusHost),
         ...(bash
-            ? { send: sendAgentBash, onSent: () => setBash(false) }
+            ? {
+                  send: (b: string, t: string) => {
+                      handBack();
+                      return sendAgentBash(b, t);
+                  },
+                  onSent: () => setBash(false),
+              }
             : box.askAnswer
               ? {
                     // the answer is the text alone: the tray's attachments wait for the next message
                     send: (_: string, t: string) => {
+                        handBack();
                         model.answerAskText(agent.id, askQi, t);
                         return Promise.resolve();
                     },
@@ -379,10 +393,7 @@ export const RenderedComposer = forwardRef<
     });
     useComposerHandle(ref, setText, taRef);
     // the footer's i chip reads whether this box is drawn: the box can mount or leave after its agent's arrival
-    useLayoutEffect(() => {
-        bumpWhenVersion();
-        return bumpWhenVersion;
-    }, []);
+    useDrawnForKeys();
     const recall = useBoxRecall(agent.id, text, setText);
     // before the mention hook: its pick moves the caret in a layout effect the mention hook then reads
     const slash = useSlashPanel({ text, setText, taRef, blockId, harness: agent.agent, off: bash });

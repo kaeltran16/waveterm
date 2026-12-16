@@ -2,7 +2,8 @@
 // docs/superpowers/plans/2026-12-02-autonomous-initiative-pipeline.md; boards NewInitiative-AskMe and NewInitiative,
 // motion moments 6 and 13). Ask me shows the chunk list and Create initiative; Autonomous swaps in the goal, its note
 // and Start kickoff; Start kickoff sends one held EffortCreateCommand whose payload is read off the page, and its
-// refusal lands in the footer. No initiative is made and no conductor starts.
+// refusal lands in the footer. An accepted Start kickoff then opens the new initiative's tab with its row selected,
+// with no initiative's tab showing and from another's (the create runs without autonomy, so no conductor starts).
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ const PROJECT = "verify-auto-new";
 const TITLE = "verify auto-new conductor mode";
 const GOAL = "verify auto-new: runs end to end after a short kickoff";
 const REFUSAL = "auto-new refused this start on the page";
+const MADE = ["verify auto-new first kickoff", "verify auto-new second kickoff"];
 const WAIT_MS = 5000;
 
 const WIN = `document.querySelector('[data-new-initiative-window]')?.closest('[role="dialog"]')`;
@@ -74,6 +76,38 @@ const workspaceId = (h) =>
         return globalStore.get(atoms.workspaceId);
     `);
 
+// lets the create through to wavesrv without its autonomy, so an initiative is made and no conductor starts
+const acceptCreate = (h) =>
+    lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const real = ((window.__heldRpc ??= {}).EffortCreateCommand ??= RpcApi.EffortCreateCommand);
+        window.__autoNewMade = [];
+        RpcApi.EffortCreateCommand = async (client, { autonomous, goal, workspaceid, runtime, ...data }, opts) => {
+            const rtn = await real.call(RpcApi, client, data, opts);
+            window.__autoNewMade.push(rtn.effortoid);
+            return rtn;
+        };
+        return true;
+    `);
+
+// Hub shows the made initiative's tab, its row is the one selected, and the window is gone
+async function showsMade(h, ctx, title) {
+    await polishWaitFor(h, `window.__autoNewMade.length > ${ctx.made.length}`, WAIT_MS);
+    const oid = await h.ev(`window.__autoNewMade[${ctx.made.length}]`);
+    if (oid == null) {
+        return { ok: false, detail: "no initiative was made" };
+    }
+    ctx.made.push(oid);
+    const state = `({
+        window: !!${WIN},
+        tab: document.querySelector('[data-hub-initiative]')?.getAttribute('data-hub-initiative') ?? null,
+        selected: [...document.querySelectorAll('[data-jarvis-brief-row="initiative"][aria-pressed="true"]')].map((r) => r.getAttribute('aria-label')),
+    })`;
+    const want = { window: false, tab: oid, selected: [`Open ${title}`] };
+    const ok = await polishWaitFor(h, `JSON.stringify(${state}) === ${JSON.stringify(JSON.stringify(want))}`, WAIT_MS);
+    return { ok, detail: JSON.stringify({ want, got: await h.ev(state) }) };
+}
+
 async function pickProject(h) {
     await h.ev(setInputExpr(`${WIN}?.querySelector('input[aria-label="Search projects"]')`, PROJECT));
     await polishNap(300);
@@ -85,7 +119,7 @@ export const autoNew = {
     name: "auto-new",
     surface: "jarvis",
     async arrange(h) {
-        const ctx = { cwd: mkdtempSync(join(tmpdir(), "verify-auto-new-")) };
+        const ctx = { cwd: mkdtempSync(join(tmpdir(), "verify-auto-new-")), made: [] };
         try {
             await h.rpc("createproject", { name: PROJECT, path: ctx.cwd });
             ctx.project = PROJECT;
@@ -186,12 +220,37 @@ export const autoNew = {
             refused && after.summary === "" && after.action === "Start kickoff",
             JSON.stringify({ refused, error: await h.ev(flat(SAVE_ERR)), ...after })
         );
+
+        await acceptCreate(h);
+        await h.ev(setInputExpr(TITLE_FIELD, MADE[0]));
+        await polishNap(200);
+        await h.ev(`${WIN}?.querySelector('[data-effort-submit]')?.click()`);
+        const first = await showsMade(h, ctx, MADE[0]);
+        await h.shot("cdp-shots/auto-new-4-started.png");
+        rec("4. Start kickoff from New initiative shows the new initiative's tab, its row selected", first.ok, first.detail);
+
+        // the pane now shows the first one's tab: the window opened over it
+        await h.ev(`document.querySelector('[data-jarvis-new-initiative]')?.click()`);
+        await polishWaitFor(h, `!!${TITLE_FIELD} && ${TITLE_FIELD}.value === ""`, WAIT_MS);
+        await h.ev(`${APPROVAL("Autonomous")}?.click()`);
+        await polishWaitFor(h, `!!${GOAL_FIELD}`, WAIT_MS);
+        await pickProject(h);
+        await h.ev(setInputExpr(TITLE_FIELD, MADE[1]));
+        await h.ev(setTextareaExpr(GOAL_FIELD, GOAL));
+        await polishNap(200);
+        await h.ev(`${WIN}?.querySelector('[data-effort-submit]')?.click()`);
+        const second = await showsMade(h, ctx, MADE[1]);
+        await h.shot("cdp-shots/auto-new-5-from-a-tab.png");
+        rec("5. Start kickoff from an initiative's tab shows the new one's instead", second.ok, second.detail);
         return steps;
     },
     async teardown(h, ctx) {
         await releaseRpc(h, "EffortCreateCommand").catch(() => {});
         await h.ev(`${WIN}?.querySelector("[data-effort-cancel]")?.click()`).catch(() => {});
         await h.ev(PEEKS_ESC).catch(() => {});
+        for (const effortoid of ctx.made) {
+            await h.rpc("effortdelete", { effortoid }).catch((e) => console.error(`auto-new teardown: delete an initiative failed: ${e?.message ?? e}`));
+        }
         if (ctx.project) {
             await h.rpc("deleteproject", { name: ctx.project }).catch((e) => console.error(`auto-new teardown: delete the project failed: ${e?.message ?? e}`));
         }

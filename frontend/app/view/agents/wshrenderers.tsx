@@ -7,6 +7,7 @@
 
 import type { ComponentType } from "react";
 import type { AgentActionEntry } from "./agentsviewmodel";
+import { JobStartRow } from "./jobrow";
 import { jiraAttachmentsStepSummary } from "./notescards";
 import type { TranscriptContext } from "./transcriptcontext";
 import type { WshCall, WshKey, WshViewKey } from "./wshcall";
@@ -34,6 +35,7 @@ export const WSH_RENDERERS: WshRenderers = {
     ...RUNS_RENDERERS,
     ...AGENTS_RENDERERS,
     ...NOTES_RENDERERS,
+    "job-start": JobStartRow,
 };
 
 export function wshRendererFor(key: WshKey): ComponentType<WshRendererProps> | undefined {

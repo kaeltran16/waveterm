@@ -5,6 +5,7 @@
 // the facts beside the title, with the Waiting tray under its chip.
 
 import { PaneReveal } from "@/app/element/panereveal";
+import { searchFieldKeys } from "@/app/element/searchfieldkeys";
 import { TickNumber } from "@/app/element/ticknumber";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
@@ -73,12 +74,7 @@ export function BriefToolbar({
                             placeholder="Filter"
                             value={query}
                             onChange={(e) => onQuery(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key === "Escape") {
-                                    onQuery("");
-                                    e.currentTarget.blur();
-                                }
-                            }}
+                            onKeyDown={searchFieldKeys(() => onQuery(""))}
                             className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink-hi outline-none placeholder:text-muted"
                         />
                         {filtering ? (

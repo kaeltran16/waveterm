@@ -270,26 +270,39 @@ export function runRowButton(row: WaitingRow, which: "primary" | "keep" | "undo"
     }
 }
 
-// a and x: the shown row's button, and nothing (the key passes) while there is none or it is disabled
-export function pressMemoryRow(which: "primary" | "keep"): boolean {
+// the shown row, while it has this button and it is enabled
+export function memoryButtonRow(which: "primary" | "keep"): WaitingRow | null {
     const shown = shownMemoryKey();
     const row = waitingRows(projects()).find((r) => r.key === shown);
     const p = projects().find((x) => x.project === row?.project);
     if (row == null || p == null) {
-        return false;
+        return null;
     }
     const b = rowButtons(p, row, memoryRowContext(row, p))[which];
-    if (b == null || b.disabled) {
+    return b == null || b.disabled ? null : row;
+}
+
+// a and x: the shown row's button, and nothing (the key passes) while there is none or it is disabled
+export function pressMemoryRow(which: "primary" | "keep"): boolean {
+    const row = memoryButtonRow(which);
+    if (row == null) {
         return false;
     }
     runRowButton(row, which);
     return true;
 }
 
+// the did line an Undo can act on: none while a batch is in flight
+export function memoryUndoLine(key: string) {
+    const busy = globalStore.get(memoryBusyAtom);
+    const line = didLines(projects(), Date.now()).find((l) => l.key === key);
+    return busy ? null : (line ?? null);
+}
+
 // a did line's Undo, by click or u: a split the model refuses shows why instead of undoing
 export function undoMemoryLine(key: string): boolean {
-    const line = didLines(projects(), Date.now()).find((l) => l.key === key);
-    if (line == null || globalStore.get(memoryBusyAtom)) {
+    const line = memoryUndoLine(key);
+    if (line == null) {
         return false;
     }
     if (line.refusal !== "") {

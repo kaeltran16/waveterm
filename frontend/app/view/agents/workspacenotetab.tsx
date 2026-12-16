@@ -4,7 +4,8 @@
 // The workspace pane's Note tab: a user note beside the agent it is used with, rendered as markdown under its file path
 // and the day it was added. The note comes from the one note list, read again each time the tab is shown, so a note
 // renamed, edited or deleted elsewhere shows as it now is. e switches it to the editor (the palette's editor's keys:
-// ctrl ⏎ saves, esc goes back, twice over unsaved changes); the rules and writes are workspacenotestore.ts's.
+// ctrl ⏎ saves, esc goes back, twice over unsaved changes), and e in the editor outside its fields types again where the
+// caret left; the rules and writes are workspacenotestore.ts's.
 
 import { draftDirty, noteDayLabel, noteMarkdown, type NoteDraft } from "@/app/cockpit/palette-notes";
 import { loadPaletteNotes, paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
@@ -12,16 +13,19 @@ import { FooterKeyLine } from "@/app/cockpit/palette-rows";
 import { Markdown } from "@/app/element/markdown";
 import { useAtomValue } from "jotai";
 import { Pencil } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { NEW_NOTE_REF, type WorkspaceTab } from "./workspacemodel";
 import {
     disarmNoteTab,
     editNoteDraft,
     editNoteTab,
+    noteEditorFocusAtom,
+    noteFieldLeft,
     noteTabAtom,
     noteTabBack,
     saveNoteTab,
     takeEditorFocus,
+    type NoteCaret,
     type NoteTabState,
 } from "./workspacenotestore";
 
@@ -126,19 +130,28 @@ function NoteEditor({
     const overwrite = state.armed?.key === "save";
     const saveLabel = overwrite ? "Overwrite" : "Save";
     const title = draft.title.trim();
-    // asked to edit: the caret goes to the end of the body, or to the title while a new note has none
+    const focusAsk = useAtomValue(noteEditorFocusAtom);
+    // asked to edit, or to type again: the caret goes where the store says. Only the editor on screen takes it: the
+    // Agent surface stays mounted, hidden, under the Cockpit zoom's copy of the same tab
     useEffect(() => {
-        if (!takeEditorFocus(paneKey, noteRef)) {
-            return;
-        }
         const body = bodyRef.current;
-        if (draft.title === "" || body == null) {
-            titleRef.current?.focus();
+        if (body == null || !body.checkVisibility()) {
             return;
         }
-        body.focus();
-        body.setSelectionRange(body.value.length, body.value.length);
-    }, [paneKey, noteRef]);
+        const caret = takeEditorFocus(paneKey, noteRef);
+        const el = caret?.field === "title" ? titleRef.current : body;
+        if (caret == null || el == null) {
+            return;
+        }
+        el.focus();
+        el.setSelectionRange(caret.start, caret.end);
+    }, [paneKey, noteRef, focusAsk]);
+    const left = (field: NoteCaret["field"]) => (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+        noteFieldLeft(paneKey, noteRef, {
+            field,
+            start: e.currentTarget.selectionStart ?? 0,
+            end: e.currentTarget.selectionEnd ?? 0,
+        });
     // the keys inside the fields, which the keymap leaves to them; Esc on the pane is the keymap's pane:note-back
     const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
@@ -197,6 +210,7 @@ function NoteEditor({
                     aria-label="Title"
                     value={draft.title}
                     onChange={(e) => editNoteDraft(paneKey, noteRef, { title: e.target.value })}
+                    onBlur={left("title")}
                     placeholder="Title"
                     autoComplete="off"
                     spellCheck={false}
@@ -218,6 +232,7 @@ function NoteEditor({
                 aria-label="Note body, markdown"
                 value={draft.body}
                 onChange={(e) => editNoteDraft(paneKey, noteRef, { body: e.target.value })}
+                onBlur={left("body")}
                 placeholder="Markdown…"
                 spellCheck={false}
                 className="min-h-0 flex-1 resize-none bg-surface-code px-[24px] py-[14px] font-mono text-[12px] leading-[1.6] text-ink-hi outline-none placeholder:text-muted"

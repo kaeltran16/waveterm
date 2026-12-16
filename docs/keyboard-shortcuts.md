@@ -6,7 +6,7 @@ truth**; when they disagree, the registry is right and this file is stale. Every
 [Keys outside the registry](#keys-outside-the-registry) is a registry binding; that last section lists the keys a
 component handles itself, which the cheat sheet does not show.
 
-Verified against `bindings.ts` on 2026-12-10.
+Verified against `bindings.ts` on 2026-12-16.
 
 Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](superpowers/specs/2026-12-10-hotkey-rethink-design.md).
 
@@ -23,7 +23,8 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
   at once.
 - **`i` enters the input:** the message box in Rendered, the terminal in Terminal. A click in either does too.
 - **`Esc` in the message box** interrupts a working agent, the caret staying in the box; with the agent idle it
-  returns the keyboard to the transcript. An open slash or @ panel and bash mode take `Esc` first.
+  returns the keyboard to the transcript. An open slash or @ panel and bash mode take `Esc` first. The Queued line
+  under a waiting message names `Esc` only while the caret is in the box.
 - **`Shift`+`Esc` leaves the message box or the terminal** without interrupting, whether or not the agent is working.
 - **In the terminal** every key reaches the agent's TUI except the chords marked "works inside the terminal" below:
   `Ctrl`+`1`…`8`, `Ctrl`+`P`, `Ctrl`+`N`, `Ctrl`+`Shift`+`N`, `Ctrl`+`G`, `Ctrl`+`Tab`, `Ctrl`+`Shift`+`B`, `F11`,
@@ -33,6 +34,8 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
   transcript's tick. `h` / `l` (or `←` / `→`) move it; see [The workspace pane](#the-workspace-pane-agent-cockpit-zoom-hub).
 - **Leader (`g`, "go").** Press `g` outside a field, then a letter, to go to a surface. `Ctrl`+`G` opens the leader
   from inside a field or the terminal. The which-key bar at the bottom lists only the next keys that work here.
+- **Footer.** The bar at the bottom names the keys that act where you are: a chip shows only while its key would fire,
+  and the last chips drop off a narrow window. A list with no rows has no `j` / `k` / `↑` / `↓`: they pass to the page.
 - **Cheat sheet.** `?` outside a field opens a searchable list of every registered binding, by layer. While typing,
   open it from Search (`Ctrl`+`P`) → Commands → "Keyboard shortcuts".
 
@@ -46,7 +49,7 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
 | `Ctrl`+`Shift`+`N` | Launch a Pi tab in the focused agent's folder, else the first project's; with neither, the New agent window opens |
 | `Ctrl`+`G` | Open the `g` leader from inside a field or the terminal |
 | `?` | Keyboard shortcuts (the cheat sheet) |
-| `Esc` | On Hub, Sessions, Diff, Usage, Code and Boards, with nothing there owning `Esc`: back to the surface you jumped from, else to the Cockpit |
+| `Esc` | On Hub, Sessions, Diff, Usage, Code, Boards, Setup and Settings, with nothing there owning `Esc`: back to the surface you came from, else to the Cockpit. A switch by `Ctrl`+number, `g` or the rail remembers the surface left; jumps opened from there walk back one at a time first. A compare left on in Diff holds `Esc` on Diff only, and stays on until you leave it there |
 | `Esc` | With a dropdown menu open: close it |
 
 Setup and Settings have no `Ctrl`+number: the positions follow `SURFACE_ORDER`
@@ -81,12 +84,21 @@ message, a tool call, a subagent row). The cursor is per agent and survives swit
 |---|---|
 | `j` / `k` (or `↓` / `↑`) | Move the cursor to the next / previous entry and scroll it into view. Moving off the newest entry stops following |
 | `Enter` | Do what a click on the cursor entry does: expand or collapse a tool call, open a subagent, open a message's file link; on a message with no link, nothing |
+| `Enter` | On a job's row (the agent's `wsh job start` call): open the job's output in a peek. `Enter` or `Esc` closes it; while it is open, `j` / `k` and the arrows move nothing under it and no cursor is drawn. Killing a job stays on the row's X and right-click |
 | `Shift`+`G` | Jump to the newest entry and follow again |
+| `PgDn` / `PgUp` | Scroll a page down / up (the view less one line). Stops following; the next `j` / `k` steps from what is in view |
+| `Home` | Scroll to the top of what is loaded (it loads no earlier part) |
+| `End` | As `Shift`+`G` |
 | `1`…`9` | With a permission prompt docked under the transcript: press that choice. With a question docked instead: pick that option (toggle it; a single-choice question moves on to the next) |
 | `Enter` | With the cursor on the docked question, or no cursor drawn: send the answer once every question is answered, else move to the next unanswered question |
+| `Backspace` | With a question of several parts docked: select the previous part, stopping at the first; a digit there marks it again |
 
 The docked prompt and question answer only from the transcript side; on the pane side the digits and `Enter` belong
-to the shown tab. With no entries to walk (an empty transcript), `j` / `k` step the agent tree as in Terminal.
+to the shown tab. When the focused row leaves the Agent tree and Arc focuses another by itself, digits, `Enter` and
+`Backspace` answer nothing on that row until a click or another key, so a key meant for the row that left is not spent
+on it. With no entries to walk (an empty transcript), `j` / `k` step the agent tree as in Terminal.
+`PgDn`, `PgUp`, `Home` and `End` also scroll a finished worker's transcript and a subagent's view on the Agent
+surface, which have no cursor. In the message box they stay the box's.
 
 ## The workspace pane (Agent, Cockpit zoom, Hub)
 
@@ -101,6 +113,7 @@ Final stage row, in either view), the Cockpit's zoomed session and Hub, whenever
 | `l` / `→` | Keyboard to the pane (it must be open beside the left side) |
 | `h` / `←` | Keyboard to the left side: the transcript, or Hub's index; an expanded pane returns to its place |
 | `Esc` | With the keyboard on the pane: the shown tab's own back step first (see below), else back to the left side as `h` does |
+| `PgDn` / `PgUp`, `Home` / `End` | With the keyboard on the pane: scroll the shown tab a page down / up, or to its top / bottom (a File tab scrolls its editor). In a field (a note's editor) they stay the field's |
 
 **Which side has the keys.** The pane keys above work from either side. Shared keys (`j` / `k`, `↓` / `↑`, `Enter`,
 digits) act on the side holding the keyboard: the transcript or Hub's index on the left, the shown tab's list on the
@@ -122,10 +135,12 @@ it to the left side.
 | Mockups (the Canvas tab) | `j` / `k` (or `↓` / `↑`) | Move the selection among the mockups |
 | Mockups (the Canvas tab) | `m` | Open the canvas window on the selected mockup with marking on |
 | Note | `e` | Edit the open note (the reading view's Edit button does the same) |
+| Note, editing | `e` | With the keyboard on the pane, outside the fields (after `Shift`+`Esc`, or coming back to the agent): type again, the caret back where it left its field, else in the body |
 | Note, editing | `Ctrl`+`Enter` | Save and stay in the editor. After a save refused because the note changed elsewhere, a second `Ctrl`+`Enter` overwrites it |
 | Note, editing | `Esc` | Back to reading, pressed twice over unsaved changes. On a new note not saved yet, close the tab (twice once anything is typed) |
 | Note, editing | `Tab` | Move between title and body (`Enter` in the title moves to the body) |
 | Note | `x`, or the tab's close button | Close the tab; over unsaved edits it takes two presses |
+| File | `Esc` | With focus inside the file's card: the keyboard back to the pane, the tab kept (`x` closes it). Showing an agent or zooming a session whose pane shows a File tab lands on the transcript |
 
 ## Agent
 
@@ -144,8 +159,9 @@ it to the left side.
 | `f` / `F11` | Toggle terminal fullscreen (in Rendered it hides the tree and keeps the pane). `F11` works inside the terminal |
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
 | `Ctrl`+`C` `Ctrl`+`C` (within 500ms) | Close the focused agent (works inside the terminal). On a plain terminal both presses go to the shell; in Rendered the first press stops a running turn, and with text selected it copies instead |
-| `Esc` | Close an open shell task output peek, else an open subagent (back to the parent where it was scrolled), else exit fullscreen, else back to where you jumped from, else to the Cockpit. Under a brainstorm, canvas or judge center in Terminal, `Esc` stays on the agent |
-| `Enter` / `Esc` | With focus inside an open code peek card: open the peeked file in Code at the clicked line / close the card. With focus in the terminal, `Esc` still reaches the agent and leaves the card open |
+| `Enter` | Close an open shell task or job output peek (outside a field and a focused button). While one is open, `j` / `k` and the arrows move nothing under it |
+| `Esc` | Close an open shell task output peek, else an open subagent (back to the parent where it was scrolled), else exit fullscreen, else back to where you came from, else to the Cockpit. Under a brainstorm, canvas or judge center in Terminal, `Esc` stays on the agent |
+| `Enter` / `Esc` | With focus inside an open code peek card: open the peeked file in Code at the clicked line / close the card (a File tab's card keeps its tab: see the pane's tab keys). With focus in the terminal, `Esc` still reaches the agent and leaves the card open |
 
 `b`, `c` and `Shift`+`J` each open their own view while another one shows, so with several tabs in the Rendered pane
 they switch between them, and close their own while it shows.
@@ -196,6 +212,10 @@ review fills it and `↓` / `↑` stand down there; `d`, `f` and `F11` do not do
 
 ## Cockpit
 
+The board's keys work wherever focus sits outside a field; no click on the board is needed. `d` acts only on a
+session's tile, not on an Idle name, and on an empty board none of these keys act; a key that does not act passes to
+the page.
+
 | Keys | Action |
 |---|---|
 | `←` / `→` | The session to the left / right on the board (the one sharing most of that edge); along the Idle line, the previous / next name |
@@ -214,9 +234,9 @@ keymap and the keyboard side with `h` / `l`. Its own keys:
 
 | Keys | Action |
 |---|---|
-| `Esc` | Back to all sessions, on the same session. With the keyboard on the pane, `Esc` first returns it to the transcript |
+| `Esc` | Back to all sessions, on the same session. With the keyboard on the pane, `Esc` first returns it to the transcript; with a job's output peek open, `Esc` first closes it. The header names `Esc` only while a press would return |
 | `Space` | Back to all sessions (outside a field) |
-| `i` | Enter the session's message box (`Esc` there interrupts or returns, `Shift`+`Esc` leaves, as on the Agent surface) |
+| `i` | Enter the session's message box (`Esc` there interrupts or returns, `Shift`+`Esc` leaves, as on the Agent surface). A send hands the keyboard back to the transcript, so the next `Esc` returns to all sessions |
 | `Shift`+`Enter` | Open the session on the Agent surface (not from a focused button) |
 
 `v`, `Ctrl`+`Shift`+`B`, `b`, `c` and `Shift`+`J` act on the Agent surface's focused agent only, so they do nothing in
@@ -317,7 +337,13 @@ The canvas keeps Excalidraw's own tool keys while it has focus.
 
 | Keys | Action |
 |---|---|
-| `Esc` | Clear the board's selection or drop its tool, else, on a board opened from an agent (Open on a Board tab row or a drawer toast), back to that agent; on any other, back to the Cockpit |
+| `Esc` | Clear the board's selection or drop its tool, else, on a board opened from an agent (Open on a Board tab row or a drawer toast), back to that agent; on any other, back to the surface you came from, else to the Cockpit |
+
+## Settings
+
+| Key | Action |
+|---|---|
+| `/` | Search settings |
 
 ## Setup: Memory tab
 
@@ -432,7 +458,8 @@ peeked, and `Ctrl`+click on one peeks it instead of opening it. A link inside an
 | Terminal canvas center, the note under a drawn box | `Enter` / `Esc` | Send the mark to the agent / drop it |
 | Sessions, a session opened from a search hit | `Enter` / `Shift`+`Enter` | Next / previous match in the find bar over its transcript, wrapping |
 | Sessions, the find bar | `Esc` | Close the find bar |
-| Sessions, the list's search field | `Esc` | Clear the query |
+| Hub's Brief filter, Sessions' search, Diff's history filter, Settings' search | `Esc` | Clear the field and leave it; the next `Esc` is the surface's |
+| Brainstorm, the answer field | `Esc` / `Enter` | Leave the field, the text kept and the keyboard still on its side / send the answer |
 | Boards, the ask box | `Enter` | Ask the drawer (`Shift`+`Enter` is a new line) |
 | Boards, an ask form (Ask something new, Ask a board about this, New board from this, New board) | `Ctrl`+`Enter` / `Esc` | Ask / cancel the form |
 | Setup, the Instructions tab's editor | `Ctrl`+`S` | Save the shared doc to every harness |

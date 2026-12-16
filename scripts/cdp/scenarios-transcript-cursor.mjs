@@ -1,9 +1,12 @@
 // Scenario `transcript-cursor` (Hotkey rethink, chunk 4): j/k and ↓/↑ walk the Rendered transcript's entries, Enter acts
 // on the cursor entry (a tool call's body, a subagent's interior, a message's file link), Shift+G resumes following,
 // the cursor is per agent and kept across a tree switch, it is not drawn while the box holds the keyboard, and the
-// Cockpit zoom walks the same transcript with Shift+Enter opening it on the Agent surface. The roster is a working
-// claude agent A (a real tab with no controller, so nothing runs) whose transcript holds enough finished turns to
-// scroll, then a live turn with a message citing a temp file, a Bash call, a finished foreground subagent and a Grep;
+// Cockpit zoom walks the same transcript with Shift+Enter opening it on the Agent surface. PgUp, PgDn, Home and End
+// page the transcript, the zoom's, a subagent's view and a finished worker's transcript (a roster row with an ended
+// worker's id, added for its step), and a cursor step under the pinned prompt bar lands below it. The roster is a
+// working claude agent A (a real tab with no controller, so nothing runs) whose transcript holds enough finished turns
+// to scroll, then a live turn with a message citing a temp file, a Bash call, a finished foreground subagent, a message
+// taller than the view and a Grep;
 // a second agent B with a short transcript; and an agent C whose transcript is empty, so its Rendered view draws no stop. Keys
 // are dispatched as keydown events from page JS: CDP key events need page focus the WebView often lacks. Teardown
 // restores the roster and the default view, closes the tabs and removes the temp dir.
@@ -50,6 +53,16 @@ const COCKPIT = `document.querySelector("[data-cockpit-surface]")`;
 const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
 const SUB_VIEW = `${SURF}?.querySelector("[data-subagent-view]")`;
 
+// a message taller than the view, so paging must reach its middle; its first part's words find its stop
+const TALL_MARK = "The long answer, part";
+const TALL_PARTS = 48;
+const tallText = (what) =>
+    Array.from({ length: TALL_PARTS }, (_, i) => `${TALL_MARK} ${i + 1}: ${what} keeps its place while the reader pages through it.`).join("\n\n");
+// a finished worker's transcript: enough turns to scroll
+const ENDED_TURNS = 24;
+// past the pinned bar's reveal, so its box is read settled
+const BAR_SETTLE_MS = 400;
+
 const BASH_ID = "toolu_cursor_bash";
 const BASH_TITLE = "Count the stop actions";
 const GREP_ID = "toolu_cursor_grep";
@@ -66,11 +79,13 @@ const KEY = {
     k: { key: "k", code: "KeyK" },
     down: { key: "ArrowDown", code: "ArrowDown" },
     up: { key: "ArrowUp", code: "ArrowUp" },
-    left: { key: "ArrowLeft", code: "ArrowLeft" },
-    right: { key: "ArrowRight", code: "ArrowRight" },
     enter: { key: "Enter", code: "Enter" },
     shiftEnter: { key: "Enter", code: "Enter", shiftKey: true },
     shiftG: { key: "G", code: "KeyG", shiftKey: true },
+    pgUp: { key: "PageUp", code: "PageUp" },
+    pgDn: { key: "PageDown", code: "PageDown" },
+    home: { key: "Home", code: "Home" },
+    end: { key: "End", code: "End" },
     i: { key: "i", code: "KeyI" },
     esc: { key: "Escape", code: "Escape" },
     ctrlTab: { key: "Tab", code: "Tab", ctrlKey: true },
@@ -228,6 +243,71 @@ const setZoom = (h, id) =>
         return true;`
     );
 
+// the visible scroller sel names: its offset, largest offset and height; with mark, the box of the stop holding that
+// text against the view, and whether it covers the whole view (its middle on screen)
+const SCROLL = (sel, mark) => `(() => {
+    const sc = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.checkVisibility());
+    if (sc == null) return null;
+    const box = sc.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(sc).scrollPaddingTop) || 0;
+    const stop = ${JSON.stringify(mark ?? null)} == null ? null
+        : [...sc.querySelectorAll("[data-transcript-stop]")].find((s) => (s.textContent ?? "").includes(${JSON.stringify(mark ?? "")})) ?? null;
+    const r = stop?.getBoundingClientRect();
+    return {
+        top: Math.round(sc.scrollTop),
+        max: sc.scrollHeight - sc.clientHeight,
+        view: sc.clientHeight,
+        covers: r != null && r.top < box.top + pad && r.bottom > box.bottom,
+        pill: sc.parentElement?.querySelector("[data-latest-pill]") != null,
+    };
+})()`;
+
+// waits for the scroller sel to pass test(s, v), read in the page from its source
+const scrollUntil = (h, sel, test, v = {}, mark) =>
+    agentPage(
+        h,
+        `const read = () => ${SCROLL(sel, mark)};
+        const test = ${test};
+        const v = ${JSON.stringify(v)};
+        let last = read();
+        const end = Date.now() + ${WAIT_MS};
+        while (!(last != null && test(last, v)) && Date.now() < end) {
+            await nap(50);
+            last = read();
+        }
+        return { ok: last != null && test(last, v), ...last };`
+    );
+
+// PgUp a page from the end, Home to the top, PgDn a page from it, End back to the end, on the scroller sel from host
+async function pageWalk(h, host, sel) {
+    const until = (test, v) => scrollUntil(h, sel, test, v);
+    const start = await until((s) => s.max > s.view && s.top >= s.max - 2);
+    await pressOn(h, host, [KEY.pgUp]);
+    const up = await until((s, v) => v.top - s.top > s.view / 2 && v.top - s.top <= s.view, { top: start.top });
+    await pressOn(h, host, [KEY.home]);
+    const home = await until((s) => s.top === 0);
+    await pressOn(h, host, [KEY.pgDn]);
+    const down = await until((s) => s.top > s.view / 2 && s.top <= s.view);
+    await pressOn(h, host, [KEY.end]);
+    const end = await until((s) => s.top >= s.max - 2);
+    const ok = start.ok && up.ok && home.ok && down.ok && end.ok;
+    return { ok, view: start.view, max: start.max, tops: [start.top, up.top, home.top, down.top, end.top] };
+}
+
+// the pinned prompt bar's bottom (null while it is not drawn) and the top of the cursor's row, in the root's transcript;
+// tall: the row is taller than the view, so a step up onto it shows its end, never its top
+const BAR = (root) => `(() => {
+    const root = ${root};
+    const sc = [...(root?.querySelectorAll("[data-rendered-scroll]") ?? [])].find((e) => e.checkVisibility());
+    const bar = root?.querySelector("[data-pinned-prompt]")?.getBoundingClientRect();
+    const cur = sc?.querySelector("[data-transcript-cursor]")?.getBoundingClientRect();
+    return {
+        bar: bar != null && bar.height > 0 ? Math.round(bar.bottom) : null,
+        row: cur == null ? null : Math.round(cur.top),
+        tall: cur != null && sc != null && cur.height > sc.clientHeight,
+    };
+})()`;
+
 const stepHead = (root, key) => `${root}?.querySelector('[data-transcript-stop=${JSON.stringify(key)}] [data-step-head]')`;
 const expanded = (h, root, key) => h.ev(`${stepHead(root, key)}?.getAttribute("aria-expanded") ?? null`);
 
@@ -246,6 +326,7 @@ function liveTurn(file, t) {
             toolUseResult: { status: "completed", agentId: SUB.agentId },
         }),
         assistantText("The callers are in the Rendered view and the zoom. Now the folds.", { ts: iso(t + 22 * SEC) }),
+        assistantText(tallText("the transcript"), { ts: iso(t + 22.5 * SEC) }),
         toolUse(GREP_ID, "Grep", { pattern: "data-transcript-stop", path: "frontend/" }, { ts: iso(t + 23 * SEC) }),
         toolResult(GREP_ID, "frontend/app/view/agents/narrationtimeline.tsx", { ts: iso(t + 24 * SEC) }),
     ];
@@ -272,7 +353,8 @@ function writeFixture(dir, tag) {
         userText(SUB.prompt, { ts: iso(tLive + 7 * SEC) }),
         toolUse(`${SUB.toolUseId}_c0`, "Grep", { pattern: "useTranscriptCursor" }, { ts: iso(tLive + 8 * SEC) }),
         toolResult(`${SUB.toolUseId}_c0`, "renderedview.tsx", { ts: iso(tLive + 9 * SEC) }),
-        assistantText(`${SUB.description}: done.`, { ts: iso(tLive + 19 * SEC) }),
+        // the closing reply, which a finished turn's fold leaves drawn, taller than the view
+        assistantText(`${SUB.description}: done.\n\n${tallText("the subagent's view")}`, { ts: iso(tLive + 19 * SEC) }),
     ]);
     writeSubagentMeta(dir, aName, SUB.agentId, {
         agentType: SUB.type,
@@ -285,10 +367,18 @@ function writeFixture(dir, tag) {
         userText("Summarise the cursor change.", { ts: iso(now - 5 * 60 * SEC) }),
         assistantText("The cursor walks entries and Enter acts on them.", { ts: iso(now - 4 * 60 * SEC) }),
     ]);
+    const endedPath = writeTranscript(
+        dir,
+        `cursor-ended-${tag}`,
+        Array.from({ length: ENDED_TURNS }, (_, i) => [
+            userText(`Task step ${i + 1}: wire the next part.`, { ts: iso(t0 + i * 60 * SEC) }),
+            assistantText(`Step ${i + 1} is wired and its test passes.`, { ts: iso(t0 + i * 60 * SEC + 10 * SEC) }),
+        ]).flat()
+    );
     // C's transcript: written, but with no entry yet
     const cPath = join(dir, `cursor-c-${tag}.jsonl`);
     writeFileSync(cPath, "");
-    return { file, aPath, bPath, cPath, aName };
+    return { file, aPath, bPath, cPath, aName, endedPath };
 }
 
 export default function (_kit) {
@@ -319,11 +409,18 @@ export default function (_kit) {
                     });
                     // C first, so j from it has a neighbour to step to; A working, so its last turn is live and stays
                     // on the Cockpit's board
-                    await setRoster(h, [
+                    ctx.roster = [
                         row(c.tabId, `cursor-c-${tag}`, { state: "idle", idleSince: Date.now(), blockId: c.blockId, transcriptPath: ctx.cPath }),
                         row(a.tabId, `cursor-a-${tag}`, { state: "working", activeMs: 60_000, blockId: a.blockId, transcriptPath: ctx.aPath }),
                         row(b.tabId, `cursor-b-${tag}`, { state: "idle", idleSince: Date.now(), blockId: b.blockId, transcriptPath: ctx.bPath }),
-                    ]);
+                    ];
+                    // a done task's worker, read back from its transcript; joins the roster only for its step
+                    ctx.endedRow = row(`ended:fx-cursor-${tag}:t-1`, `cursor-ended-${tag}`, {
+                        state: "idle",
+                        idleSince: Date.now(),
+                        transcriptPath: ctx.endedPath,
+                    });
+                    await setRoster(h, ctx.roster);
                     for (const id of [ctx.aId, ctx.bId, ctx.cId]) {
                         await setView(h, id, "rendered");
                     }
@@ -431,12 +528,80 @@ export default function (_kit) {
                     await pressOn(h, SURF, [KEY.shiftG]);
                     const newest = await agentA((p) => p.key == null && p.at === p.keys.length - 1 && !p.pill);
                     append(assistantText("Another note, which the cursor follows."));
-                    const followed = await agentA((p, v) => p.keys.length > v.n && p.at === p.keys.length - 1 && p.key == null, { n: newest.keys.length });
+                    // in view too: the new entry glides in
+                    const followed = await agentA((p, v) => p.keys.length > v.n && p.at === p.keys.length - 1 && p.key == null && p.inView, { n: newest.keys.length });
                     await h.shot(SHOT(3, "following"));
                     return [
                         newest.ok && followed.ok && followed.inView,
                         { newest: { at: newest.at, n: newest.keys?.length, pill: newest.pill, key: newest.key }, followed: { at: followed.at, n: followed.keys?.length, cursor: followed.cursor, inView: followed.inView } },
                     ];
+                });
+
+                const A_SCROLL = "[data-cockpit-surface-wrap] [data-rendered-scroll]";
+                const TALL_FIRST = `${TALL_MARK} 1:`;
+
+                await step("PgUp and PgDn page the transcript: each press moves a page, a message taller than the view shows its middle, nothing is drawn as the cursor, and j then lands on a stop in view", async () => {
+                    await pressOn(h, SURF, [KEY.shiftG]);
+                    const start = await scrollUntil(h, A_SCROLL, (s) => s.top >= s.max - 2 && !s.pill);
+                    const tops = [start.top];
+                    let paged = start.ok;
+                    let covered = false;
+                    for (let i = 0; i < 6 && !covered; i++) {
+                        await pressOn(h, SURF, [KEY.pgUp]);
+                        const s = await scrollUntil(h, A_SCROLL, (q, v) => v.top - q.top > q.view / 2 && v.top - q.top <= q.view, { top: tops.at(-1) }, TALL_FIRST);
+                        paged &&= s.ok;
+                        covered = s.covers;
+                        tops.push(s.top);
+                    }
+                    const released = await probe(h, SURF, aId);
+                    await h.shot(SHOT(3, "paged-middle"));
+                    await pressOn(h, SURF, [KEY.pgDn]);
+                    const down = await scrollUntil(h, A_SCROLL, (q, v) => q.top - v.top > q.view / 2 && q.top - v.top <= q.view, { top: tops.at(-1) });
+                    await pressOn(h, SURF, [KEY.j]);
+                    const stepped = await agentA((p) => p.cursor != null && p.inView);
+                    const ok = paged && covered && released.key == null && released.drawn === 0 && released.pill && down.ok && stepped.ok;
+                    return [ok, { tops, covered, released: { key: released.key, drawn: released.drawn, pill: released.pill }, down: down.top, stepped: { cursor: stepped.cursor, inView: stepped.inView } }];
+                });
+
+                await step("Home shows the top of what is loaded; End is following the newest again", async () => {
+                    await pressOn(h, SURF, [KEY.home]);
+                    const home = await scrollUntil(h, A_SCROLL, (s) => s.top === 0 && s.pill);
+                    await h.shot(SHOT(3, "home"));
+                    await pressOn(h, SURF, [KEY.end]);
+                    const end = await agentA((p) => p.key == null && p.at === p.keys.length - 1 && !p.pill);
+                    const bottom = await scrollUntil(h, A_SCROLL, (s) => s.top >= s.max - 2);
+                    await h.shot(SHOT(3, "end"));
+                    return [home.ok && end.ok && bottom.ok, { home: home.top, end: { at: end.at, n: end.keys?.length, key: end.key, pill: end.pill }, bottom: bottom.top }];
+                });
+
+                await step("in the message box PgUp and Home stay the box's: the transcript does not move", async () => {
+                    await pressOn(h, SURF, [KEY.pgUp]);
+                    const before = await scrollUntil(h, A_SCROLL, (s) => s.top < s.max - 2);
+                    await pressOn(h, SURF, [KEY.i]);
+                    const inBox = await whereUntil(h, (s) => s.at === "box");
+                    await pressFocused(h, KEY.pgUp);
+                    await pressFocused(h, KEY.home);
+                    await polishNap(300);
+                    const after = await scrollUntil(h, A_SCROLL, () => true);
+                    // out of the box without Esc, which a working agent's box takes as stop
+                    await h.ev(`document.activeElement?.blur?.()`);
+                    await pressOn(h, SURF, [KEY.shiftG]);
+                    return [before.ok && inBox.ok && after.top === before.top, { before: before.top, inBox: inBox.at, after: after.top }];
+                });
+
+                await step("the pinned prompt bar: a cursor step up the latest turn leaves its row's top in view below the bar", async () => {
+                    await agentA((p) => p.key == null && p.at === p.keys.length - 1);
+                    const seen = [];
+                    // up past the tall message to the rows above it, which a step brings in at the top
+                    for (let i = 0; i < 6; i++) {
+                        await pressOn(h, SURF, [KEY.k]);
+                        await polishNap(BAR_SETTLE_MS);
+                        seen.push(await h.ev(BAR(SURF)));
+                    }
+                    await h.shot(SHOT(3, "pinned-bar"));
+                    const barred = seen.filter((b) => b.bar != null && b.row != null && !b.tall);
+                    await pressOn(h, SURF, [KEY.shiftG]);
+                    return [barred.length >= 2 && barred.every((b) => b.row >= b.bar - 1), { seen }];
                 });
 
                 await step("Enter on a tool call: its body opens, and a second Enter closes it", async () => {
@@ -472,6 +637,18 @@ export default function (_kit) {
                     return [sub != null && at.ok && opened && back.ok && closed, { sub, at: at.ok, opened, back: { cursor: back.cursor, key: back.key, inView: back.inView }, closed }];
                 });
 
+                await step("a subagent's view pages: PgUp a page from its end, Home to its top, PgDn a page from there, End back to its end", async () => {
+                    const sub = await stopKey(`[data-subagent="${SUB.agentId}"]`);
+                    const at = await walkTo(SURF, SURF, sub);
+                    await pressOn(h, SURF, [KEY.enter]);
+                    const opened = await polishWaitFor(h, `${SUB_VIEW}?.getAttribute("data-subagent-view") === ${JSON.stringify(SUB.agentId)}`, WAIT_MS);
+                    const walk = await pageWalk(h, SURF, "[data-cockpit-surface-wrap] [data-subagent-scroll]");
+                    await h.shot(SHOT(5, "subagent-paged"));
+                    await pressFocused(h, KEY.esc);
+                    const closed = await polishWaitFor(h, `${SUB_VIEW} == null`, WAIT_MS);
+                    return [sub != null && at.ok && opened && walk.ok && closed, { sub, at: at.ok, opened, walk, closed }];
+                });
+
                 await step("Enter on a file link: the message's File tab opens beside the transcript with its code peek", async () => {
                     const msg = await stopKey(`[data-file-link]`);
                     const at = await walkTo(SURF, SURF, msg);
@@ -498,14 +675,12 @@ export default function (_kit) {
                     ];
                 });
 
-                await step("cursor kept across agent switch: → to B and ← back, then Ctrl+Tab and back, keep A's cursor on the same stop; the keys moved the tree", async () => {
+                await step("cursor kept across agent switch: Ctrl+Tab and back keeps A's cursor on the same stop; the keys moved the tree", async () => {
                     const want = (await probe(h, SURF, aId)).cursor;
                     const order = await focusOrder(h);
-                    const arrows = stepKey(order, aId, bId, [KEY.right, KEY.left], false);
-                    const back = stepKey(order, bId, aId, [KEY.right, KEY.left], false);
                     const tab = stepKey(order, aId, bId, [KEY.ctrlTab, KEY.ctrlShiftTab], true);
                     const tabBack = stepKey(order, bId, aId, [KEY.ctrlTab, KEY.ctrlShiftTab], true);
-                    if (arrows == null || back == null || tab == null || tabBack == null) {
+                    if (tab == null || tabBack == null) {
                         return [false, { reason: "A and B are not neighbours in the focus order", order }];
                     }
                     const hop = async (k, to) => {
@@ -514,15 +689,12 @@ export default function (_kit) {
                         const p = await agentA((q, v) => !v.onA || q.cursor === v.want, { onA: to === aId, want });
                         return { ok: w.ok && (to !== aId || p.ok), focusId: w.focusId, keyA: p.key, cursor: to === aId ? p.cursor : undefined };
                     };
-                    const toB = await hop(arrows, bId);
-                    await h.shot(SHOT(7, "agent-b"));
-                    const toA = await hop(back, aId);
                     const tabB = await hop(tab, bId);
                     const tabA = await hop(tabBack, aId);
                     await h.shot(SHOT(7, "agent-a-back"));
-                    const hops = [toB, toA, tabB, tabA];
+                    const hops = [tabB, tabA];
                     const ok = want != null && hops.every((x) => x.ok && x.keyA === want);
-                    return [ok, { want, keys: [arrows.key, back.key, "Ctrl+Tab", "Ctrl+Shift+Tab"], hops }];
+                    return [ok, { want, keys: ["Ctrl+Tab", "Ctrl+Shift+Tab"], hops }];
                 });
 
                 // on B, which is idle: Esc in a working agent's box is not the way out
@@ -541,6 +713,20 @@ export default function (_kit) {
                     await h.shot(SHOT(8, "box-left"));
                     const ok = atB.ok && before.ok && inBox.ok && hidden.ok && out.ok && shown.ok;
                     return [ok, { atB: atB.ok, before: before.cursor, inBox: inBox.at, hidden: hidden.drawn, out: out.at, shown: { drawn: shown.drawn, cursor: shown.cursor } }];
+                });
+
+                await step("a finished worker's transcript pages: PgUp a page from its end, Home to its top, PgDn a page from there, End back to its end", async () => {
+                    await setRoster(h, [...ctx.roster, ctx.endedRow]);
+                    try {
+                        await focusAgent(h, ctx.endedRow.id);
+                        const shown = await polishWaitFor(h, `${SURF}?.querySelector("[data-ended-scroll]") != null`, WAIT_MS);
+                        const walk = await pageWalk(h, SURF, "[data-cockpit-surface-wrap] [data-ended-scroll]");
+                        await h.shot(SHOT(9, "ended-paged"));
+                        return [shown && walk.ok, { shown, walk }];
+                    } finally {
+                        await setRoster(h, ctx.roster);
+                        await focusAgent(h, aId);
+                    }
                 });
 
                 await step("no stops: j on a Rendered agent with an empty transcript steps the tree", async () => {
@@ -583,6 +769,19 @@ export default function (_kit) {
                     await h.shot(SHOT(10, "zoom-shift-enter"));
                     const ok = start.ok && down.ok && up.ok && at.ok && opened && still.surface === "cockpit" && landed.ok;
                     return [ok, { start: start.at, down: down.at, up: up.at, at: at.ok, opened, surfaceAfterEnter: still.surface, landed }];
+                });
+
+                await step("zoom: PgUp pages the zoom's transcript from its end, Home goes to its top, PgDn a page from there, End follows the newest again", async () => {
+                    await h.goto("cockpit");
+                    await setZoom(h, aId);
+                    const zoom = ZOOM(aId);
+                    const ready = await probeUntil(h, zoom, aId, (p, v) => p.scroller && p.nav === v.aId, { aId });
+                    // Shift+G first: the step before left A's cursor up the transcript
+                    await pressOn(h, COCKPIT, [KEY.shiftG]);
+                    const walk = await pageWalk(h, COCKPIT, `[data-cockpit-zoom=${JSON.stringify(aId)}] [data-rendered-scroll]`);
+                    const following = await probeUntil(h, zoom, aId, (p) => p.key == null && !p.pill && p.at === p.keys.length - 1);
+                    await h.shot(SHOT(10, "zoom-paged"));
+                    return [ready.ok && walk.ok && following.ok, { ready: ready.ok, walk, following: { key: following.key, pill: following.pill, at: following.at } }];
                 });
 
                 // A stays the Agent surface's focused agent, mounted off-screen, so the keys must answer the zoomed B

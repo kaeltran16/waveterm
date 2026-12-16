@@ -1,8 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Pure: which wsh calls a Bash command line makes, read from the command itself (never wsh's human output), so the
-// transcript can draw a wsh change as a card and a wsh read as a structured view. No React, no Wave runtime.
+// Pure: which wsh calls a Bash command line makes, read from the command itself (never wsh's human output, but for the
+// job id a `wsh job start` prints, which nothing else records), so the transcript can draw a wsh change as a card and a
+// wsh read as a structured view. No React, no Wave runtime.
 
 export interface WshCall {
     path: string[]; // the subcommand chain: ["effort","chunk","status"]
@@ -69,6 +70,7 @@ export type WshCardKey =
     | "note-add"
     | "brainstorm-judge"
     | "ui-reveal"
+    | "job-start"
     | "other-change";
 
 export type WshKey = WshViewKey | WshCardKey;
@@ -137,7 +139,12 @@ const KEYS: Record<string, WshKey> = {
     "brainstorm check": OTHER,
     "ui reveal": "ui-reveal",
     "ui do": OTHER,
+    "job start": "job-start",
 };
+
+// cards that read what they show by the id the call's result names, never by its arguments, so a variable in an
+// argument leaves them keyed
+const RESULT_KEYED: ReadonlySet<WshKey> = new Set<WshKey>(["job-start"]);
 
 function prefixed(prefix: string, table: Record<string, WshKey>): Record<string, WshKey> {
     return Object.fromEntries(Object.entries(table).map(([k, v]) => [`${prefix} ${k}`, v]));
@@ -178,7 +185,7 @@ export function wshKey(call: WshCall): WshKey | null {
         return null;
     }
     const key = KEYS[chain];
-    if (!call.unresolved) {
+    if (!call.unresolved || RESULT_KEYED.has(key)) {
         return key;
     }
     return isCardKey(key) ? OTHER : null;
@@ -495,6 +502,15 @@ export function firstWshCall(command: string | undefined): { call: WshCall; key:
         }
     }
     return null;
+}
+
+// the two lines `wsh job start` prints for the job it started (cmd/wsh/cmd/wshcmd-job.go)
+const JOB_STARTED = /^job (\S+) started\r?\noutput: (.+?)\r?$/m;
+
+/** The job a `wsh job start` call started, from the lines wsh printed for it; null for a start that failed. */
+export function startedJob(output: string | undefined): { oid: string; outputPath: string } | null {
+    const m = JOB_STARTED.exec(output ?? "");
+    return m == null ? null : { oid: m[1], outputPath: m[2] };
 }
 
 // the RPC return wsh printed, when the keyed call ran with --json and exited 0

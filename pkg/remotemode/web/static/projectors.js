@@ -1604,8 +1604,10 @@ var KEYS = {
   "brainstorm judge": "brainstorm-judge",
   "brainstorm check": OTHER,
   "ui reveal": "ui-reveal",
-  "ui do": OTHER
+  "ui do": OTHER,
+  "job start": "job-start"
 };
+var RESULT_KEYED = /* @__PURE__ */ new Set(["job-start"]);
 function prefixed(prefix, table) {
   return Object.fromEntries(Object.entries(table).map(([k, v]) => [`${prefix} ${k}`, v]));
 }
@@ -1636,7 +1638,7 @@ function wshKey(call) {
     return null;
   }
   const key = KEYS[chain];
-  if (!call.unresolved) {
+  if (!call.unresolved || RESULT_KEYED.has(key)) {
     return key;
   }
   return isCardKey(key) ? OTHER : null;
@@ -1889,6 +1891,11 @@ function firstWshCall(command) {
     }
   }
   return null;
+}
+var JOB_STARTED = /^job (\S+) started\r?\noutput: (.+?)\r?$/m;
+function startedJob(output) {
+  const m = JOB_STARTED.exec(output ?? "");
+  return m == null ? null : { oid: m[1], outputPath: m[2] };
 }
 
 // frontend/app/view/agents/commandtitle.ts
@@ -2385,6 +2392,9 @@ function echoesMonitor(e, prev) {
   }
   return prev.steps.some((s) => s.action.verb === "monitor" && s.action.target === desc);
 }
+function namesJob(a) {
+  return a.detail?.kind === "bash" && startedJob(a.detail.output) != null;
+}
 function layoutItems(entries, opts) {
   let lastMessage = -1;
   let lastInterrupted = -1;
@@ -2437,7 +2447,7 @@ ${e.text}`;
       const at = { interruptedLater: lastInterrupted > i, last: i === lastAction, active: opts.active };
       const step = { index: i, action: e, wsh, status: stepStatus(e, at, opts.runningSubagents) };
       const prev = run[run.length - 1];
-      if (wsh && isCardKey(wsh.key) && step.status === "ok") {
+      if (wsh && isCardKey(wsh.key) && step.status === "ok" && (wsh.key !== "job-start" || namesJob(e))) {
         flush();
         items.push({ kind: "card", index: i, step });
       } else if (prev && stepEnd(prev) === i - 1 && mergeableEdits(prev, step)) {

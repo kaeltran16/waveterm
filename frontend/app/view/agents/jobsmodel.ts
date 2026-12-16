@@ -6,6 +6,7 @@
 
 import type { AgentVM } from "./agentsviewmodel";
 import { bareEffortId } from "./initiativecards";
+import type { WshCall } from "./wshcall";
 
 const UNREAD = new Set(["held", "notified"]);
 
@@ -99,4 +100,34 @@ export function conductorTabsByEffort(conductors: Readonly<Record<string, Effort
 /** Pure: the first line of the job's end line, which names how it ended; the tail follows on the next lines. */
 export function jobLineHead(job: Job): string {
     return (job.line ?? "").split("\n", 1)[0];
+}
+
+/** Pure: the job a transcript's `wsh job start` row draws: the store's record while it holds the job, else (it ended and
+ *  its line was heard, or it was dismissed) one read from the call, left: its command, the words after a --chunk
+ *  label, as wsh joins them, and the output path its result named. */
+export function transcriptJob(
+    call: WshCall,
+    started: { oid: string; outputPath: string },
+    startedTs: number | undefined,
+    jobs: readonly Job[]
+): { job: Job; left: boolean } {
+    const held = jobs.find((j) => j.oid === started.oid);
+    if (held != null) {
+        return { job: held, left: false };
+    }
+    const words = call.flags["chunk"] != null ? call.args.slice(1) : call.args;
+    return {
+        job: {
+            otype: "job",
+            oid: started.oid,
+            version: 0,
+            meta: {},
+            command: words.join(" "),
+            cwd: "",
+            outputpath: started.outputPath,
+            tabid: "",
+            startedts: startedTs ?? 0,
+        },
+        left: true,
+    };
 }

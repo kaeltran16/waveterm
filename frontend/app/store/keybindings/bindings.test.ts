@@ -58,7 +58,7 @@ import { activeReviewAtom, reviewMarksAtom } from "@/app/view/agents/reviewmarks
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
-import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
+import { transcriptNavAtom, transcriptPagerAtom } from "@/app/view/agents/transcriptcursorstore";
 import { parseUnifiedDiff } from "@/app/view/agents/unifieddiff";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
@@ -117,6 +117,7 @@ import {
     buildMemoryBindings,
     buildResMonBindings,
     buildSessionsBindings,
+    buildSettingsBindings,
     closeTargetForDoubleCtrlC,
     ctrlCReachesSession,
 } from "./bindings";
@@ -206,6 +207,8 @@ describe("layer placement", () => {
                 /^canvas-window:/,
                 /^resmon:/,
                 /^codepeek:/,
+                "shelltask:close",
+                /^shelltask:hold-/,
                 "jarvis:close-tracker-menu",
                 "overlay:escape-menu",
             ],
@@ -234,6 +237,7 @@ describe("layer placement", () => {
                 "shelltask:back",
                 /^transcript:/,
                 /^agent:permission-choice-/,
+                "agent:ask-submit",
                 "agent:toggle-view",
                 "agent:fullscreen",
                 "agent:fullscreen-chord",
@@ -265,6 +269,7 @@ describe("layer placement", () => {
             ...buildCockpitBindings(),
             ...buildAgentBindings(model),
             ...buildSessionsBindings(),
+            ...buildSettingsBindings(),
             ...buildFilesBindings(),
             ...buildCodeBindings(model),
             ...buildMemoryBindings(),
@@ -345,6 +350,12 @@ describe("Escape back to the Cockpit", () => {
         expect(b.keys).toBe("Escape");
         expect(b.when!(ctx("jarvis"))).toBe(true);
         expect(b.when!(ctx("cockpit"))).toBe(false);
+        // Settings and Setup too; a field or a dialog on them keeps the key
+        for (const surface of ["settings", "setup"] as const) {
+            expect(b.when!(ctx(surface)), surface).toBe(true);
+            expect(b.when!({ ...ctx(surface), editable: true }), surface).toBe(false);
+            expect(b.when!({ ...ctx(surface), modalOpen: true }), surface).toBe(false);
+        }
     });
 
     // an overlay that dismisses on Escape must also suppress this, or one press does both: closes the
@@ -875,6 +886,35 @@ describe("code peek Enter and Escape", () => {
             expect(claiming("Enter")).toEqual(["codepeek:open"]);
         } finally {
             detachBrainstorm("a1");
+        }
+    });
+
+    it("with focus inside a File tab's card, Escape keeps the tab and moves focus to the host, on the Agent surface and in the zoom", () => {
+        globalStore.set(codePeekFocusedAtom, true);
+        const host = { focus: vi.fn() };
+        const hosts: string[] = [];
+        vi.stubGlobal("document", {
+            activeElement: { closest: (sel: string) => (sel === '[data-peek-variant="tab"]' ? {} : null) },
+            querySelector: (sel: string) =>
+                sel === "[data-cockpit-surface-wrap]" || sel === "[data-cockpit-surface]"
+                    ? (hosts.push(sel), host)
+                    : null,
+        });
+        const zoom: KeyContext = { ...nav, surface: "cockpit" };
+        try {
+            globalStore.set(cockpitZoomAtom, "a1");
+            for (const c of [nav, typing, zoom]) {
+                expect(claiming("Escape", c)).toEqual(["codepeek:leave-tab"]);
+            }
+            const leave = all().find((b) => b.id === "codepeek:leave-tab")!;
+            leave.run(nav);
+            leave.run(zoom);
+            expect(hosts).toEqual(["[data-cockpit-surface-wrap]", "[data-cockpit-surface]"]);
+            expect(host.focus).toHaveBeenCalledTimes(2);
+            // the peek, and so its tab, stays
+            expect(globalStore.get(codePeekFocusedAtom)).toBe(true);
+        } finally {
+            globalStore.set(cockpitZoomAtom, null);
         }
     });
 
@@ -2112,6 +2152,17 @@ describe("global bindings", () => {
             globalStore.set(graphPeekOpenAtom, false);
         });
 
+        it.each(["Ctrl:5", "g ,", "g ."])("returns to the surface %s left, then goes home", (keys) => {
+            const { model, bindings, find } = build("agent");
+            bindings.find((b) => b.keys === keys)!.run(ctx("agent"));
+            const there = globalStore.get(model.surfaceAtom) as SurfaceKey;
+            expect(there).not.toBe("agent");
+            find("surface:back-home").run(ctx(there));
+            expect(globalStore.get(model.surfaceAtom)).toBe("agent");
+            find("surface:back-home").run(ctx("agent"));
+            expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
+        });
+
         it("goes home when no jump brought the user here", () => {
             const { model, find } = build("jarvis");
             find("surface:back-home").run(ctx("jarvis"));
@@ -2725,6 +2776,11 @@ describe("Agent keys, stepping and toggles", () => {
             openWorkspaceTab("r", { kind: "changes", selected: null });
             expect(claiming("1")).toEqual([]);
             setKeyboardSide(null);
+            expect(claiming("1")).toEqual([]);
+            vi.stubGlobal("document", {
+                activeElement: null,
+                querySelector: (sel: string) => (sel.includes("[data-permission-choice=") ? {} : null),
+            });
             expect(claiming("1")).toEqual(["agent:permission-choice-1"]);
             expect(claiming("d")).toEqual(["pane:toggle"]);
             setWorkspaceCollapsed("r", true);
@@ -3300,11 +3356,10 @@ describe("Code keys, posture and the tree", () => {
         }
     });
 
-    it("code:diff lets the key pass in a plain folder", () => {
+    it("code:diff and code:blame are off in a plain folder", () => {
         globalStore.set(codeIndexAtom, { paths: [], isRepo: false, truncated: false });
-        globalStore.set(codeViewModeAtom, "source");
-        expect(find("code:diff").run(code)).toBe(false);
-        expect(globalStore.get(codeViewModeAtom)).toBe("source");
+        expect(find("code:diff").when!(code)).toBe(false);
+        expect(find("code:blame").when!(code)).toBe(false);
     });
 
     it("save is bound to the Code surface alone, whatever focus holds", () => {
@@ -3470,6 +3525,8 @@ describe("brainstorm check review keys", () => {
     });
 
     it("in the review, j k Enter y u are the review's; Ctrl+Tab still moves agents", () => {
+        // y and u are live only on a row with that pick
+        setReviewCursor("a1", "grain");
         for (const id of REVIEW_KEYS) {
             expect(active(id), id).toBe(true);
         }
@@ -3602,6 +3659,27 @@ describe("sessions surface bindings", () => {
     });
 });
 
+describe("settings surface bindings", () => {
+    const on = ctx("settings");
+    const search = () => buildSettingsBindings().find((b) => b.id === "settings:search")!;
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("settings:search focuses the search field on the settings surface", () => {
+        const el = { focus: vi.fn() };
+        const querySelector = vi.fn(() => el);
+        vi.stubGlobal("document", { querySelector });
+        const b = search();
+        expect(b.keys).toBe("/");
+        expect(b.when!(on)).toBe(true);
+        expect(b.when!(ctx("sessions"))).toBe(false);
+        expect(b.when!({ ...on, editable: true })).toBe(false);
+        expect(b.when!({ ...on, modalOpen: true })).toBe(false);
+        expect(b.run(on)).toBeUndefined();
+        expect(querySelector).toHaveBeenCalledWith("[data-settings-search]");
+        expect(el.focus).toHaveBeenCalledOnce();
+    });
+});
+
 describe("Rendered ask dock keys", () => {
     const nav: KeyContext = { surface: "agent", editable: false, modalOpen: false, leader: null };
     const multi = { question: "Which?", multiSelect: true, options: [{ label: "x" }, { label: "y" }] };
@@ -3652,7 +3730,61 @@ describe("Rendered ask dock keys", () => {
         dock(false);
         expect(byId("agent:permission-choice-1").run(nav)).toBe(false);
         expect(byId("agent:ask-submit").run(nav)).toBe(false);
+        expect(byId("agent:ask-back").run(nav)).toBe(false);
         expect(model.toggleAnswer).not.toHaveBeenCalled();
+    });
+
+    describe("Backspace on a question of several parts", () => {
+        const single = (question: string) => ({ question, options: [{ label: "x" }, { label: "y" }] });
+        const tab = () => globalStore.get(model.answerTabAtom as PrimitiveAtom<Record<string, number>>).a1;
+
+        beforeEach(() => {
+            model.agentsAtom = atom<any[]>([
+                {
+                    id: "a1",
+                    agent: "claude",
+                    blockId: "b1",
+                    state: "asking",
+                    ask: { questions: [single("q1"), single("q2"), single("q3")] },
+                },
+            ]);
+            globalStore.set(model.answerTabAtom, { a1: 1 });
+        });
+
+        afterEach(() => {
+            globalStore.set(cockpitZoomAtom, null);
+        });
+
+        it("selects the previous part, stops at the first, and a digit there re-marks it", () => {
+            expect(byId("agent:ask-back").run(nav)).not.toBe(false);
+            expect(tab()).toBe(0);
+            // the first part keeps the key, so a second press does nothing else
+            expect(byId("agent:ask-back").run(nav)).not.toBe(false);
+            expect(tab()).toBe(0);
+            byId("agent:permission-choice-2").run(nav);
+            expect(model.toggleAnswer).toHaveBeenCalledWith("a1", 0, 1);
+        });
+
+        it("goes back on the Cockpit zoom's docked question too", () => {
+            globalStore.set(cockpitZoomAtom, "a1");
+            vi.stubGlobal("document", {
+                activeElement: null,
+                querySelector: (sel: string) => (sel === "[data-cockpit-zoom-center] [data-rendered-ask]" ? {} : null),
+            });
+            const zoom: KeyContext = { ...nav, surface: "cockpit" };
+            expect(byId("agent:ask-back").when!(zoom)).toBe(true);
+            expect(byId("agent:ask-back").run(zoom)).not.toBe(false);
+            expect(tab()).toBe(0);
+        });
+
+        it("lets the key pass on a question of one part and in a text field", () => {
+            model.agentsAtom = atom<any[]>([
+                { id: "a1", agent: "claude", blockId: "b1", state: "asking", ask: { questions: [single("q1")] } },
+            ]);
+            globalStore.set(model.answerTabAtom, { a1: 0 });
+            expect(byId("agent:ask-back").run(nav)).toBe(false);
+            expect(byId("agent:ask-back").when!({ ...nav, editable: true })).toBe(false);
+        });
     });
 });
 
@@ -3886,7 +4018,7 @@ describe("the Cockpit's zoomed view", () => {
 
     it("l puts the keyboard on the pane; Esc there returns it to the transcript, focus on the host, and the next Esc leaves the zoom", () => {
         const focus = vi.fn();
-        const surface = { focus };
+        const surface = { focus, checkVisibility: () => false };
         const inPane = { closest: (sel: string) => (sel === "[data-workspace-pane]" ? {} : null) };
         vi.stubGlobal("document", { activeElement: null, body: {}, querySelector: () => surface });
         expect(press("l")).toBe("pane:to-pane");
@@ -3922,9 +4054,84 @@ describe("the Cockpit's zoomed view", () => {
         expect(globalStore.get(cockpitZoomAtom)).toBe(ZOOMED);
     });
 
+    it("PgDn pages the side holding the keyboard: the transcript, then the pane's shown tab", () => {
+        const page = vi.fn();
+        globalStore.set(transcriptNavAtom, {
+            agentId: ZOOMED,
+            step: vi.fn(),
+            newest: vi.fn(),
+            open: vi.fn(),
+            passes: () => false,
+            page,
+        });
+        // the shown tab's scroller: 2000 tall in a 500 view, 20 px lines
+        const scroller = { scrollTop: 0, clientHeight: 500, scrollHeight: 2000 };
+        const pane = { checkVisibility: () => true, querySelector: () => null, querySelectorAll: () => [scroller] };
+        vi.stubGlobal("document", {
+            activeElement: null,
+            body: {},
+            querySelector: () => null,
+            querySelectorAll: (sel: string) => (sel === "[data-workspace-pane]" ? [pane] : []),
+        });
+        vi.stubGlobal("getComputedStyle", () => ({ overflowY: "auto", lineHeight: "20px", scrollPaddingTop: "auto" }));
+        // the transcript keys are the Agent builder's, registered for the zoom too
+        const withTranscript = [...all(), ...buildAgentBindings(model)];
+        const pressAll = (k: string): string | null => {
+            const r = matchBinding(key(k), ctx(), withTranscript);
+            return (r.kind === "run" ? r.candidates : []).find((b) => b.run(ctx()) !== false)?.id ?? null;
+        };
+        try {
+            expect(pressAll("PageDown")).toBe("transcript:page-down");
+            expect(page).toHaveBeenCalledWith("down");
+            press("l");
+            expect(pressAll("PageDown")).toBe("pane:page-down");
+            expect(scroller.scrollTop).toBe(480);
+            expect(pressAll("End")).toBe("pane:bottom");
+            expect(scroller.scrollTop).toBe(1500);
+            expect(page).toHaveBeenCalledOnce();
+        } finally {
+            globalStore.set(transcriptNavAtom, null);
+        }
+    });
+
     it("Esc returns to the grid", () => {
         expect(press("Escape")).not.toBeNull();
         expect(globalStore.get(cockpitZoomAtom)).toBeNull();
+    });
+
+    it("an open output peek holds j and k, and Esc or Enter closes it, the zoom staying", () => {
+        const step = vi.fn();
+        globalStore.set(transcriptNavAtom, {
+            agentId: ZOOMED,
+            step,
+            newest: vi.fn(),
+            open: vi.fn(),
+            passes: () => false,
+            page: vi.fn(),
+        });
+        vi.stubGlobal("document", { activeElement: null, querySelector: () => null });
+        const withTranscript = [...all(), ...buildAgentBindings(model)];
+        const pressAll = (k: string) => {
+            const r = matchBinding(key(k), ctx(), withTranscript);
+            (r.kind === "run" ? r.candidates : []).find((b) => b.run(ctx()) !== false);
+        };
+        const peek = { parentId: "zoom:j1", taskId: "j1" };
+        try {
+            globalStore.set(shellTaskPeekAtom, peek);
+            pressAll("j");
+            pressAll("k");
+            expect(step).not.toHaveBeenCalled();
+            pressAll("Escape");
+            expect(globalStore.get(shellTaskPeekAtom)).toBeNull();
+            expect(globalStore.get(cockpitZoomAtom)).toBe(ZOOMED);
+            globalStore.set(shellTaskPeekAtom, peek);
+            pressAll("Enter");
+            expect(globalStore.get(shellTaskPeekAtom)).toBeNull();
+            expect(globalStore.get(cockpitZoomAtom)).toBe(ZOOMED);
+        } finally {
+            globalStore.set(shellTaskPeekAtom, null);
+            globalStore.set(transcriptNavAtom, null);
+        }
     });
 
     it("Enter and Esc stay the composer's while it has focus", () => {
@@ -3939,6 +4146,9 @@ describe("transcript keys", () => {
     const model = {
         ...stubModel("r"),
         agentsAtom: atom<any[]>([{ id: "r", state: "idle", agent: "claude", blockId: "blk-r" }]),
+        // the tree's order, which j and k would step the focus through
+        focusOrderAtom: atom(["q", "r", "s"]),
+        focusReplyAtom: atom(false),
     } as any;
     const find = (id: string) => buildAgentBindings(model).find((b) => b.id === id)!;
     let open: "acted" | "pass" | "none" = "acted";
@@ -3946,7 +4156,9 @@ describe("transcript keys", () => {
         agentId: "r",
         step: vi.fn(),
         newest: vi.fn(),
+        page: vi.fn(),
         open: vi.fn(() => open),
+        passes: () => open === "pass",
     };
 
     beforeEach(() => {
@@ -3981,6 +4193,50 @@ describe("transcript keys", () => {
         expect(transcript.newest).toHaveBeenCalledOnce();
     });
 
+    const PAGE_KEYS = [
+        ["transcript:page-down", "PageDown", "down"],
+        ["transcript:page-up", "PageUp", "up"],
+        ["transcript:top", "Home", "top"],
+        ["transcript:bottom", "End", "bottom"],
+    ] as const;
+
+    it.each(PAGE_KEYS)("%s (%s) pages the transcript: %s", (id, keys, move) => {
+        const b = find(id);
+        expect(b.keys).toBe(keys);
+        b.run(nav);
+        expect(transcript.page).toHaveBeenCalledWith(move);
+    });
+
+    it.each(PAGE_KEYS)("%s (%s) stays a field's", (id) => {
+        expect(find(id).when({ ...nav, editable: true })).toBe(false);
+    });
+
+    describe("a view with no cursor: a finished worker's transcript, a subagent's", () => {
+        const pager = { agentId: "", page: vi.fn() };
+        afterEach(() => {
+            globalStore.set(transcriptPagerAtom, null);
+            globalStore.set(focusSubagentAtom, null);
+            globalStore.set(model.focusIdAtom, "r");
+        });
+
+        it.each([
+            ["a finished worker", "ended:run1:t-1", () => globalStore.set(model.focusIdAtom, "ended:run1:t-1")],
+            ["a subagent", "s1", () => globalStore.set(focusSubagentAtom, { parentId: "r", agentId: "s1" } as any)],
+        ])("%s's view pages, and the transcript under it does not", (_name, id, show) => {
+            show();
+            globalStore.set(transcriptPagerAtom, { ...pager, agentId: id });
+            find("transcript:page-down").run(nav);
+            expect(pager.page).toHaveBeenCalledWith("down");
+            expect(transcript.page).not.toHaveBeenCalled();
+        });
+
+        it("a view not shown pages nothing", () => {
+            globalStore.set(transcriptPagerAtom, { ...pager, agentId: "gone" });
+            globalStore.set(focusSubagentAtom, { parentId: "r", agentId: "s1" } as any);
+            expect(find("transcript:page-down").when(nav)).toBe(false);
+        });
+    });
+
     it.each([
         ["acted", undefined],
         ["pass", false],
@@ -3994,5 +4250,38 @@ describe("transcript keys", () => {
         vi.stubGlobal("document", { activeElement: { tagName: "BUTTON" }, querySelector: () => null });
         expect(find("transcript:open").run(nav)).toBe(false);
         expect(transcript.open).not.toHaveBeenCalled();
+    });
+
+    describe("under an open output peek (a job's, a shell task's)", () => {
+        const all = () => [...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildAgentBindings(model)];
+        // the binding that took the key: the dispatcher's walk, top layer first
+        const press = (k: string): string | null => {
+            const r = matchBinding({ key: k, code: "" } as any, nav, all());
+            return (r.kind === "run" ? r.candidates : []).find((b) => b.run(nav) !== false)?.id ?? null;
+        };
+        beforeEach(() => {
+            globalStore.set(model.focusIdAtom, "r");
+            globalStore.set(shellTaskPeekAtom, { parentId: "transcript:j1", taskId: "j1" });
+        });
+        afterEach(() => globalStore.set(shellTaskPeekAtom, null));
+
+        it.each(["j", "k", "ArrowDown", "ArrowUp"])("%s moves nothing under it", (k) => {
+            expect(press(k)).not.toBeNull();
+            expect(transcript.step).not.toHaveBeenCalled();
+            expect(globalStore.get(model.focusIdAtom)).toBe("r");
+            expect(globalStore.get(shellTaskPeekAtom)).not.toBeNull();
+        });
+
+        it("Enter closes it, acting on no transcript entry", () => {
+            press("Enter");
+            expect(globalStore.get(shellTaskPeekAtom)).toBeNull();
+            expect(transcript.open).not.toHaveBeenCalled();
+        });
+
+        it("a focused button keeps its own Enter", () => {
+            vi.stubGlobal("document", { activeElement: { tagName: "BUTTON" }, querySelector: () => null });
+            press("Enter");
+            expect(globalStore.get(shellTaskPeekAtom)).not.toBeNull();
+        });
     });
 });

@@ -9,6 +9,8 @@
 // leaves them when the lead or worker exits. The page's own RpcApi answers the ways back, so none reaches the engine.
 // Then the run's word on its row: that same run planning its plan, failing its plan review, and done with its land held
 // and no tab of it left.
+// Then the place held when the focused row leaves: a worker landing, a close from the header (the closes are kept in the
+// page and drop the tab from the fixture roster), and a row removed as a dead process leaves it.
 
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -441,6 +443,180 @@ async function stoppedSteps(h, ctx, rec) {
     await runWordSteps(h, ctx, s, rec);
 }
 
+// --- the place held when the focused row leaves -------------------------------------------------------------------
+const PLACE_TITLE = "Split the parser out of the loader";
+const PLACE_TASKS = [{ id: "t-1", label: "land the parser" }];
+const PLACE_TRANSCRIPT = "C:\\arc-verify-place\\gone.jsonl";
+const PLACE_ASK = { header: "Parser", question: "Keep the old parser behind a flag?", options: [{ label: "Keep it" }, { label: "Drop it" }] };
+const HEADER_CLOSE = `[...(document.querySelector("[data-agent-header]")?.querySelectorAll("button") ?? [])].find((b) => (b.title ?? "").startsWith("Close agent"))`;
+
+// the closes the header sends drop the tab from the fixture roster, as a real close takes it out of the live one
+const stubCloses = (h) =>
+    agentPage(
+        h,
+        `const { WorkspaceService } = await mod("app/store/services.ts");
+        const D = await mod("app/view/agents/devmock.ts");
+        WorkspaceService.CloseTab = async (_ws, id) => globalStore.set(D.devMockAgentsAtom, (prev) => prev.filter((a) => a.id !== id));
+        return true;`
+    );
+const restoreCloses = (h) =>
+    agentPage(
+        h,
+        `const { WorkspaceService } = await mod("app/store/services.ts");
+        delete WorkspaceService.CloseTab;
+        return true;`
+    );
+
+// the page code that keeps only these rows of the fixture roster, as a tab reaped or a process gone leaves it
+const keepOnly = (ids) =>
+    `globalStore.set((await mod("app/view/agents/devmock.ts")).devMockAgentsAtom, (prev) => prev.filter((a) => ${JSON.stringify(ids)}.includes(a.id)));`;
+
+// takes `id` out of the tree (run: what does it) and reads where the focus went, the toasts, and the tree's first row
+// and the row after it before it left
+const leaveRow = (h, id, run) =>
+    agentPage(
+        h,
+        `const N = await mod("app/cockpit/notificationstore.ts");
+        const model = agentsModel();
+        globalStore.set(N.toastsAtom, []);
+        const order = globalStore.get(model.focusOrderAtom);
+        const at = order.indexOf(${JSON.stringify(id)});
+        ${run}
+        await until(() => globalStore.get(model.focusIdAtom) !== ${JSON.stringify(id)}, ${WAIT_MS});
+        await nap(600);
+        const now = globalStore.get(model.focusOrderAtom);
+        const toasts = [...document.querySelectorAll("[data-notification-toast]")].map((t) => ({
+            text: flat(t),
+            action: flat(t.querySelector("[data-notification-toast-action]")) || null,
+        }));
+        return {
+            focusId: globalStore.get(model.focusIdAtom),
+            first: order[0],
+            after: order.slice(at + 1).find((k) => now.includes(k)) ?? null,
+            header: flat(document.querySelector("[data-agent-header]")),
+            toasts,
+        };`
+    );
+
+async function placeSteps(h, ctx, rec) {
+    const run = await arrangeHeldRun(h, ctx, { key: "tree-place", title: PLACE_TITLE, tasks: PLACE_TASKS });
+    const child = await heldStandIn(h, run, "t-1");
+    await seedHeldRun(h, run, { "t-1": { state: "running", runid: child, spawnedts: Date.now() - 60_000 } });
+    const noController = { view: "term", controller: null };
+    const vm = async (name, extra = {}) => {
+        const made = await makeTab(h, ctx, { label: name, blockMeta: noController });
+        const base = { blockId: made.blockId, name, project: "waveterm", task: name, agent: "claude", model: "opus" };
+        return { ...base, id: made.tabId, state: "idle", idleSince: Date.now(), ...extra };
+    };
+    const first = await vm(`place first ${ctx.tag}`);
+    const left = await vm(`place gone ${ctx.tag}`, { transcriptPath: PLACE_TRANSCRIPT });
+    const parent = await vm(`place parent ${ctx.tag}`);
+    const kid = await vm(`place kid ${ctx.tag}`, { parentTabId: parent.id });
+    const after = await vm(`place after ${ctx.tag}`);
+    const lead = await vm(PLACE_TITLE, { runId: run.runId });
+    const worker = await vm(PLACE_TASKS[0].label, { runId: child, state: "working", idleSince: undefined });
+    await setRoster(h, [first, left, parent, kid, after, lead, worker]);
+    await stubCloses(h);
+    const detail = (v) => JSON.stringify(v);
+    const named = (r, who) => r.toasts.find((t) => t.text.includes(`"${who.name}"`));
+
+    // 14. W1-18: the worker being read lands, its tab reaped with its tree
+    await focusAgent(h, worker.id);
+    await polishWaitFor(h, `${ROW(worker.id)} != null`, WAIT_MS);
+    await seedHeldRun(h, run, { "t-1": { state: "done", merged: true, runid: child } });
+    const landed = await leaveRow(h, worker.id, keepOnly([first, left, parent, kid, after, lead].map((a) => a.id)));
+    await h.shot(SHOT(14, "worker-landed"));
+    rec(
+        "14. a focused worker that lands stays on its ended row, not the tree's first row, and says nothing",
+        landed.focusId === `ended:${run.runId}:t-1` && landed.header.includes(PLACE_TASKS[0].label) && landed.toasts.length === 0,
+        detail(landed)
+    );
+
+    // 15. W3-24, W1-18: a worker an agent started, closed from its header, hands the focus to that agent; the agent,
+    // closed in turn, to the row after it. Each close names what left
+    // pressed as a pointer presses it, which a bare click() does not; the dialog's button reads "Close agent" and its chord
+    const confirm = `const closeButton = ${HEADER_CLOSE};
+        closeButton?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        closeButton?.click();
+        const confirmButton = () => [...document.querySelectorAll('[role="dialog"] button')].find((b) => flat(b).startsWith("Close agent"));
+        await until(() => confirmButton() != null, ${WAIT_MS});
+        confirmButton()?.click();`;
+    await focusAgent(h, kid.id);
+    await polishWaitFor(h, `${HEADER_CLOSE} != null`, WAIT_MS);
+    const kidClosed = await leaveRow(h, kid.id, confirm);
+    await h.shot(SHOT(15, "worker-closed"));
+    await focusAgent(h, parent.id);
+    await polishWaitFor(h, `${HEADER_CLOSE} != null`, WAIT_MS);
+    const parentClosed = await leaveRow(h, parent.id, confirm);
+    rec(
+        "15. closing a worker from its header focuses its parent; closing an agent focuses the row after it, not the first; each says which left",
+        kidClosed.focusId === parent.id &&
+            named(kidClosed, kid) != null &&
+            parentClosed.focusId === parentClosed.after &&
+            parentClosed.after !== parentClosed.first &&
+            named(parentClosed, parent) != null,
+        detail({ kidClosed, parentClosed })
+    );
+
+    // 16. W2-30: a focused agent whose process died leaves the tree; the notice names it and offers Resume, since its
+    // session resumes. The session is put in the loaded Sessions list by hand
+    const prevArchive = await agentPage(
+        h,
+        `const S = await mod("app/view/agents/sessionsarchivestore.ts");
+        const prev = globalStore.get(S.sessionsArchiveAtom);
+        const gone = { id: "arc-verify-place", runtime: "claude", projectpath: ${JSON.stringify(ctx.dir)}, projectname: "waveterm", branch: "", task: ${JSON.stringify(left.name)}, model: "opus", tokenstotal: 0, lastactivets: Date.now(), resumecommand: "claude --resume arc-verify-place", transcriptpath: ${JSON.stringify(PLACE_TRANSCRIPT)}, status: "done", startedts: Date.now() - 60000, durationms: 60000, events: [] };
+        globalStore.set(S.sessionsArchiveAtom, [...(prev ?? []), gone]);
+        return prev;`
+    );
+    await focusAgent(h, left.id);
+    await polishWaitFor(h, `${ROW(left.id)} != null`, WAIT_MS);
+    const died = await leaveRow(h, left.id, keepOnly([first, after, lead].map((a) => a.id)));
+    await h.shot(SHOT(16, "row-removed"));
+    await agentPage(
+        h,
+        `const S = await mod("app/view/agents/sessionsarchivestore.ts");
+        globalStore.set(S.sessionsArchiveAtom, ${JSON.stringify(prevArchive ?? null)});
+        return true;`
+    );
+    const notice = named(died, left);
+    rec(
+        "16. a focused agent whose row is removed hands the focus to the row after it and shows a notice naming it, with Resume",
+        died.focusId === died.after && died.after !== died.first && notice?.action === "Resume",
+        detail(died)
+    );
+
+    // 17. W2-30: the row the fallback focused asks a question; a digit pressed next was meant for the row that left, so
+    // it answers nothing. After a pointer press it marks the option, as today
+    const asked = await agentPage(
+        h,
+        `const model = agentsModel();
+        const D = await mod("app/view/agents/devmock.ts");
+        const id = globalStore.get(model.focusIdAtom);
+        globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) => (a.id === id ? { ...a, state: "asking", ask: { questions: [${JSON.stringify(PLACE_ASK)}] } } : a)));
+        const wrap = document.querySelector("[data-cockpit-surface-wrap]");
+        const ask = () => wrap?.querySelector("[data-rendered-ask]");
+        const picked = () => ask()?.querySelector('[data-ask-option="0"][data-picked]') != null;
+        const drawn = await until(() => ask() != null, ${WAIT_MS});
+        const digit = async () => {
+            wrap.focus();
+            wrap.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true }));
+            await nap(300);
+            return picked();
+        };
+        const held = await digit();
+        wrap.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        await digit();
+        const afterPointer = await until(picked, 2000);
+        return { id, drawn, held, afterPointer };`
+    );
+    await h.shot(SHOT(17, "digit-after-fallback"));
+    rec(
+        "17. a digit right after the fallback moved focus answers nothing; after a pointer press it marks the option",
+        asked.id === died.after && asked.drawn && !asked.held && asked.afterPointer,
+        detail(asked)
+    );
+}
+
 export default function (_kit) {
     return [
         {
@@ -735,6 +911,11 @@ export default function (_kit) {
                         !grouped.groups.includes(basename(ctx.dir)),
                     JSON.stringify({ ...grouped, project: ctx.project, folder: basename(ctx.dir) })
                 );
+                try {
+                    await placeSteps(h, ctx, rec);
+                } catch (e) {
+                    rec("the place held when the focused row leaves", false, String(e?.message ?? e));
+                }
                 return steps;
             },
             // best-effort, so one failed step does not strand the rest
@@ -747,6 +928,7 @@ export default function (_kit) {
                     }
                 };
                 await step("restore the ways back", () => restoreWaysBack(h));
+                await step("restore the closes", () => restoreCloses(h));
                 await step("close the tabs", () => closeTabs(h, ctx));
                 await step("end the held run", () => teardownHeldRuns(h, ctx, NAME));
                 await step("restore the roster", () => restoreRoster(h));

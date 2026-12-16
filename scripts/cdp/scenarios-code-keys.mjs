@@ -64,7 +64,7 @@ export const codeKeys = {
         });
 
         // d in a plain folder leaves the single editor. A dead key proves nothing, so the binding's own answer is
-        // read too: run() must return false (the key passes) rather than cycle into Diff
+        // read too: its when() must be false (the key passes) rather than cycle into Diff
         const plainOpened = await openFolderInCode(h, ctx.plain);
         const fileOpened = await openFileInCode(h, "notes.txt");
         await codeEval(h, `document.activeElement?.blur?.();`);
@@ -80,7 +80,7 @@ export const codeKeys = {
         await shot("code-keys-d-plain");
         steps.push({
             step: "code-keys: d in a plain folder leaves the single editor",
-            ok: plainOpened && fileOpened && ran?.result === false && !diffShown && editorShown,
+            ok: plainOpened && fileOpened && ran?.blocked === true && !diffShown && editorShown,
             detail: `plainOpened=${plainOpened} fileOpened=${fileOpened} run()=${JSON.stringify(ran)} diffTarget=${diffShown} editor=${editorShown}`,
         });
         return steps;
