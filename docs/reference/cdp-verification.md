@@ -75,3 +75,19 @@ A worktree's dev app run beside the main checkout's needs its own everything:
   folder as trusted. A `CLAUDE_CONFIG_DIR` outside those folders stays writable.
 
 `scripts/cdp/final-verify.mjs` does all of it; then `CDP_PORT=<port> task verify:ui`.
+
+## Real agent tabs without a model: `--stub-claude`
+
+`final-verify.mjs --stub-claude <scenario>` starts every `claude` of the isolated app as a stand-in
+(`scripts/cdp/fixtures/stub-claude`, whose README lists what it follows in a message). Use it for a scenario that needs
+real agents: tabs that start, take messages, report turns, resume, and run `wsh` commands against the real store and
+engine. It costs no tokens and waits on no model. The flag also gives the app its own `CLAUDE_CONFIG_DIR`, as
+`--isolate-claude-config` does. A scenario that only draws agents needs neither: seed a roster instead (`setRoster`).
+
+- Write the scenario's messages as plain instructions. Without the flag it then runs against the real `claude`
+  (`ANTHROPIC_MODEL` picks the model), which costs tokens and minutes. That run needs your login, so leave
+  `--isolate-claude-config` out too: its transcripts and folder trust then land in your real config.
+- `conductor-life` is the one that needs it: a conductor closed, replaced, reopened, stopped and continued. A
+  `task verify:ui` with no names runs it against the real `claude` of the attached app, so name your scenarios.
+- A start can be refused for CPU or memory on a busy machine. Try it again until the step's deadline, as
+  `conductor-life` does.

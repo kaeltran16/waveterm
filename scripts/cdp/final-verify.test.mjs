@@ -66,6 +66,9 @@ const TWO_STAGE_CHILD_MS = 60_000;
 // boot budget for a fake dev app that exits on its own: the wait ends at the fake's exit, so this only bounds a start
 // slowed by a loaded machine (3 s once ran out under a full vitest run). stays under run's 30 s default kill
 const EXITING_FAKE_BOOT_MS = "20000";
+// --stub-claude compiles a Go program first
+const CLAUDE_CHILD_MS = 120_000;
+const goCache = process.env.GOCACHE || join(process.env.LOCALAPPDATA || join(homedir(), ".cache"), "go-build");
 
 // spawn the real CLI: the engine only sees the exit code and the last stdout line. Never in this process's cwd: the
 // CLI unlinks the build junctions in its cwd, which in a run tree are the ones Setup made for the merged result's build
@@ -236,8 +239,9 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
         expect(existsSync(join(out, "webview2-profile"))).toBe(false);
     }, 30_000);
 
-    // runs final-verify with a fake dev app that records CLAUDE_CONFIG_DIR, its store, and whether the dir existed.
-    // Each run has its own dir, LOCALAPPDATA and tree, so several can run at once
+    // runs final-verify with a fake dev app that records CLAUDE_CONFIG_DIR, its store, whether the dir existed, and the
+    // `claude` it would start when that is one in the store. Each run has its own dir, LOCALAPPDATA and tree, so several
+    // can run at once
     const claudeDirs = [];
     afterEach(() => {
         for (const d of claudeDirs.splice(0)) rmSync(d, CHILD_DIR_RM);
@@ -249,8 +253,10 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
         const fakeDev = join(dir, "fake-dev.cjs");
         writeFileSync(
             fakeDev,
-            `const fs = require("fs"), c = process.env.CLAUDE_CONFIG_DIR;
-fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, store: process.env.ARC_DEV_DATA_DIR, exists: c ? fs.existsSync(c) : false }));
+            `const fs = require("fs"), path = require("path"), c = process.env.CLAUDE_CONFIG_DIR, store = process.env.ARC_DEV_DATA_DIR;
+const claude = process.env.PATH.split(path.delimiter).map((d) => path.join(d, "claude.exe")).find((f) => fs.existsSync(f)) ?? "";
+const standIn = claude.startsWith(store) ? require("child_process").execFileSync(claude, ["--version"], { encoding: "utf8" }).trim() : null;
+fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, store, exists: c ? fs.existsSync(c) : false, standIn }));
 `
         );
         const r = await run(
@@ -261,9 +267,12 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
                 ARC_FINAL_BOOT_MS: EXITING_FAKE_BOOT_MS,
                 ARC_FINAL_DEV_CMD: `node "${fakeDev}"`,
                 ARC_FINAL_VITE_PORT: String(await freePort()),
+                // the build the flag runs would otherwise start cold in the LOCALAPPDATA above
+                GOCACHE: goCache,
             },
             args,
-            dir
+            dir,
+            CLAUDE_CHILD_MS
         );
         expect(r.code).toBe(EXIT_UNVERIFIED);
         return JSON.parse(readFileSync(envFile, "utf8"));
@@ -281,18 +290,28 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
         ]);
         expect(isolated.dir).toBe(join(isolated.store, "claude"));
         expect(isolated.exists).toBe(true);
+        expect(isolated.standIn).toBeNull();
         expect(passed.dir).toBe(callerDir);
         expect(unset.dir).toBeNull();
     }, 30_000);
+
+    // alone, the flag isolates too: the stand-in's transcripts never reach the caller's own config dir
+    it.runIf(process.platform === "win32")("with --stub-claude, starts the stand-in built in its store as the app's claude, with an isolated config dir", async () => {
+        const withCallerDir = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), "caller-claude") };
+        const stubbed = await runRecordingClaudeDir(["--stub-claude", "conductor-life"], withCallerDir);
+        expect(stubbed.standIn).toContain("stub-claude");
+        expect(stubbed.dir).toBe(join(stubbed.store, "claude"));
+    }, CLAUDE_CHILD_MS + 30_000);
 });
 
 describe("parseFinalArgs", () => {
-    it("strips --isolate-claude-config from the scenarios wherever it sits", () => {
-        expect(parseFinalArgs(["a", "--isolate-claude-config", "b"])).toEqual({ scenarios: ["a", "b"], isolateClaudeConfig: true });
-    });
-
-    it("passes every scenario on when the flag is absent", () => {
-        expect(parseFinalArgs(["a", "b"])).toEqual({ scenarios: ["a", "b"], isolateClaudeConfig: false });
+    it.each([
+        ["no flag", ["a", "b"], { isolateClaudeConfig: false, stubClaude: false }],
+        ["--isolate-claude-config between names", ["a", "--isolate-claude-config", "b"], { isolateClaudeConfig: true, stubClaude: false }],
+        ["--stub-claude, which isolates too", ["a", "b", "--stub-claude"], { isolateClaudeConfig: true, stubClaude: true }],
+        ["both", ["--stub-claude", "--isolate-claude-config", "a", "b"], { isolateClaudeConfig: true, stubClaude: true }],
+    ])("passes on the scenarios alone: %s", (_what, argv, flags) => {
+        expect(parseFinalArgs(argv)).toEqual({ scenarios: ["a", "b"], ...flags });
     });
 });
 
