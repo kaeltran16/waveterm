@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -500,6 +501,7 @@ func checkLandingTree(ctx context.Context, owner *waveobj.Run) error {
 // landingTreeChanges lists the tracked files with uncommitted changes in a run's own landing tree, or with unstaged
 // only those changed and not added. Nothing merges them, and the land removes the tree with them. Empty for a run
 // landing in the checkout, whose uncommitted changes are the human's and other sessions', and for a tree that is gone.
+// A conflicted path is one entry per stage, which git lists once each; it is returned once.
 func landingTreeChanges(ctx context.Context, run *waveobj.Run, unstaged bool) ([]string, error) {
 	if run.LandPath == "" || !worktreeOnBranch(ctx, run.LandPath, run.ID) {
 		return nil, nil
@@ -514,7 +516,7 @@ func landingTreeChanges(ctx context.Context, run *waveobj.Run, unstaged bool) ([
 	}
 	var files []string
 	for _, line := range strings.Split(out, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		if line = strings.TrimSpace(line); line != "" && !slices.Contains(files, line) {
 			files = append(files, line)
 		}
 	}

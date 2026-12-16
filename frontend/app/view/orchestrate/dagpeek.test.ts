@@ -289,6 +289,10 @@ describe("sessionPendingText", () => {
     it("says any other task with no run is not dispatched yet", () => {
         expect(sessionPendingText(task({ state: "pending" }))).toBe("Not dispatched yet");
     });
+
+    it("says a skipped task was skipped", () => {
+        expect(sessionPendingText(task({ state: "skipped" }))).toBe("Skipped");
+    });
 });
 
 describe("taskPeek states and tones", () => {
@@ -346,9 +350,33 @@ describe("peekActions", () => {
             "Approve",
             "Send back",
             "Merge",
-            "Resolve",
+            "Continue",
             "Rebase",
         ]);
+    });
+    // resolve is both a conflicted merge's and a failed Verify's way on, each after its own step in the tree
+    it("labels resolve by the task's state, titled with what to do first", () => {
+        expect(peekActions(["resolve"], "blocked-merge")).toEqual([
+            {
+                action: "resolve",
+                label: "Continue merge",
+                title: expect.stringContaining("git add"),
+                primary: true,
+                picker: false,
+            },
+        ]);
+        expect(peekActions(["resolve"], "verify-failed")).toEqual([
+            {
+                action: "resolve",
+                label: "Continue",
+                title: expect.stringContaining("Commit the fix"),
+                primary: true,
+                picker: false,
+            },
+        ]);
+        const [unknown] = peekActions(["resolve"]);
+        expect(unknown.title).toEqual(expect.stringContaining("git add"));
+        expect(unknown.title).toEqual(expect.stringContaining("Verify"));
     });
     it("makes a lone escalate both primary and the picker", () => {
         expect(peekActions(["escalate"])).toEqual([

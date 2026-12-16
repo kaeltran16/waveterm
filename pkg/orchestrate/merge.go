@@ -89,7 +89,7 @@ func finishMerge(ctx context.Context, projectPath, runID string, lane MergeLane,
 		if strings.Contains(err.Error(), "nothing to commit") || strings.Contains(err.Error(), "no changes added") || strings.Contains(err.Error(), "nothing added") {
 			sha, lerr := landedHead(ctx, projectPath, runID, lane)
 			if resolved && lerr == nil && sha == "" {
-				return "", fmt.Errorf("nothing to commit in %s: the resolved merge is not staged. Resolve the conflicts and `git add` them without committing; if you committed the resolution yourself, undo that commit with `git reset --soft HEAD~1`; then run --continue again", projectPath)
+				return "", fmt.Errorf("nothing to commit in %s: the resolved merge is not staged. Resolve the conflicts and `git add` them without committing; if you committed the resolution yourself, undo that commit with `git reset --soft HEAD~1`; then continue again", projectPath)
 			}
 			return sha, lerr
 		}
