@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/app/store/wshclientapi", () => ({
     RpcApi: {
         GetAgentTranscriptCommand: vi.fn(),
+        FileInfoCommand: vi.fn(async () => null),
     },
 }));
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
@@ -41,6 +42,12 @@ describe("readShellTaskOutput", () => {
     it("resolves to no lines when the file cannot be read", async () => {
         transcript.mockRejectedValue(new Error("reading agent transcript: open x.output: no such file"));
         await expect(readShellTaskOutput("C:/tmp/tasks/x.output")).resolves.toEqual({ lines: [] });
+    });
+
+    it("reads a file that no longer exists as gone", async () => {
+        transcript.mockRejectedValue(new Error("reading agent transcript: open x.output: no such file"));
+        vi.mocked(RpcApi.FileInfoCommand).mockResolvedValueOnce({ notfound: true } as FileInfo);
+        await expect(readShellTaskOutput("C:/tmp/tasks/x.output")).resolves.toEqual({ lines: [], gone: true });
     });
 
     it("returns the last 64 KB of the last 1000 lines, dropping a cut leading line, with the file's last write", async () => {
