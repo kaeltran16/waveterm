@@ -34,7 +34,10 @@ type Patch struct {
 func GetPatch(ctx context.Context, cwd, ref, end, path string, ignoreWs bool) (*Patch, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	facts := readRepoFacts(ctx, cwd)
+	facts, err := readRepoFacts(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
 	if !facts.isRepo {
 		return &Patch{}, nil
 	}

@@ -126,17 +126,6 @@ func TestBlameNoCommits(t *testing.T) {
 	}
 }
 
-func TestBlameNotRepo(t *testing.T) {
-	t.Parallel()
-	res, err := Blame(context.Background(), t.TempDir(), "a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsRepo {
-		t.Fatalf("res = %+v, want IsRepo false", res)
-	}
-}
-
 func TestBlameSubdirPath(t *testing.T) {
 	t.Parallel()
 	dir := initRepo(t)

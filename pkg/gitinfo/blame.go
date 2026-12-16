@@ -42,8 +42,11 @@ type BlameResult struct {
 func Blame(ctx context.Context, cwd, path string) (*BlameResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, blameTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
+	_, inside, err := insideWorkTree(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	if !inside {
 		return &BlameResult{IsRepo: false}, nil
 	}
 	out, err := run(ctx, cwd, "blame", "--porcelain", "--", path)

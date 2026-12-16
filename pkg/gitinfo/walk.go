@@ -33,12 +33,12 @@ const maxScanBytes = 2 * 1024 * 1024
 // a NUL in the first 8 KB marks a binary file, the same heuristic git grep -I uses
 const binarySniffBytes = 8000
 
-// IsWorkTree reports whether cwd is inside a git working tree.
-func IsWorkTree(ctx context.Context, cwd string) bool {
+// IsWorkTree reports whether cwd is inside a git working tree; a git that did not answer is an error.
+func IsWorkTree(ctx context.Context, cwd string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	inside, err := run(ctx, cwd, "rev-parse", "--is-inside-work-tree")
-	return err == nil && strings.TrimSpace(inside) == "true"
+	_, inside, err := insideWorkTree(ctx, cwd)
+	return inside, err
 }
 
 // WalkFiles enumerates the regular files under root, skipping walkSkipDirs and dot-directories, and
