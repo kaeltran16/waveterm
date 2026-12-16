@@ -4,7 +4,8 @@
 // The workspace pane's Run tab: a run's head (title, state, the Tasks | Activity | Graph | Settings control, the facts
 // and spend lines, Cancel run while there is one to cancel, the task strip), then the chosen view, the choice kept on
 // the tab. Each view is its own file (workspaceruntasks, workspacerunactivity, workspacerungraph,
-// workspacerunsettings); workspaceruntabmodel.ts derives what the head says.
+// workspacerunsettings); workspaceruntabmodel.ts derives what the head says. A run with no Tasks view has its stopped
+// agent's card (workspacerunstopped) between the head and the view.
 
 import { CrossFade } from "@/app/element/crossfade";
 import { useLastShown } from "@/app/element/motionhooks";
@@ -34,6 +35,7 @@ import { ActivityView } from "./workspacerunactivity";
 import { GraphView } from "./workspacerungraph";
 import { dagFocusTask } from "./workspacerungraphmodel";
 import { RunSettingsView } from "./workspacerunsettings";
+import { DOT_MORPH, RunStopped } from "./workspacerunstopped";
 import {
     headStrip,
     runHead,
@@ -45,7 +47,7 @@ import {
     type RunHeadView,
     type RunTabCounts,
 } from "./workspaceruntabmodel";
-import { DOT_MORPH, TasksView } from "./workspaceruntasks";
+import { TasksView } from "./workspaceruntasks";
 import { updateWorkspaceTab } from "./workspacestore";
 
 // agent: the agent whose pane holds the tab, null in Hub's, where nothing opens that agent's Changes tab
@@ -118,6 +120,11 @@ function RunTabBody({ model, paneKey, agent, tab, run }: RunTabProps & { run: Ru
                 onPick={pick}
                 onOpenDag={openDag}
             />
+            {runViews(run).includes("tasks") ? null : (
+                <div className="flex-none px-[18px]">
+                    <RunStopped key={run.runId} model={model} run={run} />
+                </div>
+            )}
             <ViewSwap swapKey={view} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                 {view === "tasks" ? (
                     <TasksView {...props} />
