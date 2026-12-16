@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // A finished run's body at the top of the Run tab's Tasks view: its filed report, or with none its sealed evidence
-// (what landed, then the run's own numbers). Ported from the run sheet, which drew it until the sheet was removed;
-// doneBody and evidenceLines in runsheetmodel.ts decide what it says. A live run shows neither.
+// (what it built, named as landed only once it is, then the run's own numbers). Ported from the run sheet, which drew it until the sheet was removed;
+// doneBody, builtHeading and evidenceLines in runsheetmodel.ts decide what it says. A live run shows neither.
 
 import { viewFade } from "@/app/element/motiontokens";
 import { Skeleton } from "@/app/element/skeleton";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { RunReportView } from "@/app/view/jarvis/runreportview";
-import { doneBody, evidenceLines } from "@/app/view/jarvis/runsheetmodel";
+import { builtHeading, doneBody, evidenceLines } from "@/app/view/jarvis/runsheetmodel";
 import { taskBriefs } from "@/app/view/orchestrate/dagdigest";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
@@ -81,7 +81,7 @@ function Evidence({ model, run, info }: { model: AgentsViewModel; run: Run; info
     return (
         <div className="flex flex-col gap-4 pt-4" data-evidence-block>
             <div className="flex flex-col gap-[9px]">
-                <SectionLabel>what landed</SectionLabel>
+                <SectionLabel>{builtHeading(run)}</SectionLabel>
                 {commits.length > 0
                     ? commits.map((c) => (
                           <div
@@ -111,7 +111,7 @@ function Evidence({ model, run, info }: { model: AgentsViewModel; run: Run; info
                           </button>
                       ))}
                 {commits.length === 0 && files.length === 0 ? (
-                    <span className="text-[12px] text-muted">Nothing landed in the repository.</span>
+                    <span className="text-[12px] text-muted">It changed nothing in the repository.</span>
                 ) : null}
                 {commits.length === 0 && files.length > FILES_SHOWN ? (
                     <span className="font-mono text-[10.5px] text-muted">+{files.length - FILES_SHOWN} more files</span>

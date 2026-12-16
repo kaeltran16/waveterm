@@ -19,6 +19,8 @@ import {
     taskBody,
     taskDots,
     taskRows,
+    waitActs,
+    waitFailure,
     type OpenChangesTarget,
 } from "./workspaceruntabmodel";
 
@@ -99,11 +101,12 @@ const MAIN_DIGEST = {
 const LAND_COMMIT = "4c1e9a2b7d0e5f3a9c8b6d4e2f1a0b9c8d7e6f5a";
 
 describe("runHead", () => {
-    it("the Main board: Live, merged tasks counted (t-2 merged and verifying is one), elapsed, id and plan", () => {
+    it("the Main board: running, merged tasks counted (t-2 merged and verifying is one), elapsed, id and plan", () => {
         const head = runHead(runOf(MAIN, { digest: MAIN_DIGEST }), NOW);
         expect(head).toEqual({
             title: "stats and dedupe packages",
-            state: { text: "Live", tone: "live" },
+            state: { text: "Running", tone: "working" },
+            cancel: true,
             line: "2/8 tasks · 9m · 7f3a91c2 · plan 2026-11-17-stats-dedupe.md",
         });
     });
@@ -118,19 +121,19 @@ describe("runHead", () => {
         expect(runHead(runOf(dag), NOW).line).toBe("2/2 tasks · 6m · 7f3a91c2");
     });
 
-    it("all merged while the final stage runs: every task counted, still live, nothing landed yet", () => {
+    it("all merged while the final stage runs: every task counted, verifying, nothing landed yet", () => {
         const dag = dagOf(
             RUNNING.tasks.map((t) => ({ ...t, state: "done", merged: true })),
             { status: "finalizing" }
         );
         const head = runHead(runOf(dag, { land: { state: "pending", commit: LAND_COMMIT } }), NOW);
-        expect(head.state).toEqual({ text: "Live", tone: "live" });
+        expect(head.state).toEqual({ text: "Verifying", tone: "working" });
         expect(head.line).toBe("5/5 tasks · 6m · 7f3a91c2 · plan 2026-11-17-stats-dedupe.md");
     });
 
     it("no dag yet: the run's own status, its id, and that no plan was submitted", () => {
         const head = runHead(runOf(undefined), NOW);
-        expect(head.state).toEqual({ text: "Planning", tone: "muted" });
+        expect(head.state).toEqual({ text: "Planning", tone: "working" });
         expect(head.line).toBe("7f3a91c2 · no plan submitted");
     });
 
@@ -144,7 +147,7 @@ describe("runHead", () => {
             runOf(dag, { status: "done", digest, land: { state: "landed", commit: LAND_COMMIT } }),
             NOW
         );
-        expect(head.state).toEqual({ text: "Done", tone: "done" });
+        expect(head.state).toEqual({ text: "Landed", tone: "success" });
         expect(head.line).toBe("8/8 tasks · 31m · 7f3a91c2 · plan 2026-11-17-stats-dedupe.md · landed 4c1e9a2");
     });
 
@@ -164,6 +167,37 @@ describe("runHead", () => {
         const head = runHead(runOf(dag), NOW);
         expect(head.state).toEqual({ text: "Cancelled", tone: "muted" });
         expect(head.line).toBe("2/5 tasks · 6m · 7f3a91c2");
+    });
+
+    it("a cancelled run names the branch it leaves, with or without a plan; a live one names none", () => {
+        const landPath = "C:\\wt\\7f3a91c2";
+        const line = (run: RunInfo) => runHead({ ...run, landPath }, NOW).line;
+        const dag = dagOf(RUNNING.tasks, { status: "cancelled" });
+        const kept = `branch wave/${RUN_ID} kept`;
+        expect(line(runOf(dag, { status: "cancelled" }))).toBe(
+            `2/5 tasks · 6m · ${kept} · plan 2026-11-17-stats-dedupe.md`
+        );
+        expect(line(runOf(undefined, { status: "cancelled" }))).toBe(`${kept} · no plan submitted`);
+        expect(line(runOf(RUNNING))).not.toContain("branch");
+    });
+
+    // whether the run is over is its own status and land, never its dag's
+    it.each<[string, Partial<RunInfo>, string, boolean]>([
+        ["its lead still has to complete it", { status: "executing" }, "Lead wrapping up", true],
+        ["its land is under way", { status: "done", land: { state: "pending" } }, "Landing", false],
+        ["its land is held", { status: "done", land: { state: "held" } }, "Land held", false],
+        ["it landed", { status: "done", land: { state: "landed" } }, "Landed", false],
+        ["it had nothing to merge", { status: "done" }, "Done", false],
+        ["it was cancelled", { status: "cancelled" }, "Cancelled", false],
+    ])("a finished plan, where %s", (_name, extra, text, cancel) => {
+        const head = runHead(runOf({ ...RUNNING, status: "done" }, extra), NOW);
+        expect([head.state.text, head.cancel]).toEqual([text, cancel]);
+    });
+
+    it("a held land's commit is not named as landed", () => {
+        const dag = dagOf(RUNNING.tasks, { status: "done" });
+        const held = runOf(dag, { status: "done", land: { state: "held", commit: LAND_COMMIT } });
+        expect(runHead(held, NOW).line).not.toContain("landed");
     });
 });
 
@@ -506,13 +540,44 @@ describe("stage rows", () => {
             word: "passed · 6 scenarios",
         });
         expect(passed({ state: "passed", round: 1 })).toMatchObject({ dot: "merged", word: "passed" });
-        expect(passed({ state: "failed", round: 1 })).toMatchObject({ dot: "failed", word: "failed" });
     });
 
-    it("a running stage names its running step: final.state verifying is the verifier session", () => {
-        const row = finalRow({ ...MAIN, final: { state: "verifying", round: 1, startedts: NOW - MIN } }, [], NOW);
-        expect(row.dot).toBe("working");
-        expect(row.word).toBe("Verifier");
+    it.each<[string, FinalStage, string]>([
+        ["the verifier's session", { state: "verifying", round: 1 }, "verifying · Verifier"],
+        ["a command", { state: "checking", round: 1, step: "check" }, "verifying · Check"],
+        ["between two commands, none", { state: "checking", round: 1 }, "verifying"],
+        [
+            "a command with the end review beside it",
+            { state: "checking", round: 1, step: "check", endreview: { state: "reviewing", runid: "r-1" } },
+            "verifying · Check and End review",
+        ],
+        [
+            "the end review alone, the verifier done",
+            { state: "verifying", round: 1, endreview: { state: "reviewing", runid: "r-1", waiting: true } },
+            "verifying · End review",
+        ],
+    ])("a running stage reads verifying, then the step it is at: %s", (_name, final, word) => {
+        expect(finalRow({ ...MAIN, check: "go vet", final }, [], NOW)).toMatchObject({ dot: "working", word });
+    });
+
+    it("a failed stage names the step it failed at", () => {
+        const final: FinalStage = { state: "failed", round: 1, detail: "Check `go vet` exit 1" };
+        expect(finalRow({ ...MAIN, check: "go vet", final }, [], NOW)).toMatchObject({
+            dot: "failed",
+            word: "failed · Check",
+        });
+    });
+
+    it("a cancelled run's stage did not run, and one cut off reads cancelled", () => {
+        const at = (final?: FinalStage) => finalRow({ ...MAIN, status: "cancelled", final }, [], NOW);
+        expect(at()).toMatchObject({ dot: "waits", word: "did not run", time: "" });
+        expect(at({ state: "checking", round: 1, step: "check", startedts: NOW - MIN })).toMatchObject({
+            dot: "waits",
+            word: "cancelled",
+            time: "",
+        });
+        // completing a run past its failed stage cancels the dag, which takes nothing back
+        expect(at({ state: "failed", round: 1, detail: "x" }).word).toContain("failed");
     });
 
     it("a held verifier's stage reads what it waits for, a command beside it still names the row", () => {
@@ -521,8 +586,7 @@ describe("stage rows", () => {
             dot: "working",
             word: "waiting for CPU",
         });
-        expect(word({ state: "checking", round: 1, step: "check", held: "cpu" }).word).toBe("Check");
-        expect(word({ state: "failed", round: 1, held: "cpu" }).word).toBe("failed");
+        expect(word({ state: "checking", round: 1, step: "check", held: "cpu" }).word).toBe("verifying · Check");
     });
 
     it("no tasks, no Final verification row", () => {
@@ -678,5 +742,52 @@ describe("openChangesTarget", () => {
         ["a conductor, no file and no live worker: the run's range", undefined, "", false, "run"],
     ])("%s", (_, role, selected, liveWorker, want) => {
         expect(openChangesTarget(role, RUN_ID, selected, liveWorker)).toBe(want);
+    });
+});
+
+const itemOf = (extra: Partial<AttentionItem>): AttentionItem =>
+    ({
+        key: "k",
+        kind: "dag-blocked",
+        runid: RUN_ID,
+        channelid: "ch-1",
+        source: "",
+        text: "",
+        action: "Review",
+        waitingsince: NOW,
+        ...extra,
+    }) as AttentionItem;
+
+describe("waitFailure", () => {
+    const run = runOf(dagOf([task("t-1", "a", "verify-failed", { verifyerror: "exit 1: --- FAIL: totals" })]), {
+        digest: { tasks: [{ taskid: "t-1", verifyfailline: "--- FAIL: totals" }] } as DagStatusDigest,
+    });
+    it.each<[string, Partial<AttentionItem>, RunInfo, string]>([
+        [
+            "a failed Verify's own line",
+            { taskid: "t-1", text: "Verify failed after a merged." },
+            run,
+            "--- FAIL: totals",
+        ],
+        ["its exit with no digest", { taskid: "t-1" }, { ...run, digest: undefined }, "exit 1"],
+        ["nothing the text already says", { taskid: "t-1", text: "Failed: --- FAIL: totals" }, run, ""],
+        ["nothing for a question on the task", { kind: "ask", taskid: "t-1" }, run, ""],
+        ["nothing with no task", {}, run, ""],
+    ])("is %s", (_name, item, info, want) => {
+        expect(waitFailure(itemOf(item), info)).toBe(want);
+    });
+});
+
+describe("waitActs", () => {
+    it.each<[string, Partial<AttentionItem>, string[]]>([
+        ["a held land", { kind: "run-land-held" }, ["Retry land", "Fix with agent", "Dismiss"]],
+        [
+            "a land its failed final stage holds",
+            { kind: "run-land-held", reason: "the final stage failed" },
+            ["Fix with agent", "Dismiss"],
+        ],
+        ["a blocked dag", {}, []],
+    ])("%s, without opening the run it is on", (_name, item, want) => {
+        expect(waitActs(itemOf(item)).map((a) => a.label)).toEqual(want);
     });
 });

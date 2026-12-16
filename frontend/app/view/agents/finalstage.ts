@@ -100,7 +100,7 @@ const MEMORY_ROLES: Partial<Record<FinalStepKey, string>> = {
 // the engine's finalEndedByHuman, trimmed: what opens the reason of a stage a human ended
 const ENDED_BY_HUMAN = "ended by the human:";
 const RUNNING_STATES = new Set(["checking", "final", "verifying"]);
-const DID_NOT_RUN = "did not run";
+export const DID_NOT_RUN = "did not run";
 const TASK_FINISHED = new Set(["done", "skipped"]);
 
 const LABELS: Record<FinalStepKey, string> = {

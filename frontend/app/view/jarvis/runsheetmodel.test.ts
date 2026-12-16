@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { RunSettingsDraft } from "./runsettings";
 import {
     autonomousResolvedNote,
+    builtHeading,
     configLine,
     configNote,
     doneBody,
@@ -251,6 +252,18 @@ describe("doneBody", () => {
     });
 });
 
+describe("builtHeading", () => {
+    it.each<[string, RunLand | undefined, string]>([
+        ["landed", { state: "landed" }, "what landed"],
+        ["merging back", { state: "pending" }, "what it built"],
+        ["held", { state: "held" }, "what it built"],
+        ["held and dismissed", { state: "held", dismissed: true }, "what it built"],
+        ["with nothing to merge", undefined, "what it built"],
+    ])("a done run %s", (_name, land, want) => {
+        expect(builtHeading(run({ status: "done", land }))).toBe(want);
+    });
+});
+
 describe("doneBodyHasDiff", () => {
     it("offers the diff from a sealed evidence body", () => {
         expect(doneBodyHasDiff(run({ status: "done", evidence: {} as RunEvidence }))).toBe(true);
@@ -322,7 +335,7 @@ describe("evidenceLines", () => {
             want: [
                 "+0 −0 across 0 files",
                 "verification: 0 passed, 0 failed, 1 unknown",
-                "unverified: a landed commit has no test attributed",
+                "unverified: a merged commit has no test attributed",
             ],
         },
     ])("$name", ({ ev, digest, want }) => {

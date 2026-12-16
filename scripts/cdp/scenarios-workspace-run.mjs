@@ -11,6 +11,7 @@ import {
     arrange,
     childRunId,
     clickAt,
+    CHANNEL,
     DAG_ID,
     FINAL_SHOTS,
     MAIN_DOTS,
@@ -161,6 +162,78 @@ const LEAD_Q = "Which wording of the README line wins?";
 const LEAD_HAS_NOTE = "The lead has it. It comes to you if the lead asks or stops.";
 const STOP_WHY = "2 of 8 tasks done; the rest wait for a lead.";
 
+// what the fixture's digest names as t-6's failing line
+const T6_FAIL_LINE = "pocket_test.go:48: got 3 bookmarks, want 4";
+const FINAL_CMD = "npm run e2e";
+const FINAL_FAIL = `Final \`${FINAL_CMD}\` exit 1: bookmarks-list has no rows`;
+const FINAL_ITEM_TEXT = `The final stage failed on the merged result: ${FINAL_FAIL}`;
+const FINAL_WHY = "8 of 8 tasks done. The lead was woken for it and fixes it in a fix round, or asks you when no round is left.";
+const LAND_REASON = "the checkout has changes to README.md";
+const LAND_WHY = `The work is on wave/${RUN_ID}. It lands by itself once those changes are committed, stashed or moved aside.`;
+const CANCEL_REFUSED = "cancelling dag: the lead's process did not stop";
+const LAND_ACTS = ["Retry land", "Fix with agent", "Dismiss"];
+
+// a run between the fixture's two boards: the Done board's merged tasks, with the run, its dag and its final stage as given
+const stagedRun = ({ run, dag = {}, final }) => (seed) => {
+    const { final: passed, ...group } = seed.dag;
+    return { ...seed, run: { ...seed.run, completedts: undefined, land: undefined, ...run }, dag: { ...group, finalcmd: FINAL_CMD, final: final === undefined ? passed : final ?? undefined, ...dag } };
+};
+
+// samples what read gives each frame while act runs and the page settles, so a tween shows as more than two values
+async function sampled(h, read, act) {
+    await page(h, `window.__wrSample = sampleFrames(() => ${read}); return true;`);
+    await act();
+    await polishNap(SETTLE_MS);
+    return page(h, `window.__wrSample.stop(); const v = window.__wrSample.values; delete window.__wrSample; return v;`);
+}
+
+// the opacity of each copy of the head's word: two copies at once is a cross-fade
+const HEAD_FADE = `[...document.querySelectorAll("[data-workspace-run-state] [data-crossfade]")].map((e) => getComputedStyle(e).opacity).join("|")`;
+const faded = (values) => values.some((v) => v.includes("|"));
+const WAIT_CARD = `document.querySelector("[data-workspace-run-wait]")`;
+// the card's reveal: PaneReveal's box, two above it
+const CARD_HEIGHT = `${WAIT_CARD}?.parentElement?.parentElement?.offsetHeight ?? null`;
+
+// the run page's head and wait as drawn, with what each offers
+const readPage = (h) =>
+    page(
+        h,
+        `const tab = document.querySelector("[data-workspace-run]");
+        const q = (sel) => tab?.querySelector(sel);
+        const wait = q("[data-workspace-run-wait]");
+        const stage = q('[data-workspace-run-stage="final"]');
+        return {
+            state: flat(q("[data-workspace-run-state]")),
+            tone: q("[data-workspace-run-state]")?.dataset.workspaceRunState ?? null,
+            line: flat(q("[data-workspace-run-line]")),
+            cancel: q("[data-workspace-run-cancel]") != null,
+            cancelError: flat(q("[data-workspace-run-cancel-error]")),
+            owner: wait?.dataset.workspaceRunWait ?? null,
+            underFinal: wait != null && stage?.parentElement?.contains(wait) === true,
+            head: flat(wait?.querySelector("[data-card-head]")),
+            label: flat(wait?.querySelector("[data-wait-label]")),
+            why: flat(wait?.querySelector("[data-wait-why]")),
+            note: flat(wait?.querySelector("[data-wait-note]")),
+            acts: [...(wait?.querySelectorAll("[data-wait-act]") ?? [])].map((b) => flat(b)),
+            refusal: flat(wait?.querySelector("[data-wait-refusal]")),
+            final: flat(stage?.querySelector("[data-stage-word]")),
+            finalDot: stage?.querySelector("[data-row-dot]")?.dataset.rowDot ?? null,
+            body: q("[data-workspace-run-done]")?.dataset.workspaceRunDone ?? null,
+            heading: flat(q("[data-evidence-block] > div > :first-child")),
+            text: flat(tab),
+        };`
+    );
+
+// the page once ok holds for it, or as it stands after WAIT_MS
+async function pageWhen(h, ok) {
+    const end = Date.now() + WAIT_MS;
+    for (;;) {
+        const p = await readPage(h);
+        if (ok(p) || Date.now() > end) return p;
+        await polishNap(100);
+    }
+}
+
 // the cards over the Tasks rows as drawn: the stopped agent's, the wait's with the row it sits under, and whether the
 // first drawn takes the waiting color
 const readCards = (h) =>
@@ -191,6 +264,7 @@ const readCards = (h) =>
             wait: card(wait),
             label: flat(wait?.querySelector("[data-wait-label]")),
             at: wait?.closest("[data-workspace-run-task]")?.dataset.workspaceRunTask ?? "top",
+            atWord: flat(wait?.closest("[data-workspace-run-task]")?.querySelector("[data-task-state]")),
             text: flat(tab),
         };`
     );
@@ -294,7 +368,7 @@ export const workspaceRun = {
         });
 
         // Main board
-        await step("head: title, Live, facts line, Spent / Tokens / Worker time line, 8-segment strip, segmented Tasks 8 | Activity N | Graph (Main board)", async () => {
+        await step("head: title, Running, facts line, Spent / Tokens / Worker time line, 8-segment strip, segmented Tasks 8 | Activity N | Graph (Main board)", async () => {
             const opened = await openRunTab(h);
             const t = await readHead(h);
             await h.shot(SHOT(1, "head"));
@@ -304,8 +378,8 @@ export const workspaceRun = {
                 t.active === TAB_KEY &&
                 t.run === RUN_ID &&
                 t.head.startsWith(TITLE) &&
-                t.state === "live" &&
-                t.stateText === "Live" &&
+                t.state === "working" &&
+                t.stateText === "Running" &&
                 t.line === MAIN_LINE &&
                 t.spend === MAIN_SPEND &&
                 JSON.stringify(t.strip) === JSON.stringify(MAIN_DOTS) &&
@@ -779,28 +853,207 @@ export const workspaceRun = {
             return [ok(c), c];
         });
 
-        await step("the lead has the conflict: the blocked task's card says the lead has it, muted, not that it waits on you", async () => {
+        await step("the lead has a failed Verify: the blocked task's card names the failing line and says the lead has it, muted, not that it waits on you, as its row does", async () => {
             await reseed(h, ctx, { now: ctx.now });
             await setWaits(h, ctx, [
-                { key: `dag-blocked:${DAG_ID}`, kind: "dag-blocked", action: "Review", taskid: "t-6", leadhas: true, text: "Merge of importer: Pocket export is blocked by a conflict and needs resolving." },
+                { key: `dag-blocked:${DAG_ID}`, kind: "dag-blocked", action: "Review", taskid: "t-6", leadhas: true, text: "Verify failed after importer: Pocket export merged." },
             ]);
             await polishNap(SETTLE_MS);
-            const ok = (c) => c.who == null && c.at === "t-6" && c.wait?.note === LEAD_HAS_NOTE && !c.wait.warm && c.wait.buttons.length === 0;
+            const ok = (c) =>
+                c.who == null && c.at === "t-6" && c.wait?.note === LEAD_HAS_NOTE && !c.wait.warm && c.wait.buttons.length === 0 && c.wait.text.includes(T6_FAIL_LINE) && c.atWord === "failed · lead has it";
             const c = await cardsWhen(h, ok);
-            await h.shot(SHOT(24, "lead-has-conflict"));
+            await h.shot(SHOT(24, "lead-has-verify"));
             await setWaits(h, ctx, []);
             return [ok(c), c];
         });
 
+        const finalItem = { key: `dag-blocked:${DAG_ID}`, kind: "dag-blocked", action: "Review", text: FINAL_ITEM_TEXT, why: FINAL_WHY };
+        await step("a failed final stage the lead has: the head goes from Verifying to Final failed by a cross-fade, the Final row names its steps, and the card opens under it saying the lead has it and why; yours, it recolors and flashes; handled, it folds away", async () => {
+            const running = { state: "checking", round: 1, step: "final", endreview: { state: "reviewing", runid: "fx-wr-end-review" } };
+            await reseed(h, ctx, { finished: true, layer: stagedRun({ run: { status: "executing" }, dag: { status: "finalizing" }, final: running }) });
+            const atWork = await pageWhen(h, (p) => p.state === "Verifying" && p.final === "verifying · Final and End review");
+            const failed = stagedRun({ run: { status: "executing" }, dag: { status: "blocked" }, final: { state: "failed", round: 1, detail: FINAL_FAIL } });
+            const fade = await sampled(h, HEAD_FADE, () => reseed(h, ctx, { finished: true, layer: failed }));
+            const grow = await sampled(h, CARD_HEIGHT, () => setWaits(h, ctx, [{ ...finalItem, leadhas: true }]));
+            const theirs = (p) => p.owner === "lead" && p.underFinal;
+            const lead = await pageWhen(h, theirs);
+            await h.shot(SHOT(25, "final-failed-lead"));
+            const colors = await sampled(h, `(() => { const s = getComputedStyle(${WAIT_CARD}); return s.animationName + " " + s.borderColor; })()`, () => setWaits(h, ctx, [finalItem]));
+            const yours = await pageWhen(h, (p) => p.owner === "you");
+            await h.shot(SHOT(26, "final-failed-yours"));
+            const fold = await sampled(h, CARD_HEIGHT, () => setWaits(h, ctx, []));
+            const gone = await pageWhen(h, (p) => p.owner === null);
+            const ok =
+                atWork.state === "Verifying" &&
+                atWork.final === "verifying · Final and End review" &&
+                faded(fade) &&
+                grow.length >= 3 &&
+                theirs(lead) &&
+                lead.state === "Final failed" &&
+                lead.tone === "error" &&
+                lead.head.startsWith("Final failed") &&
+                lead.label === FINAL_ITEM_TEXT &&
+                lead.why === FINAL_WHY &&
+                lead.note.startsWith("The lead has it.") &&
+                lead.final === "failed · Final · lead has it" &&
+                lead.finalDot === "waits" &&
+                lead.cancel &&
+                !/waits on you/i.test(lead.text) &&
+                yours.owner === "you" &&
+                yours.final === "failed · Final" &&
+                yours.finalDot === "failed" &&
+                colors.length >= 3 &&
+                colors.some((c) => c.startsWith("changeFlash")) &&
+                fold.length >= 3 &&
+                gone.owner === null &&
+                gone.final === "failed · Final";
+            return [ok, { atWork, fade, grow, lead, colors, yours, fold, gone }];
+        });
+
+        await step("a lead wrapping up: its final stage passed and the head says so, not Done, with no finished body; Cancel run asks first, and a refusal shows in the head with a shake", async () => {
+            await reseed(h, ctx, { finished: true, layer: stagedRun({ run: { status: "executing" } }) });
+            const wrapping = (p) => p.state === "Lead wrapping up" && p.cancel;
+            const before = await pageWhen(h, wrapping);
+            await h.shot(SHOT(27, "lead-wrapping-up"));
+            await page(
+                h,
+                `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                window.__wrCancels = [];
+                RpcApi.CancelRunCommand = async (_client, data) => {
+                    window.__wrCancels.push(data);
+                    throw new Error(${JSON.stringify(CANCEL_REFUSED)});
+                };
+                return true;`
+            );
+            ctx.cleanups.push((h) =>
+                page(h, `const { RpcApi } = await mod("app/store/wshclientapi.ts"); delete RpcApi.CancelRunCommand; delete window.__wrCancels; return true;`)
+            );
+            const pressed = await clickAt(h, `document.querySelector("[data-workspace-run-cancel]")`);
+            const CONFIRM = `[...document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')].find((b) => /^Cancel run\\b/.test(b.innerText.trim()))`;
+            const asked = await polishWaitFor(h, `${CONFIRM} != null`, WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const early = await h.ev(`window.__wrCancels.length`);
+            const shake = await sampled(
+                h,
+                `(() => { const e = document.querySelector("[data-workspace-run-cancel-error]"); return e ? getComputedStyle(e).transform : null; })()`,
+                () => h.ev(`${CONFIRM}?.click()`)
+            );
+            const refused = await pageWhen(h, (p) => p.cancelError === CANCEL_REFUSED);
+            const sent = await h.ev(`window.__wrCancels`);
+            await h.shot(SHOT(28, "cancel-refused"));
+            const ok =
+                wrapping(before) &&
+                before.tone === "working" &&
+                before.body === null &&
+                before.final === `passed · ${FINAL_SHOTS} scenarios` &&
+                pressed &&
+                asked &&
+                early === 0 &&
+                sent.length === 1 &&
+                sent[0].runid === RUN_ID &&
+                shake.length >= 3 &&
+                refused.cancelError === CANCEL_REFUSED;
+            return [ok, { before, pressed, asked, early, sent, shake, refused }];
+        });
+
+        const landItem = { key: `run-land-held:${RUN_ID}`, kind: "run-land-held", action: "Review", text: `The run's branch was not merged back: ${LAND_REASON}`, reason: LAND_REASON, why: LAND_WHY };
+        await step("a held land: the head says Land held and the commits sit under what it built; the card says it lands by itself and offers Retry land, Fix with agent and Dismiss, a refused retry shows in place with a shake, Dismiss dismisses the land; one a failed final stage holds offers no Retry", async () => {
+            await reseed(h, ctx, { finished: true, layer: stagedRun({ run: { completedts: ctx.now, evidence: DONE_EVIDENCE, land: { state: "held", reason: LAND_REASON, dirty: true } } }) });
+            await page(
+                h,
+                `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                window.__wrLands = [];
+                window.__wrAcks = [];
+                RpcApi.LandRunCommand = async (_client, data) => { window.__wrLands.push(data); return { state: "held", reason: ${JSON.stringify(LAND_REASON)} }; };
+                RpcApi.AckRunCommand = async (_client, data) => { window.__wrAcks.push(data); };
+                return true;`
+            );
+            ctx.cleanups.push((h) =>
+                page(
+                    h,
+                    `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                    const P = await mod("app/view/jarvis/petstore.ts");
+                    delete RpcApi.LandRunCommand;
+                    delete RpcApi.AckRunCommand;
+                    delete window.__wrLands;
+                    delete window.__wrAcks;
+                    globalStore.set(P.petActStateAtom, {});
+                    return true;`
+                )
+            );
+            await setWaits(h, ctx, [landItem]);
+            const same = (got, want) => JSON.stringify(got) === JSON.stringify(want);
+            const held = await pageWhen(h, (p) => same(p.acts, LAND_ACTS) && p.state === "Land held");
+            await h.shot(SHOT(29, "land-held"));
+            const shake = await sampled(
+                h,
+                `(() => { const e = document.querySelector("[data-wait-refusal]"); return e ? getComputedStyle(e).transform : null; })()`,
+                () => clickAt(h, `document.querySelector('[data-wait-act="land"]')`)
+            );
+            const refused = await pageWhen(h, (p) => p.refusal === "Still held");
+            await h.shot(SHOT(30, "land-refused"));
+            await clickAt(h, `document.querySelector('[data-wait-act="ack"]')`);
+            await polishWaitFor(h, `window.__wrAcks.length > 0`, WAIT_MS);
+            const sent = await h.ev(`({ lands: window.__wrLands, acks: window.__wrAcks })`);
+            await setWaits(h, ctx, [{ ...landItem, text: "The run's branch was not merged back: the final stage failed", reason: "the final stage failed" }]);
+            const noRetry = await pageWhen(h, (p) => same(p.acts, LAND_ACTS.slice(1)));
+            const call = { channelid: CHANNEL, runid: RUN_ID };
+            const ok =
+                same(held.acts, LAND_ACTS) &&
+                held.state === "Land held" &&
+                held.tone === "warning" &&
+                held.body === "evidence" &&
+                held.heading.toLowerCase() === "what it built" &&
+                !/what landed/i.test(held.text) &&
+                !held.line.includes("landed") &&
+                !held.cancel &&
+                held.why === LAND_WHY &&
+                shake.length >= 3 &&
+                refused.refusal === "Still held" &&
+                same(refused.acts, LAND_ACTS) &&
+                same(sent.lands, [call]) &&
+                same(sent.acks, [{ ...call, land: true }]) &&
+                same(noRetry.acts, LAND_ACTS.slice(1));
+            await setWaits(h, ctx, []);
+            return [ok, { held, shake, refused, sent, noRetry }];
+        });
+
+        await step("a cancelled run: the head says Cancelled, the facts line names the branch it leaves, Final verification did not run, and nothing offers to cancel it again", async () => {
+            const tasks = (seed) => seed.dag.tasks.map((t, i) => (i < 3 ? t : { ...t, state: "skipped", merged: false }));
+            await reseed(h, ctx, {
+                finished: true,
+                layer: (seed) => stagedRun({ run: { status: "cancelled", landpath: join(ctx.dir, "tree") }, dag: { status: "cancelled", tasks: tasks(seed) }, final: null })(seed),
+            });
+            // the held land's card folds away first
+            const over = (p) => p.state === "Cancelled" && p.final === "did not run" && p.owner === null;
+            const p = await pageWhen(h, over);
+            await h.shot(SHOT(31, "cancelled"));
+            const KEPT = `branch wave/${RUN_ID} kept`;
+            // the line truncates, so the branch's last letter has to sit inside it
+            const shown = await page(
+                h,
+                `const line = document.querySelector("[data-workspace-run-line]");
+                const text = line?.firstChild;
+                const at = text?.data?.indexOf(${JSON.stringify(KEPT)}) ?? -1;
+                if (at < 0) return false;
+                const range = document.createRange();
+                range.setStart(text, at);
+                range.setEnd(text, at + ${KEPT.length});
+                return range.getBoundingClientRect().right <= line.getBoundingClientRect().right;`
+            );
+            const ok = over(p) && p.tone === "muted" && p.finalDot === "waits" && shown && !p.cancel && p.body === null;
+            return [ok, { ...p, shown }];
+        });
+
         // Done board
-        await step("finished run: Done pill, facts line ends landed 4c1e9a2, the Spent line, every strip segment green (Done board)", async () => {
+        await step("finished run: Landed, facts line ends landed 4c1e9a2, the Spent line, every strip segment green (Done board)", async () => {
             await reseed(h, ctx, { finished: true });
             await polishNap(SETTLE_MS);
             const t = await pickView(h, "tasks");
             await h.shot(SHOT(2, "done"));
             const ok =
-                t.state === "done" &&
-                t.stateText === "Done" &&
+                t.state === "success" &&
+                t.stateText === "Landed" &&
                 t.line === DONE_LINE &&
                 t.spend === DONE_SPEND &&
                 t.strip.length === 8 &&

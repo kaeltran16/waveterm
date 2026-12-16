@@ -1,19 +1,30 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Run tab's Tasks view: the run's own agent when it stopped, with its way back, and the run's wait, with Answer
-// for an ask; a finished run's report or evidence (workspacerundone.tsx); then one box of step rows,
-// Plan review, a row per task in plan order, Final verification. A task's row opens to its body: what it came to, its
-// open question, its files and answered questions, a running worker's latest steps, and Open agent / Open changes.
+// The Run tab's Tasks view: the run's own agent when it stopped, with its way back, and the run's wait: whose it is and
+// why, with Answer for an ask and the avatar's acts for a held land; a finished run's report or evidence
+// (workspacerundone.tsx); then one box of step rows, Plan review, a row per task in plan order, Final verification. A
+// task's row opens to its body: what it came to, its open question, its files and answered questions, a running
+// worker's latest steps, and Open agent / Open changes.
 // What each says is workspaceruntabmodel.ts'.
 
 import { askAgent } from "@/app/cockpit/palette-needs";
+import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useLastShown } from "@/app/element/motionhooks";
-import { changeFlashClass, easeFluidCss, microFade, MOTION } from "@/app/element/motiontokens";
+import {
+    changeFlashClass,
+    composerReveal,
+    easeFluidCss,
+    errorNudge,
+    microFade,
+    MOTION,
+} from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
 import { globalStore } from "@/app/store/jotaiStore";
 import * as WOS from "@/app/store/wos";
+import { runAct } from "@/app/view/jarvis/petactrun";
+import { petActStateAtom } from "@/app/view/jarvis/petstore";
 import { openTaskWorker, resolveTaskWorker, type TaskWorkerView } from "@/app/view/orchestrate/taskcorrelate";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
@@ -39,6 +50,7 @@ import { runFinished, type RunInfo } from "./runlineage";
 import { loadRunTranscriptPath, runTranscriptPathsAtom } from "./runlineagestore";
 import { runLiveWorkers } from "./runmodel";
 import { RunWayBack } from "./runwayback";
+import { ownedWord, type WaitOwner } from "./statuswords";
 import { AddsDels, StepBox } from "./steprows";
 import { TurnChevron } from "./tooldetailbody";
 import { RunDoneBody } from "./workspacerundone";
@@ -52,6 +64,8 @@ import {
     ROW_DOT,
     taskBody,
     taskRows,
+    waitActs,
+    waitFailure,
     type RowDot,
     type StageRowView,
     type TaskBodyView,
@@ -61,7 +75,7 @@ import {
 import { openBeside } from "./workspacestore";
 
 // a dot changing state morphs its colour (moment 17)
-const DOT_MORPH = { transitionDuration: `${MOTION.durMacro}s`, transitionTimingFunction: easeFluidCss };
+export const DOT_MORPH = { transitionDuration: `${MOTION.durMacro}s`, transitionTimingFunction: easeFluidCss };
 
 export const STATE_TEXT: Record<RowDot, string> = {
     merged: "text-muted",
@@ -162,7 +176,9 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     // the wait's card under the row it sits at; every slot stays mounted, so a handled wait folds away (moment 6b)
     const waitAt = (at: string) => (
         <WaitSlot
+            model={model}
             wait={anchor === at ? wait : null}
+            failure={wait != null ? waitFailure(wait.item, run) : ""}
             now={now}
             padded={at !== "top"}
             onAnswer={asker != null ? () => answerAsk(model, asker) : undefined}
@@ -186,8 +202,8 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
             {waitAt("top")}
         </>
     );
-    // the row the conductor holds the wait at reads muted, saying so
-    const heldAt = (at: string) => anchor === at && wait?.owner === "conductor";
+    // the row a wait sits at that its lead or conductor has reads muted, saying so
+    const heldAt = (at: string) => (anchor === at && wait.owner !== "you" ? wait.owner : null);
     if (rows.length === 0) {
         return (
             <div className="flex flex-col gap-[10px] px-[18px] py-[14px]">
@@ -293,10 +309,9 @@ function Dot({ dot, size }: { dot: RowDot; size: string }) {
     );
 }
 
-// held: the run's wait sits at this row and its conductor has it, so the row reads muted and says so
-const HELD_WORD = " · conductor has it";
-
-function StageRow({ stage, row, held }: { stage: "planreview" | "final"; row: StageRowView; held: boolean }) {
+// held: who has the run's wait at this row when it is not you, so the row reads muted and says so
+function StageRow({ stage, row, held }: { stage: "planreview" | "final"; row: StageRowView; held: WaitOwner | null }) {
+    const word = ownedWord(row.word, held);
     return (
         <div
             data-workspace-run-stage={stage}
@@ -305,23 +320,22 @@ function StageRow({ stage, row, held }: { stage: "planreview" | "final"; row: St
             <Dot dot={held ? "waits" : row.dot} size="h-[8px] w-[8px]" />
             <span>{row.label}</span>
             <span className="flex-1" />
-            <span data-stage-word className="text-[12px] text-muted">
-                {held ? `${row.word}${HELD_WORD}` : row.word}
+            <span data-stage-word className="relative text-[12px] text-muted">
+                <CrossFade swapKey={word}>{word}</CrossFade>
             </span>
             {row.time ? <span className="font-mono text-[11px] text-muted">{row.time}</span> : null}
         </div>
     );
 }
 
-function StateWord({ row, held }: { row: TaskRowView; held: boolean }) {
+function StateWord({ row, held }: { row: TaskRowView; held: WaitOwner | null }) {
     if (!row.state) {
         return null;
     }
     if (held) {
         return (
             <span data-task-state className="truncate text-[12px] text-muted">
-                {row.state}
-                {HELD_WORD}
+                {ownedWord(row.state, held)}
             </span>
         );
     }
@@ -351,7 +365,7 @@ function TaskRow({
     actions,
 }: {
     row: TaskRowView;
-    held: boolean;
+    held: WaitOwner | null;
     waitCard: ReactNode;
     open: boolean;
     onToggle: () => void;
@@ -387,25 +401,30 @@ function TaskRow({
     );
 }
 
-// A run's wait at its row: who has it, and while the conductor watches, how long until it comes to you. It recolors
-// and flashes once when it becomes yours (moment 14), its minutes roll (12), and it folds away once handled (6b).
+// A run's wait at its row: who has it and why, and while the conductor watches, how long until it comes to you. It
+// recolors and flashes once when it becomes yours (moment 14), its minutes roll (12), and it folds away once handled
+// (6b).
 function WaitSlot({
+    model,
     wait,
+    failure,
     now,
     padded,
     onAnswer,
 }: {
+    model: AgentsViewModel;
     wait: RunWait | null;
+    failure: string;
     now: number;
     padded: boolean;
     onAnswer?: () => void;
 }) {
-    const shown = useLastShown(wait);
+    const shown = useLastShown(wait != null ? { wait, failure } : null);
     return (
         <PaneReveal open={wait != null}>
             {shown != null ? (
                 <div className={padded ? "pb-[12px] pl-[38px] pr-[14px] pt-[2px]" : "pb-[10px]"}>
-                    <WaitCard wait={shown} now={now} onAnswer={onAnswer} />
+                    <WaitCard model={model} {...shown} now={now} onAnswer={onAnswer} />
                 </div>
             ) : null}
         </PaneReveal>
@@ -478,7 +497,70 @@ function WaitNote({ wait, mine }: { wait: RunWait; mine: boolean }) {
     );
 }
 
-function WaitCard({ wait, now, onAnswer }: { wait: RunWait; now: number; onAnswer?: () => void }) {
+const ACT_PRIMARY =
+    "border-accent/50 bg-accent/12 font-semibold text-accent-soft hover:border-accent/50 enabled:hover:bg-accent/20";
+
+// the avatar's acts for a wait, run from its card, with the last refusal under them
+function WaitActs({ model, item }: { model: AgentsViewModel; item: AttentionItem }) {
+    const states = useAtomValue(petActStateAtom);
+    const acts = waitActs(item);
+    const refusals = acts.map((a) => states[a.id]).filter((s) => s?.status === "error");
+    const refusal = refusals.length > 0 ? refusals.map((s) => s.text).join(" · ") : null;
+    const shown = useLastShown(refusal);
+    if (acts.length === 0) {
+        return null;
+    }
+    return (
+        <div data-wait-acts className="flex flex-col">
+            <div className="flex flex-wrap items-center gap-[6px]">
+                {acts.map((a, i) => {
+                    const running = states[a.id]?.status === "running";
+                    return (
+                        <button
+                            key={a.id}
+                            type="button"
+                            data-wait-act={a.verb}
+                            disabled={running}
+                            aria-busy={running}
+                            onClick={() => fireAndForget(() => runAct(model, a))}
+                            className={cn(
+                                ACTION,
+                                "disabled:cursor-default disabled:opacity-60",
+                                i === 0 && ACT_PRIMARY
+                            )}
+                        >
+                            {running ? `${a.label}…` : a.label}
+                        </button>
+                    );
+                })}
+            </div>
+            <PaneReveal open={refusal != null} variants={composerReveal}>
+                <motion.div
+                    role="alert"
+                    data-wait-refusal
+                    variants={errorNudge}
+                    className="pt-[6px] text-[12px] leading-[1.45] break-words text-error"
+                >
+                    {shown}
+                </motion.div>
+            </PaneReveal>
+        </div>
+    );
+}
+
+function WaitCard({
+    model,
+    wait,
+    failure,
+    now,
+    onAnswer,
+}: {
+    model: AgentsViewModel;
+    wait: RunWait;
+    failure: string;
+    now: number;
+    onAnswer?: () => void;
+}) {
     const mine = wait.owner === "you";
     const flash = useChangeFlash(mine);
     return (
@@ -493,6 +575,16 @@ function WaitCard({ wait, now, onAnswer }: { wait: RunWait; now: number; onAnswe
             <span data-wait-label className={CARD_TEXT}>
                 {wait.label}
             </span>
+            {failure ? (
+                <span data-wait-failure className="font-mono text-[11.5px] leading-[1.55] break-words text-ink-mid">
+                    {failure}
+                </span>
+            ) : null}
+            {wait.item.why ? (
+                <span data-wait-why className="text-[12.5px] leading-[1.45] text-ink-mid">
+                    {wait.item.why}
+                </span>
+            ) : null}
             <div className="flex items-center gap-[10px]">
                 <AnimatePresence initial={false}>
                     {onAnswer != null ? (
@@ -513,6 +605,7 @@ function WaitCard({ wait, now, onAnswer }: { wait: RunWait; now: number; onAnswe
                 </AnimatePresence>
                 <WaitNote wait={wait} mine={mine} />
             </div>
+            <WaitActs model={model} item={wait.item} />
         </RunCard>
     );
 }
