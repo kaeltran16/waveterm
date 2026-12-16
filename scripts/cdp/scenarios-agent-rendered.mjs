@@ -103,6 +103,8 @@ const ESC = "1b";
 const CTRL_C = "03";
 // past bindings.ts DOUBLE_CTRL_C_MS (500), so two presses this far apart are two first presses
 const CTRL_C_PAIR_GAP_MS = 700;
+// past headercontrols.tsx MODE_MOVE_MS (1500): a mode change whose screen never lands has toasted by then
+const MODE_MOVE_WAIT_MS = 2_000;
 
 const PROMPT = "Run the jarvis tests, show me the diff, and chart the timings.";
 const PROSE_BOLD = "the plan";
@@ -1627,15 +1629,21 @@ export default function (_kit) {
                     return [ok, { menu, ...seen }];
                 });
 
-                await step("rendered: permission mode change — choosing plan mode on P relabels at once and types Shift+Tab twice", async () => {
+                // P's probe draws claude's footer, so the control steps it default -> accept edits -> plan and lands
+                await step("rendered: permission mode change — choosing plan mode on P relabels at once, types Shift+Tab twice and raises no not-changed toast", async () => {
                     const from = probeLines(ctx).length;
                     const menu = await headerMenu(h, "data-composer-permission-mode", "plan mode");
                     const relabeled = await wait(`${BOX_MODE} === "Plan mode"`, 1000);
                     const label = await h.ev(BOX_MODE);
                     const keys = await waitProbe(ctx, from, [SHIFT_TAB, SHIFT_TAB]);
+                    // a screen that does not reach plan toasts once the control's move wait runs out
+                    const toasted = await wait(
+                        `[...document.querySelectorAll("[data-notification-toast]")].some((t) => (t.textContent ?? "").includes("Permission mode not changed"))`,
+                        MODE_MOVE_WAIT_MS
+                    );
                     await h.shot(SHOT(16, "permission-mode"));
                     const shiftTabs = keys.lines.filter((l) => l === SHIFT_TAB).length;
-                    return [menu.picked && relabeled && keys.ok && shiftTabs === 2, { menu, relabeled, label, keys: keys.lines }];
+                    return [menu.picked && relabeled && keys.ok && shiftTabs === 2 && !toasted, { menu, relabeled, label, keys: keys.lines, toasted }];
                 });
 
                 await step("rendered: esc — Esc in P's idle box returns the keyboard to the transcript and types nothing; in P's working box it types ESC into the pty and stays in the box", async () => {
