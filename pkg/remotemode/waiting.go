@@ -11,7 +11,7 @@ import (
 )
 
 // WaitingList is what the cockpit's attention list says waits on the owner: what the phone answers, and what it only
-// shows. An agent's permission prompt is not in it.
+// shows. An agent's permission prompt, or another prompt in its terminal, is not in it.
 type WaitingList struct {
 	Questions   []WaitingQuestion
 	Initiatives []WaitingInitiative
@@ -66,10 +66,14 @@ type WaitingAsker struct {
 }
 
 // BuildWaiting joins the attention list with the pending asks. A question whose ask is no longer pending is dropped: the
-// phone could not answer it.
+// phone could not answer it. So are an agent's own prompts, which the phone draws from its roster, and what a run's lead
+// has, which the owner is not asked about.
 func BuildWaiting(items []wshrpc.AttentionItem, asks map[string]agentask.PendingAsk, asker func(oref string) WaitingAsker, initiativeProject func(oid string) string) WaitingList {
 	var list WaitingList
 	for _, it := range items {
+		if it.LeadHas || jarvis.IsAgentAttention(it.Kind) {
+			continue
+		}
 		switch it.Kind {
 		case jarvis.AttentionAsk, jarvis.AttentionEscalation:
 			if p, ok := asks[it.AskORef]; ok {

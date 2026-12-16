@@ -549,6 +549,24 @@ func TestHeldLandSaysWhy(t *testing.T) {
 	}
 }
 
+func TestAHeldLandSaysWhetherOnlyTheCheckoutHoldsIt(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		land waveobj.RunLand
+		want bool
+	}{
+		{"dirty checkout", waveobj.RunLand{Dirty: true}, true},
+		{"busy checkout", waveobj.RunLand{Busy: true}, true},
+		{"anything else", waveobj.RunLand{Reason: "the merge conflicts with main"}, false},
+	} {
+		c.land.State = "held"
+		items := BuildAttention(attentionFor(nil, finishedRun("r1", nil, &c.land)))
+		if len(items) != 1 || items[0].Checkout != c.want {
+			t.Errorf("%s: items = %+v, want checkout %v", c.name, items, c.want)
+		}
+	}
+}
+
 func TestGoalHeadline(t *testing.T) {
 	long := strings.Repeat("é", 100)
 	cases := []struct{ goal, want string }{
@@ -580,6 +598,13 @@ func TestBuildAttentionShortensEveryGoalSource(t *testing.T) {
 	for _, it := range items {
 		if it.Source != want {
 			t.Errorf("%s source = %q, want %q", it.Kind, it.Source, want)
+		}
+	}
+	// a run is named by its plan's title once it has one
+	held.Title, unverified.Title = "Attention rows", "Attention rows"
+	for _, it := range BuildAttention(attentionFor(nil, held, unverified)) {
+		if it.Source != "Attention rows" {
+			t.Errorf("%s source = %q, want the title", it.Kind, it.Source)
 		}
 	}
 }

@@ -32,7 +32,12 @@ const (
 	chunkStatusDone     = "done"
 	chunkStatusActive   = "active"
 	chunkStatusDeferred = "deferred"
+	chunkStatusBlocked  = "blocked"
+	effortStatusDone    = "done"
+	effortStatusArchive = "archived"
 	eventChunkAdded     = "chunk-added"
+	// blockedNoteHead starts the trail note setChunkStatus writes on a chunk it blocks: "marked blocked · <what it needs>"
+	blockedNoteHead = "marked " + chunkStatusBlocked
 	// mirrors orchestrate.LandState_Held
 	landStateHeld = "held"
 )
@@ -50,7 +55,7 @@ type InitiativeGit struct {
 	SyncedTs int64
 }
 
-// AttentionInitiative is an initiative in the autonomous mode with the git facts its review card needs.
+// AttentionInitiative is an initiative that may wait on the human, with the git facts an autonomous one's review card needs.
 type AttentionInitiative struct {
 	Effort *waveobj.Effort
 	Git    InitiativeGit
@@ -110,6 +115,55 @@ func initiativeItem(ini AttentionInitiative, nowMs int64) (wshrpc.AttentionItem,
 	}
 	item.Key = item.Kind + ":" + e.OID
 	return item, true
+}
+
+// listedBlockedChunks is e's blocked chunks while Hub lists e.
+func listedBlockedChunks(e *waveobj.Effort) []waveobj.EffortChunk {
+	if e == nil || e.Status == effortStatusDone || e.Status == effortStatusArchive {
+		return nil
+	}
+	var out []waveobj.EffortChunk
+	for _, c := range e.Chunks {
+		if c.Status == chunkStatusBlocked {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func blockedChunkItems(initiatives []AttentionInitiative) []wshrpc.AttentionItem {
+	var out []wshrpc.AttentionItem
+	for _, ini := range initiatives {
+		for _, c := range listedBlockedChunks(ini.Effort) {
+			since, needs := blockedSince(c)
+			out = append(out, wshrpc.AttentionItem{
+				Kind:         AttentionChunkBlocked,
+				Key:          fmt.Sprintf("chunk:effort:%s:%s", ini.Effort.OID, c.Label),
+				Source:       ini.Effort.Title,
+				Text:         c.Label,
+				Action:       "Open",
+				WaitingSince: since,
+				EffortOID:    ini.Effort.OID,
+				ChunkLabel:   c.Label,
+				Why:          needs,
+			})
+		}
+	}
+	return out
+}
+
+// blockedSince is when a chunk was last marked blocked and what it needs, read off its trail. One blocked before the
+// trail recorded statuses has no mark: it has waited at least since its last change, and says no need.
+func blockedSince(c waveobj.EffortChunk) (since int64, needs string) {
+	since = c.UpdatedTs
+	marked := int64(-1)
+	for _, n := range c.Notes {
+		if rest, ok := strings.CutPrefix(n.Text, blockedNoteHead); ok && n.Ts >= marked {
+			marked, since = n.Ts, n.Ts
+			needs = rowLine(firstLine(strings.TrimPrefix(rest, " · ")))
+		}
+	}
+	return since, needs
 }
 
 // mirrored in the frontend's autonomymodel.ts (NOT_MET), which the report and the band count by

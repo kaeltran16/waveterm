@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Pure: assemble the cockpit-wide "needs you" list — stopped runs, blocked dags, held lands and autonomous initiatives' gates, Gatekeeper escalations,
-// blocked workers, unverified runs and orphaned agent workers, in that order, oldest first within each kind. This is the single
+// blocked workers and agents at a prompt, unverified runs, orphaned agent workers and blocked chunks, in that order, oldest first within each kind. This is the single
 // definition; the frontend derivations it replaces (railneeds.ts / channelneeds.ts) were deleted, because a
 // snapshot of every channel's runs is not live and could never see an item outside the active channel.
 
@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -100,7 +101,8 @@ type AttentionChannel struct {
 }
 
 // AttentionInput is everything BuildAttention needs, already fetched. The three ask maps are all keyed
-// by the ask's BLOCK oref (the pending-ask registry's key), and are produced by GatherAttention:
+// by the asking agent's BLOCK oref (the pending-ask registry's key), hold each waiting agent's block too,
+// and are produced by GatherAttention:
 //   - AskChannel:    block oref -> owning channel oid ("" or missing = a standalone agent)
 //   - AskWorker:     block oref -> worker display name
 //   - AskWorkerORef: block oref -> the worker's TAB oref, used to find its owning run phase
@@ -110,10 +112,11 @@ type AttentionInput struct {
 	AskChannel    map[string]string
 	AskWorker     map[string]string
 	AskWorkerORef map[string]string
+	Agents        []AttentionAgent              // agents at a prompt with no ask
 	Dags          []*waveobj.TaskGroup          // engine-owned task DAGs (awaiting-review/blocked surface items)
-	DagEvents     map[string][]waveobj.RunEvent // dag id -> its run's forwards and restarts, for a blocked dag with a failed landing
+	DagEvents     map[string][]waveobj.RunEvent // dag id -> its run's forwards and restarts, for a blocked dag with a failed task
 	OrphanTabs    []*waveobj.Tab                // worker tabs carrying the orphan mark
-	Initiatives   []AttentionInitiative         // initiatives in the autonomous mode, for their gate cards
+	Initiatives   []AttentionInitiative         // autonomous initiatives, for their gate cards, and ones with a blocked chunk
 	NowMs         int64                         // the clock the cards' ages read; 0 = the wall clock
 }
 
@@ -208,21 +211,21 @@ func runSource(run *waveobj.Run) string {
 	return goalHeadline(run.Goal)
 }
 
-// blockedTask is the task a blocked group is stopped on, and whether retrying it is the action: a failed
-// review is judged, and a merge git refused or a failed Verify is resolved by hand, so only a failed task
-// is retryable.
-func blockedTask(g *waveobj.TaskGroup) (string, bool) {
-	for _, t := range g.Tasks {
+// blockedTask is the task of tasks a blocked group is stopped on, and whether retrying it is the action: a
+// failed review is judged, and a merge git refused or a failed Verify is resolved by hand, so only a failed
+// task is retryable.
+func blockedTask(tasks []waveobj.TaskNode) (string, bool) {
+	for _, t := range tasks {
 		if t.State == taskStateReviewFailed {
 			return t.ID, false
 		}
 	}
-	for _, t := range g.Tasks {
+	for _, t := range tasks {
 		if t.State == taskStateBlockedMerge || t.State == taskStateVerifyFailed {
 			return t.ID, false
 		}
 	}
-	for _, t := range g.Tasks {
+	for _, t := range tasks {
 		if t.State == "failed" {
 			return t.ID, true
 		}
@@ -239,30 +242,25 @@ func fixTree(owner *waveobj.Run) string {
 	return "the project checkout"
 }
 
-// failedLanding is the task a blocked dag is stopped on when its merge was refused or conflicted, or its Verify
-// failed. nil when anything else holds the dag.
-func failedLanding(g *waveobj.TaskGroup) *waveobj.TaskNode {
-	if g.Status != "blocked" {
-		return nil
+// forwardable reports a task in a state whose failure `dag forward` hands to the human.
+func forwardable(t waveobj.TaskNode) bool {
+	switch t.State {
+	case taskStateFailed, taskStateStalled, taskStateBlockedMerge, taskStateVerifyFailed, taskStateReviewFailed:
+		return true
 	}
-	id, _ := blockedTask(g)
-	i := slices.IndexFunc(g.Tasks, func(t waveobj.TaskNode) bool {
-		return t.ID == id && (t.State == taskStateBlockedMerge || t.State == taskStateVerifyFailed)
-	})
-	if i < 0 {
-		return nil
-	}
-	return &g.Tasks[i]
+	return false
 }
 
-// leadHasLanding reports a blocked dag whose cause is a failed landing its lead was woken for, with the lead not
-// down and the failure not handed to the human. events are the dag's run's, as AttentionInput.DagEvents has them.
-func leadHasLanding(g *waveobj.TaskGroup, owner *waveobj.Run, events []waveobj.RunEvent) bool {
-	if owner == nil || owner.LeadDown != nil {
-		return false
+// forwardedTasks is g's tasks whose open failure the lead handed to the human. events are the dag's run's, as
+// AttentionInput.DagEvents has them.
+func forwardedTasks(g *waveobj.TaskGroup, events []waveobj.RunEvent) []waveobj.TaskNode {
+	var out []waveobj.TaskNode
+	for i := range g.Tasks {
+		if ForwardedFailureTs(&g.Tasks[i], events) > 0 {
+			out = append(out, g.Tasks[i])
+		}
 	}
-	task := failedLanding(g)
-	return task != nil && ForwardedFailureTs(task, events) == 0
+	return out
 }
 
 // forwardedFailureRestarts are the rows that start a new attempt at a task or record a new failure of it: a
@@ -283,9 +281,7 @@ var forwardedFailureKinds = append([]string{waveobj.RunEventKindTaskForwarded}, 
 // with no askid (a forwarded question is the ask's, not the failure's), when it is newer than every row that
 // restarts or fails t again and t is still in a state a forward hands over. 0 while the lead holds the failure.
 func ForwardedFailureTs(t *waveobj.TaskNode, retained []waveobj.RunEvent) int64 {
-	switch t.State {
-	case taskStateFailed, taskStateStalled, taskStateBlockedMerge, taskStateVerifyFailed, taskStateReviewFailed:
-	default:
+	if !forwardable(*t) {
 		return 0
 	}
 	var forwardTs, restartTs int64
@@ -317,8 +313,9 @@ func ForwardedFailureTs(t *waveobj.TaskNode, retained []waveobj.RunEvent) int64 
 // human's actions: a failed review, a merge, a failed Verify, then failed tasks. At the failure limit the
 // count wins over a failed task, because it explains why dispatch stopped. Anything else names each task
 // that is not finished or waiting, since the count read "0 consecutive failures" for a state it did not
-// cover. leadHas is leadHasLanding's answer: a landing its lead is on gets no hand commands.
-func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (text, why string) {
+// cover. tasks are the ones it may name: all of g's, or the forwarded ones when the lead handed some over.
+// leadHas says the lead is on it: it was woken for each of these, so the text gives no hand commands.
+func dagBlockedReason(g *waveobj.TaskGroup, tasks []waveobj.TaskNode, owner *waveobj.Run, leadHas bool) (text, why string) {
 	done := fmt.Sprintf("%d of %d tasks done.", doneTasks(g), len(g.Tasks))
 	name := func(t waveobj.TaskNode) string {
 		if t.Label != "" {
@@ -326,7 +323,7 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (t
 		}
 		return t.ID
 	}
-	for _, t := range g.Tasks {
+	for _, t := range tasks {
 		if t.State != taskStateReviewFailed {
 			continue
 		}
@@ -334,9 +331,12 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (t
 		if note := firstLine(t.ReviewNote); note != "" {
 			text += ": " + note
 		}
+		if leadHas {
+			return text, done + " The lead was woken for it and judges it."
+		}
 		return text, fmt.Sprintf("%s The lead was woken to judge it: approve it as it is with `wsh jarvis dag approve %s`, send it back with `wsh jarvis dag sendback %s \"<guidance>\"`, or retry or skip it.", done, t.ID, t.ID)
 	}
-	for _, t := range g.Tasks {
+	for _, t := range tasks {
 		if t.State != taskStateBlockedMerge {
 			continue
 		}
@@ -353,7 +353,7 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (t
 		}
 		return text, fmt.Sprintf("%s Resolve the conflict in %s, `git add` it without committing, then run `wsh jarvis dag merge %s --continue`, which commits the squash.", done, fixTree(owner), t.ID)
 	}
-	for _, t := range g.Tasks {
+	for _, t := range tasks {
 		if t.State != taskStateVerifyFailed {
 			continue
 		}
@@ -365,18 +365,27 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (t
 	}
 	// mirrors orchestrate.FinalState_Failed; the lead gets the whole detail in its wake
 	if g.Final != nil && g.Final.State == "failed" && g.Final.Killed {
-		return "A step of the final stage was killed before it finished: " + strings.TrimSuffix(firstLine(g.Final.Detail), ":"),
-			fmt.Sprintf("%s It judged nothing, so no fix round follows: rerun the stage with `wsh runs rerun-final %s` once whatever killed it is gone.", done, g.RunID)
+		text = "A step of the final stage was killed before it finished: " + strings.TrimSuffix(firstLine(g.Final.Detail), ":")
+		if leadHas {
+			return text, done + " It judged nothing, so no fix round follows. The lead was woken for it and asks you when to run the stage again."
+		}
+		return text, fmt.Sprintf("%s It judged nothing, so no fix round follows: rerun the stage with `wsh runs rerun-final %s` once whatever killed it is gone.", done, g.RunID)
 	}
 	if g.Final != nil && g.Final.State == "failed" {
-		return "The final stage failed on the merged result: " + strings.TrimSuffix(firstLine(g.Final.Detail), ":"),
-			done + " The lead fixes it in a fix round (`wsh jarvis dag submit --round`); after the last round the call is yours."
+		text = "The final stage failed on the merged result: " + strings.TrimSuffix(firstLine(g.Final.Detail), ":")
+		if leadHas {
+			return text, done + " The lead was woken for it and fixes it in a fix round, or asks you when no round is left."
+		}
+		return text, done + " The lead fixes it in a fix round (`wsh jarvis dag submit --round`); after the last round the call is yours."
 	}
 	if g.Failures >= maxConsecutiveFailures {
+		if leadHas {
+			return fmt.Sprintf("%d consecutive failures.", g.Failures), done + " The lead was woken for each and decides what to retry or skip."
+		}
 		return fmt.Sprintf("%d consecutive failures — decide retry/skip.", g.Failures),
 			done + " The group stays stopped until you retry or skip."
 	}
-	for _, t := range g.Tasks {
+	for _, t := range tasks {
 		if t.State != "failed" {
 			continue
 		}
@@ -386,10 +395,13 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (t
 		} else if t.LastFailureKind != "" {
 			text += ": " + t.LastFailureKind
 		}
+		if leadHas {
+			return text, done + " The lead was woken for it and decides whether to retry, skip or escalate it."
+		}
 		return text, fmt.Sprintf("%s Retry it with `wsh jarvis dag retry %s`, skip it, or escalate it to another model.", done, t.ID)
 	}
 	var held []string
-	for _, t := range g.Tasks {
+	for _, t := range tasks {
 		if t.State != taskStateDone && t.State != taskStateSkipped && t.State != taskStatePending {
 			held = append(held, fmt.Sprintf("%s is %s", name(t), t.State))
 		}
@@ -397,6 +409,9 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (t
 	text = "The group is blocked."
 	if len(held) > 0 {
 		text = "The group is blocked: " + strings.Join(held, ", ")
+	}
+	if leadHas {
+		return text, done + " The lead has it."
 	}
 	return text, done + " `wsh jarvis dag status` lists each task's actions."
 }
@@ -498,9 +513,15 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 		// mirrors orchestrate.DagStatus_Blocked (see AttentionDagBlocked)
 		if g.Status == "blocked" {
 			blockedEffort, blockedChunk := attribution(owner)
-			leadHas := leadHasLanding(g, owner, in.DagEvents[g.ID])
-			text, why := dagBlockedReason(g, owner, leadHas)
-			taskID, retry := blockedTask(g)
+			// every way a dag blocks wakes its lead, which has it until it stops or hands a failure over. A task it
+			// handed over is the human's to decide, so the item names that one and not another the lead keeps.
+			tasks := forwardedTasks(g, in.DagEvents[g.ID])
+			leadHas := owner != nil && owner.LeadDown == nil && len(tasks) == 0
+			if len(tasks) == 0 {
+				tasks = g.Tasks
+			}
+			text, why := dagBlockedReason(g, tasks, owner, leadHas)
+			taskID, retry := blockedTask(tasks)
 			holds = append(holds, wshrpc.AttentionItem{
 				Kind:         AttentionDagBlocked,
 				Key:          "dag-blocked:" + g.ID,
@@ -526,33 +547,20 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 		if escalated[oref] || p.Owner == agentask.AskOwner_Lead {
 			continue
 		}
-		chOID := in.AskChannel[oref]
-		ch := byOID[chOID]
-		name := in.AskWorker[oref]
-		fallback := "worker"
-		why := ""
+		from := askerOf(in, byOID, oref)
 		// a channel-less ask is a standalone agent: its tab is how the Brief reaches it
 		tabORef := ""
-		if ch.OID == "" && strings.HasPrefix(in.AskWorkerORef[oref], "tab:") {
-			tabORef = in.AskWorkerORef[oref]
-			fallback = "agent"
-			why = "The agent is paused until you answer."
+		if from.ch.OID == "" {
+			tabORef = from.tabORef
 		}
-		if name == "" {
-			name = fallback
-		}
-		askRun := runForWorker(ch.Runs, in.AskWorkerORef[oref])
-		if why == "" {
-			why = fmt.Sprintf("%s is paused until you answer.", askerName(askRun, "Its ", name))
-		}
-		askEffort, askChunk := attribution(askRun)
+		askEffort, askChunk := attribution(from.run)
 		asks = append(asks, wshrpc.AttentionItem{
 			Kind:         AttentionAsk,
 			Key:          "ask:" + oref,
-			ChannelId:    ch.OID,
-			ChannelName:  ch.Name,
-			RunId:        runID(askRun),
-			Source:       name,
+			ChannelId:    from.ch.OID,
+			ChannelName:  from.ch.Name,
+			RunId:        runID(from.run),
+			Source:       from.source,
 			Text:         askText(p.Questions),
 			Action:       "Answer",
 			AskORef:      oref,
@@ -560,8 +568,12 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 			ORef:         tabORef,
 			EffortOID:    askEffort,
 			ChunkLabel:   askChunk,
-			Why:          why,
+			Why:          from.paused,
 		})
+	}
+	// a prompt stops one agent, as its question does
+	for _, a := range in.Agents {
+		asks = append(asks, agentItem(a, askerOf(in, byOID, a.BlockORef)))
 	}
 
 	// an initiative's gate stops everything new in it, so it ranks with the holds, oldest first among them
@@ -572,9 +584,11 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 		orphans = append(orphans, orphanItem(tab))
 	}
 
+	chunks := blockedChunkItems(in.Initiatives)
+
 	// Kind is the priority claim — a hold blocks a whole run, an ask blocks one worker. Age only
 	// breaks ties inside a kind. Key is the final tiebreak so map iteration cannot reorder equal items.
-	for _, group := range [][]wshrpc.AttentionItem{holds, escalations, asks, unverified, orphans} {
+	for _, group := range [][]wshrpc.AttentionItem{holds, escalations, asks, unverified, orphans, chunks} {
 		g := group
 		sort.SliceStable(g, func(i, j int) bool {
 			if g[i].WaitingSince != g[j].WaitingSince {
@@ -585,14 +599,45 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 	}
 	leadBeforeItsDag(holds)
 
-	out := make([]wshrpc.AttentionItem, 0, len(holds)+len(escalations)+len(asks)+len(unverified)+len(orphans))
+	out := make([]wshrpc.AttentionItem, 0, len(holds)+len(escalations)+len(asks)+len(unverified)+len(orphans)+len(chunks))
 	out = append(out, holds...)
 	out = append(out, escalations...)
 	out = append(out, asks...)
 	// an unverified outcome holds nothing at all: the run is done
 	out = append(out, unverified...)
 	out = append(out, orphans...)
+	out = append(out, chunks...)
 	return out
+}
+
+// attentionAsker is the agent behind an ask or a prompt: where it belongs, its tab, and the line saying it is paused.
+type attentionAsker struct {
+	ch      AttentionChannel
+	run     *waveobj.Run
+	source  string
+	tabORef string // "" when its tab is not known
+	paused  string
+}
+
+func askerOf(in AttentionInput, byOID map[string]AttentionChannel, blockORef string) attentionAsker {
+	workerORef := in.AskWorkerORef[blockORef]
+	a := attentionAsker{ch: byOID[in.AskChannel[blockORef]], source: in.AskWorker[blockORef]}
+	if strings.HasPrefix(workerORef, "tab:") {
+		a.tabORef = workerORef
+	}
+	standalone := a.ch.OID == "" && a.tabORef != ""
+	if a.source == "" && standalone {
+		a.source = "agent"
+	} else if a.source == "" {
+		a.source = "worker"
+	}
+	a.run = runForWorker(a.ch.Runs, workerORef)
+	if standalone {
+		a.paused = "The agent is paused until you answer."
+	} else {
+		a.paused = fmt.Sprintf("%s is paused until you answer.", askerName(a.run, "Its ", a.source))
+	}
+	return a
 }
 
 // leadBeforeItsDag moves each stopped run's item up to its own blocked dag's, when the dag blocked first: bringing
@@ -741,7 +786,8 @@ func landHeldItem(ch AttentionChannel, run *waveobj.Run) (wshrpc.AttentionItem, 
 		ChannelId:    ch.OID,
 		ChannelName:  ch.Name,
 		RunId:        run.ID,
-		Source:       goalHeadline(run.Goal),
+		Checkout:     run.Land.Dirty || run.Land.Busy,
+		Source:       runSource(run),
 		Text:         "The run's branch was not merged back: " + run.Land.Reason,
 		Reason:       run.Land.Reason,
 		Action:       "Review",
@@ -776,7 +822,7 @@ func unverifiedItem(ch AttentionChannel, run *waveobj.Run) (wshrpc.AttentionItem
 		ChannelId:    ch.OID,
 		ChannelName:  ch.Name,
 		RunId:        run.ID,
-		Source:       goalHeadline(run.Goal),
+		Source:       runSource(run),
 		Text:         fmt.Sprintf("Finished, but %d %s not verified.", len(reasons), pluralThings(len(reasons))),
 		Action:       "Acknowledge",
 		WaitingSince: run.CompletedTs,
@@ -952,7 +998,19 @@ func GatherAttentionFromLedger(ctx context.Context, chans []*waveobj.Channel, ru
 			OID: ch.OID, Name: ch.Name, Runs: runsByChannel[ch.OID], Messages: msgs,
 		})
 	}
-	for blockORef := range in.PendingAsks {
+	tabs, err := wstore.GetAllTabsShared(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing tabs: %w", err)
+	}
+	in.Agents, err = waitingAgents(ctx, tabs, pendingAsks)
+	if err != nil {
+		return nil, err
+	}
+	asking := slices.Collect(maps.Keys(in.PendingAsks))
+	for _, a := range in.Agents {
+		asking = append(asking, a.BlockORef)
+	}
+	for _, blockORef := range asking {
 		workerORef := ChannelOwnerORef(ctx, blockORef)
 		in.AskWorkerORef[blockORef] = workerORef
 		owner, _, source := ResolveAskOwner(ctx, workerORef)
@@ -977,7 +1035,7 @@ func GatherAttentionFromLedger(ctx context.Context, chans []*waveobj.Channel, ru
 				continue
 			}
 			in.Dags = append(in.Dags, g)
-			if failedLanding(g) == nil {
+			if g.Status != "blocked" || !slices.ContainsFunc(g.Tasks, forwardable) {
 				continue
 			}
 			evs, err := wstore.QueryRunEventsByKind(ctx, g.ChannelId, g.RunID, forwardedFailureKinds, 0)
@@ -988,10 +1046,6 @@ func GatherAttentionFromLedger(ctx context.Context, chans []*waveobj.Channel, ru
 			}
 			in.DagEvents[g.ID] = evs
 		}
-	}
-	tabs, err := wstore.DBGetAllObjsByType[*waveobj.Tab](ctx, waveobj.OType_Tab)
-	if err != nil {
-		return nil, fmt.Errorf("listing tabs for orphaned workers: %w", err)
 	}
 	for _, tab := range tabs {
 		if tab.Meta.HasKey(MetaWorkerOrphaned) {
@@ -1006,7 +1060,7 @@ func GatherAttentionFromLedger(ctx context.Context, chans []*waveobj.Channel, ru
 }
 
 // gatherInitiatives is every initiative in the autonomous mode, with the branch's git facts for the ones whose
-// review card needs them.
+// review card needs them, and every other one with a blocked chunk to list.
 func gatherInitiatives(ctx context.Context) ([]AttentionInitiative, error) {
 	efforts, err := effortstore.GetAll(ctx)
 	if err != nil {
@@ -1017,11 +1071,11 @@ func gatherInitiatives(ctx context.Context) ([]AttentionInitiative, error) {
 	var out []AttentionInitiative
 	for _, e := range efforts {
 		a := e.Autonomy
-		if a == nil {
+		if a == nil && len(listedBlockedChunks(e)) == 0 {
 			continue
 		}
 		ini := AttentionInitiative{Effort: e}
-		if a.State == waveobj.EffortAuto_Review && (a.Merge == nil || a.Merge.State != landStateHeld) && a.Worktree != "" && a.Branch != "" {
+		if a != nil && a.State == waveobj.EffortAuto_Review && (a.Merge == nil || a.Merge.State != landStateHeld) && a.Worktree != "" && a.Branch != "" {
 			ini.Git = initiativeGitFacts(gitCtx, a)
 		}
 		out = append(out, ini)

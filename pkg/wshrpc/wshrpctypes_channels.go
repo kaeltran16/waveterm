@@ -119,8 +119,8 @@ type AttentionItem struct {
 	TaskId string `json:"taskid,omitempty"`
 	Retry  bool   `json:"retry,omitempty"`
 	// ORef addresses the object an item is about when it is not reachable through a channel. The server sets
-	// one on a workflow-scan item (workflowscan:<runid>) and on a channel-less ask from an agent tab
-	// (tab:<id>); the frontend's own brainstorm item carries one too, and the popup target reads it.
+	// one on a workflow-scan item (workflowscan:<runid>), on a channel-less ask from an agent tab and on every
+	// agent-* item (tab:<id>); the frontend's own brainstorm item carries one too, and the popup target reads it.
 	ORef string `json:"oref,omitempty"`
 	// AskORef is the block whose pending ask this item is: set on ask and escalation items only.
 	AskORef string `json:"askoref,omitempty"`

@@ -13,7 +13,8 @@ description: Use when you need to start an Arc run (quick, or orchestrator from 
 - `wsh runs show <run-id>` shows status, route, commits, the task digest and the sealed report.
 - `wsh runs answer <run-id> '<answers-json>'` answers the run's own pending question (a lead's AskUserQuestion), which `wsh runs show` prints with numbered options.
 - `wsh runs cancel <run-id>` cancels a run.
-- `wsh runs attention` lists everything waiting on the user, across every project.
+- `wsh runs attention` lists everything waiting on the user, across every project. A row marked `(lead has it)` is a
+  blocked run its own lead is on, not the user.
 
 Message a live agent (claude or pi) with `wsh agents`:
 

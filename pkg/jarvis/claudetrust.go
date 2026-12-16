@@ -237,22 +237,16 @@ func newClaudeProjectEntry() map[string]json.RawMessage {
 // other projects — survive untouched. Empty input yields a minimal valid config; malformed input is
 // an error, never a clobber.
 func applyClaudeTrust(cfg []byte, target claudeTrustTarget) ([]byte, bool, error) {
-	root := map[string]json.RawMessage{}
-	if err := unmarshalObject(cfg, &root); err != nil {
-		return nil, false, fmt.Errorf("parsing claude config: %w", err)
+	root, projects, err := parseClaudeConfig(cfg)
+	if err != nil {
+		return nil, false, err
 	}
-	projects := map[string]json.RawMessage{}
-	if err := unmarshalObject(root[claudeProjectsKey], &projects); err != nil {
-		return nil, false, fmt.Errorf("parsing claude config projects: %w", err)
+	trusted, err := targetIsTrusted(projects, target)
+	if err != nil {
+		return nil, false, err
 	}
-	for _, path := range append([]string{target.Key}, target.Ancestors...) {
-		trusted, err := entryIsTrusted(projects, path)
-		if err != nil {
-			return nil, false, err
-		}
-		if trusted {
-			return cfg, false, nil
-		}
+	if trusted {
+		return cfg, false, nil
 	}
 	entry := newClaudeProjectEntry()
 	if raw, ok := projects[target.Key]; ok {
@@ -281,6 +275,44 @@ func applyClaudeTrust(cfg []byte, target claudeTrustTarget) ([]byte, bool, error
 		return nil, false, err
 	}
 	return out, true, nil
+}
+
+// parseClaudeConfig is a config document and its projects, every entry left as raw JSON.
+func parseClaudeConfig(cfg []byte) (root, projects map[string]json.RawMessage, err error) {
+	root, projects = map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if err := unmarshalObject(cfg, &root); err != nil {
+		return nil, nil, fmt.Errorf("parsing claude config: %w", err)
+	}
+	if err := unmarshalObject(root[claudeProjectsKey], &projects); err != nil {
+		return nil, nil, fmt.Errorf("parsing claude config projects: %w", err)
+	}
+	return root, projects, nil
+}
+
+// readClaudeProjects is the config's projects as they are now. A config that does not exist is an error too: it says
+// nothing of what Claude trusts.
+func readClaudeProjects() (map[string]json.RawMessage, error) {
+	path, err := claudeConfigPath()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading claude config: %w", err)
+	}
+	_, projects, err := parseClaudeConfig(cfg)
+	return projects, err
+}
+
+// targetIsTrusted reports whether the target's own entry or an ancestor's confers trust.
+func targetIsTrusted(projects map[string]json.RawMessage, target claudeTrustTarget) (bool, error) {
+	for _, path := range append([]string{target.Key}, target.Ancestors...) {
+		trusted, err := entryIsTrusted(projects, path)
+		if err != nil || trusted {
+			return trusted, err
+		}
+	}
+	return false, nil
 }
 
 func entryIsTrusted(projects map[string]json.RawMessage, path string) (bool, error) {
