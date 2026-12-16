@@ -699,7 +699,26 @@ export const autoPlan = {
             detail: JSON.stringify({ before, landed, focus, sentReopen }),
         });
         await h.goto("jarvis");
+
+        // 19. stopped with the conductor's tab closed, no run live and no line owed: nothing opens a conductor, so the
+        // band says none writes the report, beside the two ways on
+        await seedPlans(h, true);
+        await seedAutonomyRuns(h, { closed: { status: "done", land: { state: "landed" }, completedts: Date.now() } });
+        await patchAutonomy(h, fx.closedOid, { state: "stopped", stoppedts: Date.now() });
+        await moreInitiatives("more");
+        const unreported = await openPlan(h, fx.closed);
+        await h.shot("cdp-shots/auto-plan-19-stopped-closed.png");
         await moreInitiatives("less");
+        steps.push({
+            step: "19. a stopped initiative whose conductor's tab is closed, with nothing due to open one, says no conductor is open to write the report, with Reopen and Continue",
+            ok:
+                unreported?.state === "stopped" &&
+                unreported.text === "Stopped. No conductor is open to write its final report." &&
+                unreported.reopen &&
+                !unreported.go &&
+                same(unreported.controls, ["continue"]),
+            detail: JSON.stringify(unreported),
+        });
         return steps;
     },
     async teardown(h) {

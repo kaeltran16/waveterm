@@ -57,18 +57,23 @@ export const canContinue = (a: EffortAutonomy): boolean =>
 // an auto initiative whose idle conductor's tab was closed: Arc opens a new one for the next event
 const waiting = (a: EffortAutonomy) => a.state === "auto" && conductorClosed(a);
 
+// a stopped initiative whose closed conductor nothing replaces: Arc opens one only for a line owed, Arc's own or the
+// user's (mirrors deliverLocked, pkg/conductor deliver.go)
+const unreported = (a: EffortAutonomy) => conductorClosed(a) && !a.pending?.length && !a.personheld?.length;
+
 const RESOURCE_NAMES: Record<string, string> = { cpu: "CPU" };
+const resourceName = (w: EffortGateWait) => RESOURCE_NAMES[w.resource] ?? w.resource;
+const roomText = (resource: string) => `waiting for ${resource}`;
 
 // what an auto initiative waits for at the CPU and memory gate, null when nothing it asked to start was refused; a
 // record outside auto keeps its wait, which shows once it is back
 export function gateResource(a: EffortAutonomy | undefined): string | null {
-    const resource = a?.state === "auto" ? a.gatewait?.resource : undefined;
-    return resource ? (RESOURCE_NAMES[resource] ?? resource) : null;
+    return a?.state === "auto" && a.gatewait?.resource ? resourceName(a.gatewait) : null;
 }
 
 export function gateWaitText(a: EffortAutonomy | undefined): string | null {
     const resource = gateResource(a);
-    return resource != null ? `waiting for ${resource}` : null;
+    return resource != null ? roomText(resource) : null;
 }
 
 // a filed clause whose reading starts so is not met (mirrors readingNotMet, pkg/jarvis attentioninitiative.go)
@@ -232,10 +237,14 @@ const finishes = (waits: InitiativeWait[]) =>
 const pausedText = (waits: InitiativeWait[]) =>
     waits.length === 0 ? "Paused by you. Nothing new starts." : `Paused by you. ${finishes(waits)}; ${NOTHING_STARTS}.`;
 
-const stoppedText = (waits: InitiativeWait[]) =>
-    waits.length === 0
-        ? "Stopped. The conductor is writing its final report."
-        : `Stopped. ${finishes(waits)}, then the conductor writes its report.`;
+function stoppedText(a: EffortAutonomy, waits: InitiativeWait[]): string {
+    if (waits.length > 0) {
+        return `Stopped. ${finishes(waits)}, then the conductor writes its report.`;
+    }
+    return unreported(a)
+        ? "Stopped. No conductor is open to write its final report."
+        : "Stopped. The conductor is writing its final report.";
+}
 
 // what the band says and offers in each state; `latest` is the conductor's latest move as the row reads it
 export function autonomyBand(
@@ -262,14 +271,21 @@ export function autonomyBand(
         return [missed, said && capitalize(said)].filter(Boolean).join(". ");
     };
     const gate = gateWaitText(a);
+    // a start the gate refused, in auto or for the conductor that writes a stopped initiative's report
+    const waitsForRoom = (text: string, controls: BandControl[]) => ({
+        tone: "muted" as const,
+        mark: "dot" as const,
+        text: capitalize(text),
+        when: formatAge(i.now - a.gatewait!.ts),
+        controls,
+    });
     const face = ((): Pick<AutonomyBand, "tone" | "mark" | "text" | "when" | "controls"> => {
         switch (a.state) {
             case "kickoff":
                 return { tone: "live", mark: "live", ...latest("Kickoff with you"), controls: [PAUSE] };
             case "auto":
                 if (gate != null) {
-                    const when = formatAge(i.now - a.gatewait!.ts);
-                    return { tone: "muted", mark: "dot", text: capitalize(gate), when, controls: [...stop, PAUSE] };
+                    return waitsForRoom(gate, [...stop, PAUSE]);
                 }
                 if (waiting(a)) {
                     const text = `Waiting, conductor tab closed: ${waitsText(i.waits) || wakeText(i.wake, i.now)}`;
@@ -307,10 +323,13 @@ export function autonomyBand(
                     ],
                 };
             case "stopped":
+                if (a.gatewait != null) {
+                    return waitsForRoom(roomText(resourceName(a.gatewait)), [CONTINUE]);
+                }
                 return {
                     tone: "muted",
                     mark: null,
-                    text: stoppedText(i.waits),
+                    text: stoppedText(a, i.waits),
                     when: "",
                     controls: [CONTINUE],
                 };

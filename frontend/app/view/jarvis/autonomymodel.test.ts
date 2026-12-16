@@ -340,11 +340,31 @@ describe("autonomyBand", () => {
         expect(band.controls.map((c) => c.kind)).toEqual(["stop", "pause"]);
     });
 
-    it.each([
-        [[], "Stopped. The conductor is writing its final report."],
-        [[RUN, WORKER], "Stopped. Run “Fix pager” and 1 more finish, then the conductor writes its report."],
-    ])("says what a stop lets finish before the report", (waits, text) => {
-        expect(autonomyBand({ state: "stopped" }, { ...base, waits }).text).toBe(text);
+    const STOPPED: EffortAutonomy = { state: "stopped", workspace: "ws-1" };
+    const WRITING = "Stopped. The conductor is writing its final report.";
+    const FINISHING = "Stopped. Run “Fix pager” and 1 more finish, then the conductor writes its report.";
+    const HELD_UP: EffortAutonomy = { ...STOPPED, pending: ["initiative: stop"], gatewait: { ...GATE, own: true } };
+
+    it.each<[string, EffortAutonomy, InitiativeWait[], AutonomyBand["mark"], string, string]>([
+        ["its conductor open", { ...STOPPED, conductor: "tab:t1" }, [], null, WRITING, ""],
+        ["its conductor open, with live work", { ...STOPPED, conductor: "tab:t1" }, [RUN, WORKER], null, FINISHING, ""],
+        ["its conductor closed, with live work", STOPPED, [RUN, WORKER], null, FINISHING, ""],
+        ["its conductor closed and owed a line", { ...STOPPED, pending: ["initiative: stop"] }, [], null, WRITING, ""],
+        // the user's own held line opens the next conductor too
+        ["its conductor closed and owed the user's line", { ...STOPPED, personheld: ["go on"] }, [], null, WRITING, ""],
+        ["its next conductor waiting for room", HELD_UP, [], "dot", "Waiting for CPU", "3m"],
+        [
+            "its conductor closed and nothing due",
+            STOPPED,
+            [],
+            null,
+            "Stopped. No conductor is open to write its final report.",
+            "",
+        ],
+    ])("says who writes a stopped initiative's report: %s", (_, a, waits, mark, text, when) => {
+        const band = autonomyBand(a, { ...base, waits });
+        expect([band.tone, band.mark, band.text, band.when]).toEqual(["muted", mark, text, when]);
+        expect(band.controls.map((c) => c.kind)).toEqual(["continue"]);
     });
 
     it("reads the hold on a review whose merge held, and offers Merge again", () => {
