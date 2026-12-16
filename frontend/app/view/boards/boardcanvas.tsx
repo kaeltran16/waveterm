@@ -143,6 +143,7 @@ export default function BoardCanvas({
 }: BoardCanvasProps) {
     const [initial, setInitial] = useState<BoardScene | null>(null);
     const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
     // its file is the board as last read or saved: its arc record, appState and files ride along with Excalidraw's
     // elements
     const savesRef = useRef<BoardSaveState>({ file: null, rev: "", queue: Promise.resolve(), merges: 0 });
@@ -320,12 +321,15 @@ export default function BoardCanvas({
         });
     }
 
-    // turning Edit off leaves nothing selected and no tool armed
+    // turning Edit on moves the keyboard off the switch, since Excalidraw hears its tool keys only with the focus
+    // inside it; turning it off leaves nothing selected and no tool armed
     useEffect(() => {
         const was = editingRef.current;
         editingRef.current = editing;
         if (was && !editing) {
             clearSelectionAndTool();
+        } else if (!was && editing) {
+            rootRef.current?.querySelector<HTMLElement>(".excalidraw-container")?.focus({ preventScroll: true });
         }
     }, [editing]);
 
@@ -497,7 +501,7 @@ export default function BoardCanvas({
     }
     const { fit, viewport } = openingRef.current;
     return (
-        <div className="arc-board absolute inset-0" data-board-canvas={boardId}>
+        <div ref={rootRef} className="arc-board absolute inset-0" data-board-canvas={boardId}>
             <Excalidraw
                 excalidrawAPI={onApi}
                 onChange={onChange}

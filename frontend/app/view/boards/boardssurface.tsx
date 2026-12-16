@@ -604,7 +604,8 @@ function NoBoards({
                     data: { "data-boards-new": "" },
                     hint: (
                         <span data-boards-empty-hint>
-                            or press <Kbd>Ctrl K</Kbd> on an agent, run or initiative and choose Ask a board about this…
+                            or press <Kbd>Ctrl+P</Kbd>, select an agent, run or initiative, press <Kbd>→</Kbd> and
+                            choose Ask a board about this…
                         </span>
                     ),
                 }}

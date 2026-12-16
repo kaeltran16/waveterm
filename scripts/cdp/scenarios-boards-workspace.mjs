@@ -18,10 +18,12 @@ import {
     userText,
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
-import { polishNap, polishReload, polishWaitFor, waitForProjectInConfig } from "./scenarios-shared.mjs";
+import { polishNap, polishReload, polishWaitFor, pressCanvasKey, waitForProjectInConfig } from "./scenarios-shared.mjs";
 
 const NAME = "boards-workspace";
 const PROJECT = "boards-ws-fx";
+// a project with no boards, for the empty state
+const EMPTY_PROJECT = "boards-ws-empty-fx";
 const SHOT = (step, what) => `cdp-shots/${NAME}-${step}-${what}.png`;
 const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
 const PANE_PX = 640;
@@ -58,6 +60,9 @@ const BOARDS_SURFACE = `document.querySelector("[data-boards-surface]")`;
 const SWITCHER = `${BOARDS_SURFACE}?.querySelector("[data-board-switcher]")`;
 const switcherRow = (boardId) => `${BOARDS_SURFACE}?.querySelector('[data-board-switcher-row="${boardId}"]')`;
 const BACK = `${BOARDS_SURFACE}?.querySelector("[data-boards-back]")`;
+const EDIT = `${BOARDS_SURFACE}?.querySelector("[data-board-edit]")`;
+// Excalidraw's toolbar, drawn only while Edit is on
+const tool = (name) => `${BOARDS_SURFACE}?.querySelector('[data-testid="toolbar-${name}"]')`;
 const FORM = `${BOARDS_SURFACE}?.querySelector('[data-board-ask-form="column"]')`;
 // Escape on the window, as the shell's keybindings read it, with nothing focused
 const PRESS_ESCAPE = `(() => {
@@ -677,6 +682,48 @@ export const boardsWorkspace = {
             return { ok, detail: q({ terminal, toasted, surfaceBefore, landed, back, returned, focusId, rendered }) };
         });
 
+        await run(`Edit takes the keyboard: with ${BOARD} on Boards, pressing Edit lets r arm the rectangle and 4 the ellipse with no click on the canvas`, async () => {
+            await page(h, `B.selectBoard(fx.channelId, ${q(ctx.boardId)}); return true;`);
+            await h.goto("boards");
+            const canvas = await polishWaitFor(h, `!!${BOARDS_SURFACE}?.querySelector(".excalidraw")`, WAIT_MS);
+            await settleIn(h, BOARDS_SURFACE);
+            // a real click, which leaves the focus where the user's would
+            const at = await h.ev(`(() => {
+                const r = ${EDIT}?.getBoundingClientRect();
+                return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+            })()`);
+            for (const type of ["mousePressed", "mouseReleased"]) {
+                await h.cdp("Input.dispatchMouseEvent", { type, x: at?.x ?? 0, y: at?.y ?? 0, button: "left", clickCount: 1 });
+            }
+            const editing = await polishWaitFor(h, `!!${tool("rectangle")}`, WAIT_MS);
+            await pressCanvasKey(h, { key: "r", code: "KeyR", keyCode: 82 });
+            const rectangle = await h.ev(`${tool("rectangle")}?.checked ?? false`);
+            await pressCanvasKey(h, { key: "4", code: "Digit4", keyCode: 52 });
+            const ellipse = await h.ev(`${tool("ellipse")}?.checked ?? false`);
+            await h.shot(SHOT("edit", "tool-keys"));
+            await h.ev(`${EDIT}?.click()`);
+            const ok = canvas && editing && rectangle && ellipse;
+            return { ok, detail: q({ canvas, editing, rectangle, ellipse }) };
+        });
+
+        await run("no boards: the empty state names the palette path that asks for a board, Ctrl+P, the row, →, Ask a board about this…, and no Ctrl K", async () => {
+            const cwd = join(ctx.dir, "empty");
+            mkdirSync(cwd, { recursive: true });
+            ctx.emptyProject = EMPTY_PROJECT;
+            const channel = await createProject(h, EMPTY_PROJECT, cwd);
+            await page(h, `globalStore.set(B.boardsChannelAtom, ${q(channel.oid)}); return true;`);
+            await h.goto("boards");
+            const HINT = `${BOARDS_SURFACE}?.querySelector("[data-boards-empty-hint]")`;
+            const empty = await polishWaitFor(h, `!!${HINT}`, WAIT_MS);
+            const hint = await h.ev(text(HINT));
+            await h.shot(SHOT("empty", "hint"));
+            const ok =
+                empty &&
+                !hint.includes("Ctrl K") &&
+                ["Ctrl+P", "→", "Ask a board about this…"].every((part) => hint.includes(part));
+            return { ok, detail: q({ empty, hint }) };
+        });
+
         return steps;
     },
     async teardown(h, ctx) {
@@ -720,7 +767,9 @@ export const boardsWorkspace = {
         for (const dir of ctx.boardDirs ?? []) {
             await step("remove a board", () => rmSync(dir, { recursive: true, force: true }));
         }
-        if (ctx.project) await step("delete the project", () => h.rpc("deleteproject", { name: ctx.project }));
+        for (const name of [ctx.project, ctx.emptyProject].filter(Boolean)) {
+            await step("delete a project", () => h.rpc("deleteproject", { name }));
+        }
         await step("remove the temp dir", () => rmSync(ctx.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
         await step("go home", () => h.goto("cockpit"));
     },

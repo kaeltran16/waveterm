@@ -55,6 +55,7 @@ import { workingTurn, type WorkingStep, type WorkingTurn } from "./brainstormwor
 import { boardLabel } from "./canvasmodel";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { VERB } from "./narrationtimeline";
+import { HOST_SURFACE } from "./renderedmode";
 
 export const WORKING_TITLE = "The agent is writing; this opens when it asks again";
 const CHECK_LOCK_TITLE = "Locked while the builder check runs; this opens when the agent has taken in its questions";
@@ -741,6 +742,17 @@ function CodeText({ text }: { text: string }) {
     );
 }
 
+// Esc steps out of the field, its text kept, to the surface it sits on, so the pane side still has the keyboard
+function leaveOnEscape(e: KeyboardEvent<HTMLTextAreaElement>): boolean {
+    if (e.key !== "Escape" || e.shiftKey || e.nativeEvent.isComposing) {
+        return false;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.closest<HTMLElement>(HOST_SURFACE)?.focus({ preventScroll: true });
+    return true;
+}
+
 // locked while the agent writes, or for why lockedBy says; placeholder replaces the answer's, for a line that answers
 // no question
 export function AnswerBox({
@@ -766,7 +778,11 @@ export function AnswerBox({
                 disabled={locked}
                 placeholder={placeholder ?? (options ? "Or type your own answer…" : "Answer in your own words…")}
                 onChange={(e) => ans.setDraft(e.target.value)}
-                onKeyDown={(e) => onEnter(e, ans.sendDraft)}
+                onKeyDown={(e) => {
+                    if (!leaveOnEscape(e)) {
+                        onEnter(e, ans.sendDraft);
+                    }
+                }}
                 className={cn(FIELD, "min-w-0 flex-1 disabled:opacity-50")}
             />
             <button
