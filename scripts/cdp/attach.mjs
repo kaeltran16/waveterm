@@ -57,6 +57,15 @@ const ATTACH_BOOT_WAIT_MS = 300_000;
 // command so a drop surfaces as an error. 30s is far above any real CDP round-trip.
 const CMD_TIMEOUT_MS = 30_000;
 
+// CREATE_RUN_TIMEOUT_MS in frontend/app/view/agents/runactions.ts: the server's handler deadline is the caller's
+// timeout, and its 5s default kills git partway through a slow add of the run's tree
+const CREATE_RUN_TIMEOUT_MS = 180_000;
+
+// what an rpc's evaluate waits past the rpc's own timeout, so the rpc's error arrives before the CDP one
+const RPC_CMD_MARGIN_MS = 10_000;
+
+const rpcCmdTimeout = (timeout) => (timeout >= CMD_TIMEOUT_MS ? timeout + RPC_CMD_MARGIN_MS : CMD_TIMEOUT_MS);
+
 function connect(wsUrl) {
     return new Promise((resolve, reject) => {
         const ws = new WebSocket(wsUrl);
@@ -69,15 +78,15 @@ function connect(wsUrl) {
         };
         ws.addEventListener("open", () =>
             resolve({
-                send: (method, params = {}) => {
+                send: (method, params = {}, timeoutMs = CMD_TIMEOUT_MS) => {
                     if (closed) return Promise.reject(new Error(`CDP socket closed; cannot send ${method}`));
                     const msgId = ++id;
                     ws.send(JSON.stringify({ id: msgId, method, params }));
                     return new Promise((res, rej) => {
                         const timer = setTimeout(() => {
                             pending.delete(msgId);
-                            rej(new Error(`CDP ${method} timed out after ${CMD_TIMEOUT_MS}ms`));
-                        }, CMD_TIMEOUT_MS);
+                            rej(new Error(`CDP ${method} timed out after ${timeoutMs}ms`));
+                        }, timeoutMs);
                         pending.set(msgId, {
                             method,
                             resolve: (v) => {
@@ -165,8 +174,9 @@ export async function openPage(target, shots) {
     await client.send("Runtime.enable");
     await client.send("Page.enable");
 
-    async function ev(expr) {
-        const x = await client.send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true });
+    async function ev(expr, timeoutMs) {
+        const params = { expression: expr, returnByValue: true, awaitPromise: true };
+        const x = await client.send("Runtime.evaluate", params, timeoutMs);
         if (x.exceptionDetails) {
             throw new Error(x.exceptionDetails.exception?.description || x.exceptionDetails.text);
         }
@@ -234,10 +244,13 @@ export async function attach(port = 9222, { boot = true } = {}) {
             }
             return openPage(other, shots);
         },
-        rpc: (command, data, opts) =>
-            ev(
-                `window.TabRpcClient.wshRpcCall(${JSON.stringify(command)}, ${JSON.stringify(data ?? null)}, ${JSON.stringify(opts ?? {})})`
-            ),
+        rpc: (command, data, opts) => {
+            const sent = command === "createrun" ? { timeout: CREATE_RUN_TIMEOUT_MS, ...opts } : (opts ?? {});
+            return ev(
+                `window.TabRpcClient.wshRpcCall(${JSON.stringify(command)}, ${JSON.stringify(data ?? null)}, ${JSON.stringify(sent)})`,
+                rpcCmdTimeout(sent.timeout)
+            );
+        },
         // reloads the page and resolves once the new one has booted: the old window's marker is gone with it, and
         // the nav has rendered. Polling the nav alone could read the old page before the reload commits.
         async reload() {
