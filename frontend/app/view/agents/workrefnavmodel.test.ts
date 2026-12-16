@@ -158,6 +158,7 @@ describe("openWorkRef", () => {
         const focusIdAtom = atom<string | undefined>(undefined) as PrimitiveAtom<string | undefined>;
         const model = {
             agentsAtom: atom(ROSTER),
+            baseRosterAtom: atom(ROSTER),
             terminalsAtom: atom<AgentVM[]>([]),
             lineageAtom: atom(LINEAGE),
             surfaceAtom,
