@@ -1347,10 +1347,10 @@ export const brainstormMode = {
 
         // 7. the tree line and the attention popup
         bsWrite(ctx, BS_FILES.late);
-        const s7 = await bsUntil(h, ctx, (s) => s.treeLine === "asking question 5");
+        const s7 = await bsUntil(h, ctx, (s) => s.treeLine === "question 5");
         const row = await h.ev(BS_ROW_READ);
         rec(
-            "7. the agent's row reads asking question 5, with the asking dot",
+            "7. the agent's row reads question 5, with the asking dot",
             s7.ok && (row.dotStyle ?? "").includes("var(--color-warning)") && row.dotPulse === true,
             { treeLine: s7.treeLine, ...row }
         );

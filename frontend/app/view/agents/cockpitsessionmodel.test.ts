@@ -375,9 +375,15 @@ describe("askSummary", () => {
     it.each<[string, AgentVM, SessionState, ReturnType<typeof askSummary>]>([
         [
             "the first question and its option count",
-            asking([q("Restart now?", 2), q("Second?", 5)]),
+            asking([q("Restart now?", 2)]),
             "asks",
             { question: "Restart now?", meta: "2 options · Space to answer" },
+        ],
+        [
+            "several questions by their count, not the first one's options",
+            asking([q("Restart now?", 2), q("Second?", 5), q("Third?", 2)]),
+            "asks",
+            { question: "Restart now?", meta: "3 questions · Space to answer" },
         ],
         ["one option", asking([q("Go?", 1)]), "asks", { question: "Go?", meta: "1 option · Space to answer" }],
         [

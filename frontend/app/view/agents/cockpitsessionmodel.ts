@@ -326,7 +326,9 @@ export function askSummary(session: CockpitSession): { question: string; meta: s
     }
     const review = parseDocReview(agent.ask);
     const question = review != null ? DOC_REVIEW_COPY[review.kind].title : first.question;
-    return { question, meta: `${plural(first.options?.length ?? 0, "option")} · Space to answer` };
+    const asked = agent.ask.questions.length;
+    const count = asked > 1 ? plural(asked, "question") : plural(first.options?.length ?? 0, "option");
+    return { question, meta: `${count} · Space to answer` };
 }
 
 // in memory only: when a session was dismissed (or found quiet), whether it has been prompted since it was first

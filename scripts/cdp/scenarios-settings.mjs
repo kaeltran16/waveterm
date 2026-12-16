@@ -71,6 +71,17 @@ export const settingsHeadless = {
             JSON.stringify(mid)
         );
         await h.shot("cdp-shots/settings-headless.png");
+
+        const swatchRow = `document.querySelector('[data-setting-row="appearance.success"]')`;
+        await h.ev(`document.querySelector('[data-section="appearance"]')?.click()`);
+        await polishWaitFor(h, `${swatchRow} != null`, 5000);
+        const swatch = await h.ev(`${swatchRow}?.textContent ?? null`);
+        rec(
+            "4. Appearance names the success colour Done / accept: Finished work, accepted diffs.",
+            swatch != null && swatch.includes("Done / accept") && swatch.includes("Finished work, accepted diffs."),
+            JSON.stringify(swatch)
+        );
+        await h.shot("cdp-shots/settings-headless-appearance.png");
         return steps;
     },
     async teardown(h) {
