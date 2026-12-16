@@ -50,7 +50,7 @@ export function setSessionsPinned(pins: string[]): void {
 }
 
 // a live agent's session is its archive entry with the same transcript, as overlayLive matches them
-function sessionOfTranscript(path: string): SessionActivity | undefined {
+export function sessionOfTranscript(path: string): SessionActivity | undefined {
     const want = norm(path);
     return globalStore.get(sessionsArchiveAtom)?.find((s) => !!s.transcriptpath && norm(s.transcriptpath) === want);
 }

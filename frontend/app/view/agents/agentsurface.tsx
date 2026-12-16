@@ -13,7 +13,9 @@
 // never imports CockpitFocusPane, keeping the agents -> focus-pane -> blockregistry -> agents eval
 // cycle broken.
 
+import { launchAgentOrToast } from "@/app/cockpit/cockpit-actions";
 import { CockpitFocusPane } from "@/app/cockpit/focus-pane";
+import { pushToast } from "@/app/cockpit/notificationstore";
 import { easeFluidCss, MOTION, viewFade } from "@/app/element/motiontokens";
 import { Skeleton, SkeletonLine } from "@/app/element/skeleton";
 import { useDimensionsWithCallbackRef } from "@/app/hook/useDimensions";
@@ -26,7 +28,7 @@ import { useKeybindings } from "@/app/store/keybindings/store";
 import { bumpWhenVersion } from "@/app/store/keybindings/whenstate";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
-import { cn } from "@/util/util";
+import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -36,6 +38,7 @@ import { AgentDetailsRail } from "./agentdetailsrail";
 import { usePaneShown } from "./agentpanes";
 import { AgentHeader } from "./agentheader";
 import { AgentLaunchHero } from "./agentlaunchhero";
+import type { AgentVM } from "./agentsviewmodel";
 import { AgentTree } from "./agenttree";
 import { arrivalKey, arrivalMoves, arrivalTarget, centerView, landArrival, type FocusHolder } from "./arrivalfocus";
 import { compactedSummary } from "./brainstormmodel";
@@ -51,6 +54,7 @@ import { autoOpenedAskIdsAtom, docReviewAtom, shouldAutoOpen } from "./docreview
 import { EndedTranscript } from "./endedtranscript";
 import { finalRowFocusId } from "./finalstage";
 import { FinalStagePane } from "./finalstagepane";
+import { fallbackFocus, fallbackFocusAtom, holdFallback, watchFallbackFocus, type TreePlace } from "./focusfallback";
 import { JudgePane } from "./judgepane";
 import { useJudgeWatcher } from "./judgestore";
 import { rosterSeededAtom } from "./liveagents";
@@ -59,6 +63,8 @@ import { terminalFullscreenAtom } from "./railstore";
 import { canRender, effectiveViewMode, pickerFlipAtom, transcriptLook, viewModeAtom } from "./renderedmode";
 import { RenderedView, useUnflipOnPrompt } from "./renderedview";
 import { endedRowRunId, isEndedWorkerId, leadAgentOf } from "./runlineage";
+import { loadSessionsArchive, sessionOfTranscript } from "./sessionsarchivestore";
+import { resumeLaunchOpts, sessionPrimary } from "./sessionsruns";
 import { focusSubagentAtom } from "./subagentsstore";
 import { SubagentView } from "./subagentview";
 import { handedOff, paneShape } from "./workspacemodel";
@@ -86,12 +92,16 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     const focused =
         focusId != null ? (mountable.find((a) => a.id === focusId) ?? ended?.agent ?? stage?.agent) : undefined;
     const firstInTree = focusOrder.map((id) => agents.find((a) => a.id === id)).find((a) => a != null);
-    // a task started over or skipped from its ended worker's page takes that page away: its run's lead stands in, not
-    // whatever heads the tree
     const lineage = useAtomValue(model.lineageAtom);
+    // the focused row left the tree: the row that took its place stands in (focusfallback.ts), not whatever heads it
+    const lastPlace = useRef<{ agent: AgentVM; place: TreePlace } | null>(null);
+    const leftRow = focused == null && lastPlace.current?.agent.id === focusId ? lastPlace.current : null;
+    const fallback = leftRow ? fallbackFocus(leftRow.agent, leftRow.place, { order: focusOrder, lineage }) : undefined;
+    const fallbackAgent = fallback ? mountable.find((a) => a.id === fallback.id) : undefined;
+    // a task started over or skipped from its ended worker's page takes that page away: its run's lead stands in
     const endedRunId = focused == null ? endedRowRunId(focusId ?? "") : undefined;
     const endedLead = endedRunId ? leadAgentOf(lineage, agents, endedRunId) : undefined;
-    const agent = focused ?? endedLead ?? firstInTree ?? agents[0] ?? terminals[0];
+    const agent = focused ?? fallbackAgent ?? endedLead ?? firstInTree ?? agents[0] ?? terminals[0];
     const showSub = focusSub != null && focusSub.parentId === agent?.id;
     const brainstorm = useAtomValue(brainstormAtom(agent?.id ?? ""));
     // the brainstorm or canvas showing: Rendered's tab beside the transcript, or the Terminal view's center
@@ -133,12 +143,31 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     useColumnGlide(centerRef, shape !== "none");
     useUnflipOnPrompt(agent);
 
+    useEffect(() => {
+        if (focused != null) {
+            lastPlace.current = { agent: focused, place: { order: focusOrder, lineage } };
+        }
+    }, [focused, focusOrder, lineage]);
+    useEffect(() => watchFallbackFocus(model.focusIdAtom), [model]);
+    // before paint, so the row standing in for a moment (an ended row resolves only once focused) is never drawn
+    useLayoutEffect(() => {
+        if (leftRow == null || fallback == null) {
+            return;
+        }
+        // a row the surface picked by itself that leaves too was never the reader's
+        const read = globalStore.get(fallbackFocusAtom) !== leftRow.agent.id;
+        holdFallback(model.focusIdAtom, fallback.id);
+        if (fallback.kind !== "ended" && read) {
+            noticeRowLeft(model, leftRow.agent);
+        }
+    }, [leftRow, fallback?.id]);
+
     // sync focusId to the defaulted agent so the tree highlights it and ←/→ start from the right place
     useEffect(() => {
-        if (agent != null && focusId !== agent.id) {
+        if (fallback == null && agent != null && focusId !== agent.id) {
             globalStore.set(model.focusIdAtom, agent.id);
         }
-    }, [agent?.id, focusId, model]);
+    }, [agent?.id, focusId, model, fallback?.id]);
 
     // the stopped-worker sweep keeps the tab shown here; the workspace's active tab never moves in the cockpit
     useEffect(() => {
@@ -355,6 +384,30 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
             <CanvasWindow model={model} />
         </div>
     );
+}
+
+// a row that left with no ended row standing for it says so, with Resume where its session resumes
+function noticeRowLeft(model: AgentsViewModel, gone: AgentVM): void {
+    fireAndForget(async () => {
+        const path = gone.transcriptPath;
+        let session = path ? sessionOfTranscript(path) : undefined;
+        if (path && session == null) {
+            await loadSessionsArchive();
+            session = sessionOfTranscript(path);
+        }
+        const resumable = session != null && sessionPrimary({ ...session, live: false })?.kind === "resume";
+        pushToast({
+            title: "Session ended",
+            message: `"${gone.name}" is no longer in the tree.`,
+            level: "info",
+            action: resumable
+                ? {
+                      label: "Resume",
+                      run: () => fireAndForget(() => launchAgentOrToast(model, resumeLaunchOpts(session))),
+                  }
+                : undefined,
+        });
+    });
 }
 
 // the surface's own inputs, which an arrival takes focus from even when shown
