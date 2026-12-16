@@ -15,6 +15,8 @@ const SETTLE_MS = 700;
 // a group's rows count as settled once their rects hold this many frames; past the wait they never did
 const SETTLE_FRAMES = 5;
 const SETTLE_WAIT_MS = 5000;
+// above the app's own reveal scroll: briefsurface.tsx waits out the reveal, then up to SETTLE_CAP_MS (2s) to settle
+const REVEAL_SCROLL_WAIT_MS = 4000;
 // the two fills the bar used to share sit at 1.01, which reads as no track at all
 const MIN_TRACK_CONTRAST = 1.15;
 
@@ -370,16 +372,19 @@ async function revealStep(h) {
             const openChunk = () => [...document.querySelectorAll('[data-hub-initiative="${oid}"] [data-hub-plan] button[aria-expanded="true"]')].map(flat)[0] ?? null;
             const cursorRow = () => rows().find((r) => r.dataset.jarvisBriefCursor === "true");
             await until(() => openChunk() != null && cursorRow() != null, 4000);
-            await nap(${SETTLE_MS});
+            const inView = (r) => {
+                const b = r?.getBoundingClientRect();
+                const scroll = document.querySelector("[data-jarvis-brief-scroll]").getBoundingClientRect();
+                return b != null && b.top >= scroll.top && b.bottom <= scroll.bottom;
+            };
+            await until(() => inView(cursorRow()), ${REVEAL_SCROLL_WAIT_MS});
             const at = cursorRow();
-            const b = at?.getBoundingClientRect();
-            const scroll = document.querySelector("[data-jarvis-brief-scroll]").getBoundingClientRect();
             return {
                 landed: result?.ok === true,
                 chunk: openChunk(),
                 cursor: title(at),
                 selected: at?.getAttribute("aria-pressed") ?? null,
-                inView: b != null && b.top >= scroll.top && b.bottom <= scroll.bottom,
+                inView: inView(at),
                 control: flat(more(fx.busyProject)),
                 folded: flat(foldedLine()),
             };
