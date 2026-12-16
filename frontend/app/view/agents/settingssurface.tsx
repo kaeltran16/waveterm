@@ -11,6 +11,7 @@
 import { formatBuildTime, versionInfoAtom } from "@/app/cockpit/versioninfo";
 import { DrawCheck } from "@/app/element/drawcheck";
 import { errorNudge, MOTION } from "@/app/element/motiontokens";
+import { searchFieldKeys } from "@/app/element/searchfieldkeys";
 import { atoms, getApi, getSettingsKeyAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
@@ -296,9 +297,11 @@ export function SettingsSurface({ model }: { model: AgentsViewModel }) {
                     <div className="flex w-[240px] items-center gap-2 rounded border border-border bg-surface-raised px-2.5 py-1.5">
                         <Search size={12} className="flex-none text-muted" />
                         <input
+                            data-settings-search
                             type="text"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
+                            onKeyDown={searchFieldKeys(() => setQuery(""))}
                             placeholder="Search settings"
                             spellCheck={false}
                             className="min-w-0 flex-1 border-0 bg-transparent text-[12px] text-primary outline-none placeholder:text-muted"
