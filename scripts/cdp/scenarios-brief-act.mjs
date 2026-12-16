@@ -150,7 +150,7 @@ const ACT_PEEK_CHUNK = "pk-wait";
 const ACT_PEEK_NOTE = "Ship the record titles fix";
 const ACT_RESUME_SUMMARY = "Picked up the record titles: Shipped rows now read their report's heading.";
 
-// steps 35, 36 and 37-38 set the registry, the dev roster and the review queue page-side; these put them back, and
+// steps 22, 35, 36 and 37-38 set the registry, the dev roster and the review queue page-side; these put them back, and
 // are no-ops after
 const actRestoreConfig = (h) =>
     lookEval(h, `
@@ -707,6 +707,15 @@ export const briefAct = {
             for (let f = fk ? brief[fk] : null; f && model == null; f = f.return) {
                 if (f.memoizedProps?.model?.focusIdAtom) model = f.memoizedProps.model;
             }
+            // Answer looks the agent up in the live roster, so it joins the dev roster for the step (step 36 does the same)
+            const dm = await mod("app/view/agents/devmock.ts");
+            if (!("__briefActRoster" in window)) window.__briefActRoster = globalStore.get(dm.devMockAgentsAtom);
+            const askerAgent = fx.agents.find((a) => a.id === "tab-review-asker");
+            globalStore.set(dm.devMockAgentsAtom, [...globalStore.get(dm.devRosterAtom).filter((a) => a.id !== askerAgent?.id), askerAgent]);
+            // the row's Answer exists before the roster change, but only opens the agent once the row's own roster holds it
+            await until(() => model != null && globalStore.get(model.agentsAtom).some((a) => a.id === "tab-review-asker") && button(${sessionRows}.find((r) => flat(r).includes("pick the first tenant")), /^Answer$/) != null, 3000);
+            // two frames: React re-renders the row with the new roster, so its Answer handler sees the agent
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
             const rows = ${sessionRows};
             const asker = rows.find((r) => flat(r).includes("pick the first tenant"));
             const live = rows.find((r) => flat(r).includes("Review live quick run 1"));
@@ -722,6 +731,7 @@ export const briefAct = {
             };
         `);
         await h.shot("cdp-shots/brief-act-22-answer-agent.png");
+        await actRestoreRoster(h);
         steps.push({
             step: "22. F6: an asking direct agent's Answer lands on the Agent surface with that agent focused; an unloaded run keeps its run badge",
             ok: f6.focus === "tab-review-asker" && f6.surface === "agent" && f6.liveBadge === "quick run",
@@ -817,8 +827,9 @@ export const briefAct = {
         await failRpc(h, "CancelRunCommand", STOP_REFUSED);
         const f22 = await lookEval(h, `
             ${stopRow}?.querySelector('button[title="Stop this session"]')?.click();
-            await nap(300);
-            button(dialog(), /^Cancel run$/)?.click();
+            // the confirm button carries its ⏎ hint in its text, so the label is matched by its start
+            await until(() => button(dialog(), /^Cancel run\\b/) != null, 5000);
+            button(dialog(), /^Cancel run\\b/)?.click();
             await until(() => document.querySelector('[data-jarvis-brief-toast="error"]') != null, 5000);
             await nap(300);
             return {
