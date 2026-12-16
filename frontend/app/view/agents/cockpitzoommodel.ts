@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Pure decisions behind the Cockpit's zoomed view: the tabs a zoom adds to the session's workspace pane and the one it
-// shows, the pane's [ / ] step, and how a Run tab draws a run's wait (its dot, where its waiting row sits, its note).
+// shows, the pane's [ / ] step, how a Run tab draws a run's wait (its dot, where its waiting row sits, its note), and
+// whether Esc returns to the board.
 
+import { availableBindings } from "@/app/store/keybindings/matcher";
+import type { Binding, KeyContext } from "@/app/store/keybindings/types";
 import { defaultRun, waitNote, type CockpitSession, type RunWait } from "./cockpitsessionmodel";
 import { bareEffortId } from "./initiativecards";
 import {
@@ -79,6 +82,11 @@ export interface ZoomAsk {
 // session never carries it there
 export function zoomTabFor(ask: ZoomAsk | null, zoomId: string | null): WorkspaceTab | null {
     return ask != null && ask.id === zoomId ? ask.tab : null;
+}
+
+// whether an Esc press would reach the zoom's back: a field, an open menu or the pane's own Esc takes it first
+export function escReturnsToBoard(bindings: Binding[], ctx: KeyContext): boolean {
+    return availableBindings(bindings, ctx).some((b) => b.id === "cockpit:zoom-back");
 }
 
 // the pane's [ / ]: the next tab's key, wrapping; null with no tab to step to

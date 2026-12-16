@@ -329,12 +329,23 @@ export const RenderedComposer = forwardRef<
               ? (b: string, t: string) =>
                     carriesJudge(t) ? sendWithJudge(agent.id, b, staged.id, t) : sendTypedText(b, t)
               : sendTypedText;
+    const focusHost = () => taRef.current?.closest<HTMLElement>(HOST_SURFACE)?.focus({ preventScroll: true });
+    // in the zoom a send hands the keyboard back to the transcript, so the next Esc returns to the board instead of
+    // stopping the agent just answered. As the send starts, not as it lands: an Esc in between would stop it too
+    const handBack = () => {
+        const composer = taRef.current?.closest("[data-composer-box]");
+        if (composer?.closest("[data-cockpit-zoom-center]") && composer.contains(document.activeElement)) {
+            focusHost();
+        }
+    };
     // a bare session command opens the Session tab instead of the TUI's dialog; resolving clears the box as a send does
     const sendOrOpen = (b: string, t: string): Promise<void> => {
         const refusal = pickerRefusal(box, t, agent.agent);
         if (refusal != null) {
+            // nothing goes out, so the keyboard stays with the text
             return Promise.reject(new Error(refusal));
         }
+        handBack();
         const section = sessionSection(t, agent.agent);
         if (section == null) {
             return deliver(b, t);
@@ -349,15 +360,20 @@ export const RenderedComposer = forwardRef<
         minH: BoxMinH,
         maxH: Math.round(window.innerHeight * BoxMaxShare),
         // idle, Esc hands the keyboard to the surface the box sits on, where the surface's keys work
-        onEscape: boxEscape(box, onInterrupt, () =>
-            taRef.current?.closest<HTMLElement>(HOST_SURFACE)?.focus({ preventScroll: true })
-        ),
+        onEscape: boxEscape(box, onInterrupt, focusHost),
         ...(bash
-            ? { send: sendAgentBash, onSent: () => setBash(false) }
+            ? {
+                  send: (b: string, t: string) => {
+                      handBack();
+                      return sendAgentBash(b, t);
+                  },
+                  onSent: () => setBash(false),
+              }
             : box.askAnswer
               ? {
                     // the answer is the text alone: the tray's attachments wait for the next message
                     send: (_: string, t: string) => {
+                        handBack();
                         model.answerAskText(agent.id, askQi, t);
                         return Promise.resolve();
                     },

@@ -15,7 +15,8 @@ import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { buildCockpitBindings } from "@/app/store/keybindings/bindings";
 import { focusClaimed } from "@/app/store/keybindings/dispatcher";
-import { useKeybindings } from "@/app/store/keybindings/store";
+import { bindingsAtom, useKeybindings } from "@/app/store/keybindings/store";
+import { useKeyContext } from "@/app/store/keybindings/usekeycontext";
 import * as WOS from "@/app/store/wos";
 import { landOn } from "@/app/view/jarvis/returnsurface";
 import { atom, useAtomValue } from "jotai";
@@ -39,7 +40,7 @@ import {
 import { ambientEnterExit, RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
 import { ambientSlideOf } from "./cockpittilefooter";
 import { CockpitZoom } from "./cockpitzoom";
-import { zoomTabFor, type ZoomAsk } from "./cockpitzoommodel";
+import { escReturnsToBoard, zoomTabFor, type ZoomAsk } from "./cockpitzoommodel";
 import { ensurePreviousInfo, prunePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
@@ -78,6 +79,34 @@ function useNarrow(ref: RefObject<HTMLElement>): boolean {
         return () => ro.disconnect();
     }, []);
     return narrow;
+}
+
+// the header's Esc hint, drawn only while a press would return to the board. Its own component, so a focus move
+// redraws the hint and not the board
+function ZoomEscHint({ zoomed, count }: { zoomed: boolean; count: number }) {
+    const bindings = useAtomValue(bindingsAtom);
+    const ctx = useKeyContext();
+    return (
+        <AnimatePresence initial={false}>
+            {zoomed && escReturnsToBoard(bindings, ctx) ? (
+                <motion.span
+                    key="zoom-hint"
+                    data-cockpit-zoom-hint
+                    variants={microFade}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted"
+                >
+                    {/* the space keeps "Esc returns" in the text; the flex gap draws it */}
+                    <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
+                        Esc
+                    </kbd>{" "}
+                    returns to all {count}
+                </motion.span>
+            ) : null}
+        </AnimatePresence>
+    );
 }
 
 export function CockpitSurface({ model }: { model: AgentsViewModel }) {
@@ -255,25 +284,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                             <TickNumber value={view.turnCount} /> on your turn
                         </span>
                     ) : null}
-                    <AnimatePresence initial={false}>
-                        {zoomed ? (
-                            <motion.span
-                                key="zoom-hint"
-                                data-cockpit-zoom-hint
-                                variants={microFade}
-                                initial="initial"
-                                animate="animate"
-                                exit="exit"
-                                className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted"
-                            >
-                                {/* the space keeps "Esc returns" in the text; the flex gap draws it */}
-                                <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
-                                    Esc
-                                </kbd>{" "}
-                                returns to all {sessions.length}
-                            </motion.span>
-                        ) : null}
-                    </AnimatePresence>
+                    <ZoomEscHint zoomed={zoomed} count={sessions.length} />
                     <span className="flex-1" />
                     {changed ? (
                         <button

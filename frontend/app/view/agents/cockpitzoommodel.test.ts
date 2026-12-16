@@ -1,10 +1,20 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Binding, KeyContext, Layer } from "@/app/store/keybindings/types";
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import { waitNote, type CockpitSession, type RunWait } from "./cockpitsessionmodel";
-import { noteParts, runTabDot, stepTab, tabNeeds, waitAnchor, zoomTabFor, zoomTabs } from "./cockpitzoommodel";
+import {
+    escReturnsToBoard,
+    noteParts,
+    runTabDot,
+    stepTab,
+    tabNeeds,
+    waitAnchor,
+    zoomTabFor,
+    zoomTabs,
+} from "./cockpitzoommodel";
 import { EMPTY_WORKSPACE, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
 
 const run = (over: Partial<Run>): Run => ({ id: "r", version: 1, status: "executing", createdts: 0, ...over }) as Run;
@@ -251,5 +261,27 @@ describe("noteParts", () => {
     it("keeps any other note whole", () => {
         const w = wait({ owner: "you", why: "timer" });
         expect(noteParts(w)).toEqual({ before: waitNote(w), minutes: null, after: "" });
+    });
+});
+
+describe("escReturnsToBoard", () => {
+    const ctx: KeyContext = { surface: "cockpit", editable: false, modalOpen: false, leader: null };
+    const onEscape = (id: string, layer: Layer, when?: Binding["when"]): Binding => ({
+        id,
+        layer,
+        keys: "Escape",
+        group: "Cockpit",
+        label: id,
+        when,
+        run: () => {},
+    });
+    const back = onEscape("cockpit:zoom-back", "view", (c) => !c.editable);
+    it.each<[string, Binding[], KeyContext, boolean]>([
+        ["Esc reaches the zoom's back", [back], ctx, true],
+        ["a field holds the keyboard", [back], { ...ctx, editable: true }, false],
+        ["the pane's Esc takes the press first", [back, onEscape("pane:return", "pane")], ctx, false],
+        ["no zoom is up", [], ctx, false],
+    ])("%s", (_, bindings, at, want) => {
+        expect(escReturnsToBoard(bindings, at)).toBe(want);
     });
 });

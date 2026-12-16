@@ -23,7 +23,8 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
   at once.
 - **`i` enters the input:** the message box in Rendered, the terminal in Terminal. A click in either does too.
 - **`Esc` in the message box** interrupts a working agent, the caret staying in the box; with the agent idle it
-  returns the keyboard to the transcript. An open slash or @ panel and bash mode take `Esc` first.
+  returns the keyboard to the transcript. An open slash or @ panel and bash mode take `Esc` first. The Queued line
+  under a waiting message names `Esc` only while the caret is in the box.
 - **`Shift`+`Esc` leaves the message box or the terminal** without interrupting, whether or not the agent is working.
 - **In the terminal** every key reaches the agent's TUI except the chords marked "works inside the terminal" below:
   `Ctrl`+`1`…`8`, `Ctrl`+`P`, `Ctrl`+`N`, `Ctrl`+`Shift`+`N`, `Ctrl`+`G`, `Ctrl`+`Tab`, `Ctrl`+`Shift`+`B`, `F11`,
@@ -220,9 +221,9 @@ keymap and the keyboard side with `h` / `l`. Its own keys:
 
 | Keys | Action |
 |---|---|
-| `Esc` | Back to all sessions, on the same session. With the keyboard on the pane, `Esc` first returns it to the transcript |
+| `Esc` | Back to all sessions, on the same session. With the keyboard on the pane, `Esc` first returns it to the transcript. The header names `Esc` only while a press would return |
 | `Space` | Back to all sessions (outside a field) |
-| `i` | Enter the session's message box (`Esc` there interrupts or returns, `Shift`+`Esc` leaves, as on the Agent surface) |
+| `i` | Enter the session's message box (`Esc` there interrupts or returns, `Shift`+`Esc` leaves, as on the Agent surface). A send hands the keyboard back to the transcript, so the next `Esc` returns to all sessions |
 | `Shift`+`Enter` | Open the session on the Agent surface (not from a focused button) |
 
 `v`, `Ctrl`+`Shift`+`B`, `b`, `c` and `Shift`+`J` act on the Agent surface's focused agent only, so they do nothing in

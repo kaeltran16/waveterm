@@ -211,15 +211,19 @@ function PinnedPromptBar({
     );
 }
 
-// the line under the last waiting message, counting them
+// the line under the last waiting message, counting them. It names Esc only while the box holds the keyboard:
+// anywhere else Esc leaves and the turn runs on
 function QueuedLine({ count }: { count: number }) {
     return (
         <div data-queued-line className="mt-1.5 flex items-center gap-1.5 text-[12px] text-muted">
-            {`${count === 1 ? "Queued" : `${count} queued`} · `}
-            <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
-                Esc
-            </kbd>
-            {" to stop and send now"}
+            {count === 1 ? "Queued" : `${count} queued`}
+            <span className="hidden group-has-[[data-rendered-composer]_textarea:focus]/rendered:contents">
+                {" · "}
+                <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
+                    Esc
+                </kbd>
+                {" to stop and send now"}
+            </span>
         </div>
     );
 }
@@ -377,7 +381,7 @@ export function RenderedView({
         }
     };
     return (
-        <div data-rendered-view className="flex min-h-0 flex-1 flex-col">
+        <div data-rendered-view className="group/rendered flex min-h-0 flex-1 flex-col">
             <div className="relative min-h-0 flex-1">
                 <div
                     data-rendered-scroll
