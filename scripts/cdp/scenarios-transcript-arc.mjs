@@ -1,9 +1,9 @@
 // Scenario `transcript-arc`: Arc's own messages in a transcript (arcmessagerow.tsx): the run and task briefs, the
 // lead's wakes (plan review, a worker's question, recovery, Final failed, run finished, an unknown one), the Waited
 // fold before a wake, an earlier wake's sections closed under the latest one's open, the brainstorm judge's result, pane actions and the builder check, a pane pick left as the
-// human's bubble, compact wakes at 380 px, and texts joined mid-turn drawn where the agent read them.
+// human's bubble, a wait that began the day before, compact wakes at 380 px, and texts joined mid-turn drawn where the agent read them.
 
-import { APP_MOD } from "./scenarios-shared.mjs";
+import { APP_MOD, dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 import { bash, clearTranscript, prose, ROOT, settle, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
 
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
@@ -295,6 +295,24 @@ export const fixtures = {
     },
 };
 
+// a wait from noon the day before until just now: its first event is another day's at any hour, its last is recent
+function waitedOvernight(since) {
+    const now = Date.now();
+    return {
+        ctx: LEAD,
+        runEvents: {
+            [RUN]: [
+                runEvent("task-merged", since, { taskid: "t-14" }),
+                runEvent("final-ended", now - 2 * M, { round: 1, outcome: "failed" }),
+            ],
+        },
+        entries: [
+            prose("Both lanes are building.", since - M),
+            user(`wake: the final stage failed on the merged result ${FINAL_SHA} in round 1 of 3.\n${DEFECT_1}`, now - M),
+        ],
+    };
+}
+
 const probe = (body) => `(() => { const root = document.querySelector(${JSON.stringify(ROOT)}); if (!root) return null; ${body} })()`;
 
 const MESSAGES = probe(`
@@ -325,6 +343,18 @@ const ORDER = probe(`return [...root.querySelectorAll("[data-fold], [data-arc-me
     el.hasAttribute("data-fold") ? "fold" : el.hasAttribute("data-arc-message") ? el.getAttribute("data-arc-message") : "bubble");`);
 
 const BUBBLES = probe(`return [...root.querySelectorAll('[data-user-bubble]')].map((el) => (el.innerText || '').trim());`);
+
+// the opened Waited fold's rows: each time, whether it is drawn whole, and where the text beside it starts
+const WAITED_ROWS = probe(`
+    ${UNCUT_LIB}
+    return [...root.querySelectorAll('[data-waited-event]')].map((r) => ({
+        time: r.firstElementChild.innerText.trim(),
+        whole: uncut(r.firstElementChild),
+        textLeft: Math.round(r.lastElementChild.getBoundingClientRect().left),
+    }));
+`);
+// a time beside a dated one: its own date comes with it when the run crosses midnight
+const CLOCK = /^([A-Z][a-z]{2} \d{1,2}( \d{4})? )?\d\d:\d\d$/;
 
 // each "Since your last wake" item: its text's drawn lines, whether it is cut, and its Show more / Show less toggle
 const WAKE_ITEMS = probe(`
@@ -357,8 +387,9 @@ async function projectRows(h, entries) {
     return projected.flat();
 }
 
-async function show(h, name) {
-    const { width, entries, ...fixture } = fixtures[name];
+const show = (h, name) => showFixture(h, fixtures[name]);
+
+async function showFixture(h, { width, entries, ...fixture }) {
     await showTranscript(h, { ...fixture, entries: await projectRows(h, entries), width: width ?? WIDE, active: false, renderers: true });
     return (await h.ev(MESSAGES)) ?? [];
 }
@@ -511,6 +542,23 @@ export const transcriptArc = {
                 waitedClicked === true &&
                 waited?.waitedEvents === 3,
             detail: JSON.stringify({ before: finals[1]?.waited, after: waited }),
+        });
+
+        const since = dayTime(-1, 12, 0);
+        await showFixture(h, waitedOvernight(since));
+        await h.ev(click(0, "[data-waited] button"));
+        await settle(h, CLICK_SETTLE_MS);
+        const overnight = (await h.ev(WAITED_ROWS)) ?? [];
+        await h.shot("cdp-shots/transcript-arc-waited-overnight.png");
+        steps.push({
+            step: "a Waited event from the day before shows its date and clock whole, and its text stays in line with the recent event's",
+            ok:
+                overnight.length === 2 &&
+                overnight[0].time === timeText(since) &&
+                CLOCK.test(overnight[1].time) &&
+                overnight.every((r) => r.whole) &&
+                overnight[0].textLeft === overnight[1].textLeft,
+            detail: JSON.stringify({ want: timeText(since), overnight }),
         });
 
         const finished = (await show(h, "runFinished"))[0];

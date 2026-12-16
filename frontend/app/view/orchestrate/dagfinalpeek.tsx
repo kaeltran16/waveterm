@@ -172,7 +172,11 @@ export function DagFinalPeek({
                     <FinalOutput output={view.output} lines={OUTPUT_LINES} />
                 </div>
             ) : null}
-            <PeekLifecycle rows={finalLifecycle(events)} status={status} emptyText="The final stage has not run yet" />
+            <PeekLifecycle
+                rows={finalLifecycle(events, Date.now())}
+                status={status}
+                emptyText="The final stage has not run yet"
+            />
             <FinalOutcome view={view} group={group} pastLabel={PAST_LABEL} className="flex-none" />
             <FinalShotsLink group={group} />
         </DagPeekCard>

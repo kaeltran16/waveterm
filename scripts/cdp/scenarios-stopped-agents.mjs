@@ -18,7 +18,8 @@ import { git, openAddressExpr, openWaitingTray, polishNap, polishWaitFor, waveSe
 
 const NAME = "stopped-agents";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
-// createrun starts a session before it answers, and a relaunch starts one too
+// createchannel, dagsubmit and cancelrun: the 5 s default can run out while this scenario's agents start and stop.
+// createrun takes none, so h.rpc gives it the app's own timeout
 const START_RPC = { timeout: 60_000 };
 // a session's start up to its first reply
 const UP_MS = 120_000;
@@ -66,11 +67,15 @@ async function startRun(h, ctx, what, mode, over = {}) {
     ctx.runs.push(run);
     git(run.cwd, "init", "-q", "--initial-branch=main");
     run.channelId = (await h.rpc("createchannel", { name: `verify-stopped-${what}`, projectpath: run.cwd }, START_RPC)).oid;
-    const made = await h.rpc(
-        "createrun",
-        { channelid: run.channelId, workspaceid: ctx.ws, goal: GOAL(what), runtime: "claude", model: "haiku", mode, ...over },
-        START_RPC
-    );
+    const made = await h.rpc("createrun", {
+        channelid: run.channelId,
+        workspaceid: ctx.ws,
+        goal: GOAL(what),
+        runtime: "claude",
+        model: "haiku",
+        mode,
+        ...over,
+    });
     run.id = made.run.id;
     return run;
 }

@@ -309,6 +309,42 @@ describe("runRows", () => {
         expect(deps.close).toHaveBeenCalled();
     });
 
+    // local-time stamps, so the expected clock does not depend on the machine's zone
+    describe("when the run was created", () => {
+        const NOW = new Date(2026, 11, 16, 12, 0).getTime();
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.setSystemTime(NOW);
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+        it.each([
+            [
+                "today: the clock alone, then the project",
+                new Date(2026, 11, 16, 9, 30).getTime(),
+                "c1",
+                "09:30 · #waveterm",
+            ],
+            [
+                "another day: the date too, then the project",
+                new Date(2026, 11, 14, 9, 30).getTime(),
+                "c1",
+                "Dec 14 09:30 · #waveterm",
+            ],
+            ["no project label: the time alone", new Date(2026, 11, 14, 9, 30).getTime(), "gone", "Dec 14 09:30"],
+        ])("shows %s", (_name, createdts, channelId, want) => {
+            const [row] = runRows(
+                [{ channelId, run: run({ createdts }) }],
+                [channel("c1", "C:/src/waveterm")],
+                projects,
+                deps
+            );
+            expect(row.meta).toBe(want);
+            expect(row.search).toBe("ship it");
+        });
+    });
+
     it("shows a finished run's lifecycle word, muted", () => {
         const [r] = runRows([{ channelId: "c1", run: run({}) }], [], {}, deps);
         expect(r.status).toEqual({ label: "done", tone: "muted" });

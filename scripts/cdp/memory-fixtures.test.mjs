@@ -96,7 +96,7 @@ describe("buildMemoryFixture", () => {
             for (const f of b.manifest.files) expect(under(root, f.path), f.path).toBe(true);
         }
         expect(JSON.stringify(fx.states)).not.toContain(join(homedir(), ".claude"));
-    }, 30_000);
+    });
 
     it("hashes every undecided change's files as they are on disk, and ids each change the way the backend does", () => {
         const { fx } = sharedFixture();
@@ -113,7 +113,7 @@ describe("buildMemoryFixture", () => {
         // a changed hash is a different change
         const [first] = open;
         expect(memoryChangeId(first.kind, [{ ...first.files[0], sha256: "0".repeat(64) }])).not.toBe(first.id);
-    }, 30_000);
+    });
 
     it("gives each sharing state a sort entry with its sha256 for every memory in the shared folder", () => {
         const { fx } = sharedFixture();
@@ -125,7 +125,7 @@ describe("buildMemoryFixture", () => {
             expect(Object.keys(s.sort).sort(), s.project).toEqual([...names].sort());
             for (const n of names) expect(s.sort[n].sha256, `${s.project}: ${n}`).toBe(sha256File(join(fx.paths.shared, n)));
         }
-    }, 30_000);
+    });
 
     it("rebuilt in the same root, drops what an earlier apply left and gives the same changes", () => {
         const root = tempRoot();
@@ -140,7 +140,7 @@ describe("buildMemoryFixture", () => {
         expect(existsSync(join(first.paths.ownA, "copied.md"))).toBe(false);
         expect(existsSync(join(first.paths.shared, "written-later.md"))).toBe(false);
         expect(allChanges(again).map((c) => c.id)).toEqual(allChanges(first).map((c) => c.id));
-    }, 30_000);
+    });
 
     it("backs up each routine change the way Apply does, so Undo finds no conflict and restores the original", () => {
         const { fx } = sharedFixture();
@@ -160,7 +160,7 @@ describe("buildMemoryFixture", () => {
                 expect(createHash("sha256").update(saved.data).digest("hex")).toBe(f.pre);
             }
         }
-    }, 30_000);
+    });
 
     it("measures each index the way the backend does", () => {
         const { fx } = sharedFixture();
@@ -169,7 +169,7 @@ describe("buildMemoryFixture", () => {
         expect(own.index.exists).toBe(true);
         expect(fx.states[MEMORY_PROJECTS.splitA].index).toEqual(indexStats(join(fx.paths.shared, "MEMORY.md")));
         expect(fx.states[MEMORY_PROJECTS.splitA].ownindex).toEqual({ exists: false, lines: 0, bytes: 0 });
-    }, 30_000);
+    });
 
     it("gives every board its state", () => {
         const { fx } = sharedFixture();
@@ -204,7 +204,7 @@ describe("buildMemoryFixture", () => {
         const routine = Object.values(s).flatMap((st) => (st.batches ?? []).filter((b) => b.kind === "routine"));
         expect(routine.some((b) => b.at >= NOW - MEMORY_DID_WINDOW_MS && b.skipped.length > 0)).toBe(true);
         expect(routine.some((b) => b.at < NOW - MEMORY_DID_WINDOW_MS)).toBe(true);
-    }, 30_000);
+    });
 });
 
 describe("writeMemoryStates", () => {
@@ -219,7 +219,7 @@ describe("writeMemoryStates", () => {
         expect(JSON.parse(readFileSync(memoryStatePath(dataDir, MEMORY_PROJECTS.own), "utf8"))).toEqual(
             fx.states[MEMORY_PROJECTS.own]
         );
-    }, 30_000);
+    });
 });
 
 describe("memory backups", () => {
@@ -236,7 +236,7 @@ describe("memory backups", () => {
         ]);
         expect(memoryBackupsUnder(dataDir, root).sort()).toEqual(fx.backups.map((x) => x.id).sort());
         expect(memoryBackupsUnder(tempRoot("memory-fixtures-empty-"), root)).toEqual([]);
-    }, 30_000);
+    });
 });
 
 describe("settleMemoryStates", () => {
@@ -250,5 +250,5 @@ describe("settleMemoryStates", () => {
         const applied = fx.states[MEMORY_PROJECTS.own].changes.find((c) => c.status === "applied");
         expect(settled[MEMORY_PROJECTS.own].changes.find((c) => c.id === applied.id)).toEqual(applied);
         expect(settled[MEMORY_PROJECTS.splitA].batches).toEqual(fx.states[MEMORY_PROJECTS.splitA].batches);
-    }, 30_000);
+    });
 });
