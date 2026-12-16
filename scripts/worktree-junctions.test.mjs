@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,7 +48,7 @@ function gitIn(cwd, ...args) {
 describe("prepare: node_modules", () => {
     // the main checkout is built once: no test changes it, and each test's worktrees, shared installs and install
     // count live in that test's own root, its branch names unique across the tests
-    let mainRoot, main, root, cache, counter, install;
+    let mainRoot, main, root, cache, legacyCache, counter, install;
     beforeAll(() => {
         mainRoot = mkdtempSync(join(tmpdir(), "wt-prepare-main-"));
         main = join(mainRoot, "main");
@@ -63,6 +64,7 @@ describe("prepare: node_modules", () => {
     beforeEach(() => {
         root = mkdtempSync(join(tmpdir(), "wt-prepare-"));
         cache = join(root, "cache");
+        legacyCache = join(root, "legacy-cache");
         counter = join(root, "installs.log");
         // stands in for npm ci: makes the install's node_modules and counts the runs
         install = `node -e "require('fs').mkdirSync('node_modules/pkg',{recursive:true});require('fs').appendFileSync(process.argv[1],'x')" "${counter}"`;
@@ -81,7 +83,7 @@ describe("prepare: node_modules", () => {
 
     it("links the main checkout's node_modules while the locks match", () => {
         const wt = worktree("same");
-        prepare(wt, { cacheRoot: cache, install });
+        prepare(wt, { cacheRoot: cache, legacyCacheRoot: legacyCache, install });
         expect(linkOf(wt)).toBe(realpathSync(join(main, "node_modules")));
         expect(installs()).toBe(0);
     });
@@ -89,8 +91,8 @@ describe("prepare: node_modules", () => {
     it("installs a changed lock once and links every tree with that lock to it", () => {
         const a = worktree("a", "v2");
         const b = worktree("b", "v2");
-        prepare(a, { cacheRoot: cache, install });
-        prepare(b, { cacheRoot: cache, install });
+        prepare(a, { cacheRoot: cache, legacyCacheRoot: legacyCache, install });
+        prepare(b, { cacheRoot: cache, legacyCacheRoot: legacyCache, install });
         expect(installs()).toBe(1);
         expect(linkOf(b)).toBe(linkOf(a));
         expect(linkOf(a)).not.toBe(realpathSync(join(main, "node_modules")));
@@ -99,18 +101,35 @@ describe("prepare: node_modules", () => {
 
     it("leaves no shared install and no link when the install fails", () => {
         const wt = worktree("bad", "v3");
-        expect(() => prepare(wt, { cacheRoot: cache, install: `node -e "process.exit(3)"` })).toThrow(/exit 3/);
+        expect(() => prepare(wt, { cacheRoot: cache, legacyCacheRoot: legacyCache, install: `node -e "process.exit(3)"` })).toThrow(/exit 3/);
         expect(readdirSync(cache)).toEqual([]);
         expect(existsSync(join(wt, "node_modules"))).toBe(false);
     });
 
     it("re-points a link made before the tree's lock changed", () => {
         const wt = worktree("later");
-        prepare(wt, { cacheRoot: cache, install });
+        prepare(wt, { cacheRoot: cache, legacyCacheRoot: legacyCache, install });
         writeFileSync(join(wt, "package-lock.json"), "v4");
-        prepare(wt, { cacheRoot: cache, install });
+        prepare(wt, { cacheRoot: cache, legacyCacheRoot: legacyCache, install });
         expect(installs()).toBe(1);
         expect(linkOf(wt)).not.toBe(realpathSync(join(main, "node_modules")));
         expect(existsSync(join(wt, "node_modules", "pkg"))).toBe(true);
+    });
+
+    // the cache before arc-work: trees branched then may still link its entries, so it is swept but never filled
+    it("sweeps an entry unused for 14 days from the legacy cache and never installs into it", () => {
+        const lock = "v5";
+        const key = createHash("sha256").update(lock).digest("hex").slice(0, 16);
+        const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+        for (const [name, usedAt] of [[key, fifteenDaysAgo], ["unused", fifteenDaysAgo], ["recent", new Date()]]) {
+            mkdirSync(join(legacyCache, name, "node_modules"), { recursive: true });
+            writeFileSync(join(legacyCache, name, ".used"), "");
+            utimesSync(join(legacyCache, name, ".used"), usedAt, usedAt);
+        }
+        const wt = worktree("legacy", lock);
+        prepare(wt, { cacheRoot: cache, legacyCacheRoot: legacyCache, install });
+        expect(readdirSync(legacyCache)).toEqual(["recent"]);
+        expect(installs()).toBe(1);
+        expect(linkOf(wt)).toBe(realpathSync(join(cache, key, "node_modules")));
     });
 });
