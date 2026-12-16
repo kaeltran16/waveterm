@@ -14,18 +14,22 @@ import {
     arrange,
     CHANNEL,
     clickAt,
+    DAG_ID,
     endedRowId,
     FINAL_ROW_ID,
     focusRow,
     LAND_COMMIT,
     MIN,
+    openRunTab,
     page,
+    pickView,
     reseed,
     RUN_ID,
     rowUntil,
     seedTranscriptPath,
     SETTLE_MS,
     stepper,
+    TAB_KEY,
     teardown,
     WAIT_MS,
 } from "./workspace-run-fixture.mjs";
@@ -252,6 +256,41 @@ async function finalUntil(h, rowId, ok, ms = WAIT_MS) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// the Run tab's Tasks view: its stage rows, the Plan review's openable and its findings once open
+const STAGE = (stage) => `document.querySelector('[data-workspace-run] [data-workspace-run-stage="${stage}"]')`;
+const readStages = (h) =>
+    page(
+        h,
+        `const review = ${STAGE("planreview")};
+        const button = review?.querySelector("button[aria-expanded]");
+        return {
+            final: flat(${STAGE("final")}?.querySelector("[data-stage-word]")),
+            review: flat(review?.querySelector("[data-stage-word]")),
+            button: button != null,
+            expanded: button?.getAttribute("aria-expanded") ?? null,
+            findings: flat(review?.querySelector("[data-stage-findings]")),
+        };`
+    );
+async function stagesUntil(h, ok, ms = WAIT_MS) {
+    for (let waited = 0; ; waited += 250) {
+        const s = await readStages(h).catch(() => null);
+        if ((s != null && ok(s)) || waited >= ms) return s;
+        await polishNap(250);
+    }
+}
+const REVIEW_FINDINGS = "t-7 runs go vet, which the plan's Check already runs: drop it or name what it adds.";
+
+// the dag's plan review replaced, at a newer version as an update from the server lands; returns the one it replaced
+function patchPlanReview(h, ctx, planreview) {
+    ctx.version += 1;
+    return page(
+        h,
+        `const dag = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("dag", ${JSON.stringify(DAG_ID)})));
+        WOS.updateWaveObject({ updatetype: "update", otype: "dag", oid: dag.oid, obj: { ...dag, planreview: ${JSON.stringify(planreview)}, version: ${ctx.version} } });
+        return dag.planreview;`
+    );
+}
+
 export const workspaceFinishedFinal = {
     name: NAME,
     surface: "agent",
@@ -280,6 +319,42 @@ export const workspaceFinishedFinal = {
             rec(`${NAME}: arrange`, false, ctx.arrangeError);
             return steps;
         }
+
+        // the lead's own Run tab first, while the lead has focus
+        await step("the Run tab's Final verification row names round 2: round 2 · passed", async () => {
+            const opened = await openRunTab(h);
+            await pickView(h, "tasks");
+            const s = await stagesUntil(h, (x) => x.final !== "");
+            await h.shot(SHOT("0a", "run-tab-final-round"));
+            return [opened && s.final.startsWith("round 2 · passed"), { opened, ...s }];
+        });
+
+        await step("a failed Plan review row opens to the review's findings and closes again", async () => {
+            const prev = await patchPlanReview(h, ctx, {
+                state: "failed",
+                round: 1,
+                findings: REVIEW_FINDINGS,
+                reviewers: [{ lens: "full", state: "failed", runid: REVIEWER_RUN, text: REVIEW_FINDINGS }],
+            });
+            try {
+                const shut = await stagesUntil(h, (x) => x.review === "failed" && x.button);
+                await clickAt(h, `${STAGE("planreview")}?.querySelector("button[aria-expanded]")`);
+                const opened = await stagesUntil(h, (x) => x.expanded === "true" && x.findings !== "");
+                await h.shot(SHOT("0b", "plan-review-findings"));
+                await clickAt(h, `${STAGE("planreview")}?.querySelector("button[aria-expanded]")`);
+                const closed = await stagesUntil(h, (x) => x.expanded === "false");
+                const ok =
+                    shut.button &&
+                    shut.expanded === "false" &&
+                    opened.expanded === "true" &&
+                    opened.findings === REVIEW_FINDINGS &&
+                    closed.expanded === "false";
+                return [ok, { shut, opened, closed }];
+            } finally {
+                await patchPlanReview(h, ctx, prev);
+                await page(h, `W.closeWorkspaceTab(${JSON.stringify(ctx.leadId)}, ${JSON.stringify(TAB_KEY)}); return true;`);
+            }
+        });
 
         await step("the Final row shows no details rail and the pane, Final active and Changes unseen, beside the stage's steps", async () => {
             await focusRow(h, ctx, FINAL_ROW_ID);

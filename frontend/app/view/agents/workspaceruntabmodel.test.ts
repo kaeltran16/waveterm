@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEntry } from "./agentsviewmodel";
 import type { RunInfo, RunRole } from "./runlineage";
 import { STRIP_MAX } from "./runstrip";
+import type { RunView } from "./workspacemodel";
 import {
     answeredAsks,
     finalRow,
@@ -15,6 +16,8 @@ import {
     planReviewRow,
     runHead,
     runTabCounts,
+    runViews,
+    shownView,
     spendLine,
     taskBody,
     taskDots,
@@ -135,6 +138,14 @@ describe("runHead", () => {
         const head = runHead(runOf(undefined), NOW);
         expect(head.state).toEqual({ text: "Planning", tone: "working" });
         expect(head.line).toBe("7f3a91c2 · no plan submitted");
+    });
+
+    it("a quick run has no plan to name: its id alone, with or without a status", () => {
+        expect(runHead(runOf(undefined, { mode: "quick", status: "executing" }), NOW).line).toBe("7f3a91c2");
+        const landPath = "C:\\wt\\7f3a91c2";
+        expect(runHead(runOf(undefined, { mode: "quick", status: "cancelled", landPath }), NOW).line).toBe(
+            `branch wave/${RUN_ID} kept`
+        );
     });
 
     it("done and landed: the settled elapsed time, then the landed commit's short form", () => {
@@ -418,6 +429,31 @@ describe("runTabCounts", () => {
     });
 });
 
+describe("runViews and shownView", () => {
+    it.each<[string, string | undefined, RunView, RunView[], RunView]>([
+        [
+            "an orchestrator run keeps every view",
+            "orchestrator",
+            "tasks",
+            ["tasks", "activity", "graph", "settings"],
+            "tasks",
+        ],
+        [
+            "a run of no known mode keeps every view",
+            undefined,
+            "graph",
+            ["tasks", "activity", "graph", "settings"],
+            "graph",
+        ],
+        ["a quick run opens on Activity", "quick", "tasks", ["activity", "settings"], "activity"],
+        ["a quick run has no Graph", "quick", "graph", ["activity", "settings"], "activity"],
+        ["a quick run keeps Settings", "quick", "settings", ["activity", "settings"], "settings"],
+    ])("%s", (_name, mode, picked, views, shown) => {
+        const run = runOf(undefined, { mode });
+        expect([runViews(run), shownView(run, picked)]).toEqual([views, shown]);
+    });
+});
+
 const evidence = (files: [string, number, number][], summary = ""): RunEvidence =>
     ({
         capturedts: NOW,
@@ -507,6 +543,35 @@ describe("stage rows", () => {
         expect(at("failed")).toMatchObject({ dot: "failed", word: "failed" });
     });
 
+    it.each<[string, PlanReviewStage, string]>([
+        [
+            "a failed review's findings",
+            {
+                state: "failed",
+                round: 1,
+                findings: "t-3 has no Verify",
+                reviewers: [{ lens: "full", state: "failed", text: "x" }],
+            },
+            "t-3 has no Verify",
+        ],
+        [
+            "with no findings, each reviewer's text",
+            {
+                state: "failed",
+                round: 1,
+                reviewers: [
+                    { lens: "spec", state: "failed", text: "the spec's row 4 has no task" },
+                    { lens: "deps", state: "passed" },
+                    { lens: "full", state: "failed", text: "t-2 edits a file t-5 owns" },
+                ],
+            },
+            "the spec's row 4 has no task\n\nt-2 edits a file t-5 owns",
+        ],
+        ["a passed review, none", { state: "passed", round: 1, findings: "nits", reviewers: [] }, ""],
+    ])("Plan review opens to %s", (_name, planreview, findings) => {
+        expect(planReviewRow({ ...MAIN, planreview }, [], NOW)?.findings).toBe(findings);
+    });
+
     it("Plan review times the stage from its first reviewer to its last verdict, or to now while reviewing", () => {
         const started = (ts: number, role = "plan-reviewer") => event(`s-${ts}`, "stage-session-started", ts, { role });
         const reviewed = (ts: number, state: string) => event(`r-${ts}`, "plan-reviewed", ts, { state });
@@ -558,6 +623,25 @@ describe("stage rows", () => {
         ],
     ])("a running stage reads verifying, then the step it is at: %s", (_name, final, word) => {
         expect(finalRow({ ...MAIN, check: "go vet", final }, [], NOW)).toMatchObject({ dot: "working", word });
+    });
+
+    it.each<[string, FinalStage, string]>([
+        ["waits", { state: "", round: 2 }, "round 2 · waits for every task"],
+        [
+            "passed",
+            {
+                state: "passed",
+                round: 2,
+                shots: [
+                    { name: "a", files: [] },
+                    { name: "b", files: [] },
+                ],
+            },
+            "round 2 · passed · 2 scenarios",
+        ],
+        ["failed", { state: "failed", round: 3, detail: "Check `go vet` exit 1" }, "round 3 · failed · Check"],
+    ])("past round 1 the stage's word names its round: %s", (_name, final, word) => {
+        expect(finalRow({ ...MAIN, check: "go vet", final }, [], NOW)?.word).toBe(word);
     });
 
     it("a failed stage names the step it failed at", () => {
