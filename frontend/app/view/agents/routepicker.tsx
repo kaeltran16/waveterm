@@ -3,6 +3,7 @@
 
 import { turnTransition } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
+import { useEscapeClose } from "@/app/hook/useEscapeClose";
 import { cn } from "@/util/util";
 import {
     autoUpdate,
@@ -19,7 +20,7 @@ import {
 } from "@floating-ui/react";
 import { useAtomValue } from "jotai";
 import { Check, ChevronDown, Plus, RotateCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import {
     buildPickerSections,
     emptyRouteLabel,
@@ -147,6 +148,10 @@ export function RoutePicker({
         whileElementsMounted: autoUpdate,
     });
     const { getReferenceProps, getFloatingProps } = useInteractions([useClick(context), useDismiss(context)]);
+
+    // counted as an open menu, so a surface's Escape does not leave with the picker still up
+    const dismiss = useCallback(() => setOpen(false), []);
+    useEscapeClose(open, dismiss, triggerRef);
 
     const close = () => {
         setOpen(false);

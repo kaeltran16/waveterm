@@ -1,8 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { switchSurface } from "@/app/view/jarvis/returnsurface";
 import { cn } from "@/util/util";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtomValue } from "jotai";
 import {
     Bot,
     FileCode2,
@@ -48,7 +49,7 @@ export const ITEMS: { key: SurfaceKey; label: string }[] = [
 ];
 
 export function NavRail({ model }: { model: AgentsViewModel }) {
-    const [active, setActive] = useAtom(model.surfaceAtom);
+    const active = useAtomValue(model.surfaceAtom);
     // each badge sits on the surface that shows what it counts, and the two add up to the needs-you list
     const { cockpit, hub } = useAtomValue(navBadgesAtomFor(model));
     const badges: Partial<Record<SurfaceKey, number>> = { cockpit, jarvis: hub };
@@ -64,7 +65,7 @@ export function NavRail({ model }: { model: AgentsViewModel }) {
             <button
                 key={key}
                 type="button"
-                onClick={() => setActive(key)}
+                onClick={() => switchSurface(model.surfaceAtom, key)}
                 // the label carries the item's name, so a 56px rail needs the accessible name here
                 aria-label={label}
                 title={label}

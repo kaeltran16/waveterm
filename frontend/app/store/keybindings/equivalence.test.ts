@@ -81,6 +81,7 @@ import {
     buildMemoryBindings,
     buildResMonBindings,
     buildSessionsBindings,
+    buildSettingsBindings,
 } from "./bindings";
 import { handleWaveEvent, initKeybindingDispatcher } from "./dispatcher";
 import { activeLeaderAtom } from "./leaderatom";
@@ -158,6 +159,7 @@ function registerAll(): void {
         ...buildCockpitBindings(),
         ...buildFilesBindings(),
         ...buildSessionsBindings(),
+        ...buildSettingsBindings(),
         ...buildMemoryBindings(),
         ...buildCodeBindings(model),
         ...buildJarvisBindings(),
@@ -1405,6 +1407,9 @@ const ROWS: Row[] = [
     // Sessions, Code, Setup
     ["Sessions: / searches", () => (surface("sessions"), present("[data-sessions-search]")), "/", "sessions:search"],
     ["Sessions: / with no search box", () => surface("sessions"), "/", "page"],
+    ["Settings: / searches", () => (surface("settings"), present("[data-settings-search]")), "/", "settings:search"],
+    ["Settings: Escape goes back", () => surface("settings"), "Escape", "surface:back-home"],
+    ["Setup: Escape goes back", () => surface("setup"), "Escape", "surface:back-home"],
     ["Code tree: j with no rows", () => (surface("code"), set(codeTreeFocusedAtom, true)), "j", "page"],
     ["Code tree: Enter with no rows", () => (surface("code"), set(codeTreeFocusedAtom, true)), "Enter", "page"],
     ["Memory: j with no rows", () => surface("setup"), "j", "page"],

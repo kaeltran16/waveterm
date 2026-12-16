@@ -1,17 +1,32 @@
 // Agent review scenario `agent-keys` (F2, F7, F11, F12, F14 `d`): the focus keys walk the tree in its rendered
 // order, booting and parked agents and terminals included; a Cockpit visit does not reorder the tree; a double
-// Ctrl+C on a plain terminal opens no close confirm; a terminal has no `d` chip. The roster is a fixture: a pinned
+// Ctrl+C on a plain terminal opens no close confirm; a terminal has no `d` chip; Ctrl+5 then Esc returns to the
+// agent at the same scroll. The roster is a fixture: a pinned
 // agent backed by a real tab with no controller (so its terminal mounts and nothing runs), an agent idle past the
 // grace window and a booting one, plus one real plain terminal tab. Keys are dispatched as keydown events from page
 // JS: CDP Input.dispatchKeyEvent often never reaches the WebView.
 
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { agentPage, closeTabs, makeTab, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { join } from "node:path";
+import {
+    agentPage,
+    assistantText,
+    closeTabs,
+    focusAgent,
+    makeTab,
+    restoreRoster,
+    setRoster,
+    userText,
+    writeTranscript,
+} from "./agent-page-fixtures.mjs";
 
 const NAME = "agent-keys";
 const PROJECT = "arc-verify-keys";
 const HOUR_MS = 3_600_000;
+// finished turns enough that the Rendered transcript scrolls at the verify viewport
+const TURNS = 20;
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
 
 // the tree's focusable rows, top to bottom, as rendered
@@ -97,6 +112,40 @@ const cancelModals = (h) =>
         return true;`
     );
 
+// the focused agent's Rendered transcript: scrolled up from its end, left by Ctrl+5 and reached again by Escape
+const leaveAndReturn = (h) =>
+    agentPage(
+        h,
+        `const model = agentsModel();
+        const scroller = () => [...document.querySelectorAll("[data-cockpit-surface-wrap] [data-rendered-scroll]")]
+            .find((e) => e.checkVisibility());
+        await until(() => scroller() != null && scroller().scrollHeight > scroller().clientHeight, 10000);
+        const sc = scroller();
+        if (sc == null) return { error: "no scrolling transcript" };
+        // a wheel up releases following, so a later render does not pull the view back to its end
+        sc.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
+        sc.scrollTop = Math.floor((sc.scrollHeight - sc.clientHeight) / 2);
+        await nap(400);
+        const before = { id: globalStore.get(model.focusIdAtom), top: Math.round(sc.scrollTop) };
+        const press = (init) => {
+            document.activeElement?.blur?.();
+            document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+        };
+        press({ key: "5", code: "Digit5", ctrlKey: true });
+        await until(() => globalStore.get(model.surfaceAtom) !== "agent", 3000);
+        const there = globalStore.get(model.surfaceAtom);
+        await nap(400);
+        press({ key: "Escape", code: "Escape" });
+        await until(() => globalStore.get(model.surfaceAtom) === "agent", 3000);
+        await nap(400);
+        return {
+            before,
+            there,
+            after: { id: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom),
+                top: Math.round(scroller()?.scrollTop ?? -1) },
+        };`
+    );
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ] then [ from outside any field, dispatched on `on` (the page's body when null): the surface after each
@@ -135,6 +184,7 @@ export default function (_kit) {
                         tabMeta: { "session:agent": "terminal" },
                     });
                     ctx.pinnedId = pinned.tabId;
+                    ctx.pinnedBlockId = pinned.blockId;
                     ctx.idleId = `arc-verify-keys-idle-${tag}`;
                     ctx.bootingId = `arc-verify-keys-booting-${tag}`;
                     ctx.termId = term.tabId;
@@ -331,6 +381,50 @@ export default function (_kit) {
                         control[0] !== ctx.pinnedId,
                     JSON.stringify({ onCockpit, onDiff, onTerminalAgent, terminal, control })
                 );
+
+                // 8. a key switch away and Escape back: the same agent, at the same scroll
+                ctx.dir = mkdtempSync(join(tmpdir(), "verify-agent-keys-"));
+                const transcriptPath = writeTranscript(
+                    ctx.dir,
+                    "keys-scroll",
+                    Array.from({ length: TURNS }, (_, i) => [
+                        userText(`Question ${i + 1}: what does this step do?`),
+                        assistantText(`Step ${i + 1} is wired.\n\nIts test passes, and the next step builds on it.`),
+                    ]).flat()
+                );
+                // Rendered needs a claude row with a block: the pinned fixture tab's, with no controller behind it
+                const readerId = ctx.pinnedId;
+                await setRoster(h, [
+                    {
+                        id: readerId,
+                        name: "keys-reader",
+                        task: "",
+                        state: "working",
+                        project: PROJECT,
+                        agent: "claude",
+                        blockId: ctx.pinnedBlockId,
+                        transcriptPath,
+                    },
+                ]);
+                await agentPage(
+                    h,
+                    `const R = await mod("app/view/agents/renderedmode.ts");
+                    globalStore.set(R.viewModeAtom(${JSON.stringify(readerId)}), "rendered");
+                    return true;`
+                );
+                await focusAgent(h, readerId);
+                const trip = await leaveAndReturn(h);
+                await h.shot(SHOT(8, "back-at-scroll"));
+                rec(
+                    "8. Ctrl+5 from an agent, then Esc, returns to that agent at the same scroll",
+                    trip.there === "files" &&
+                        trip.before.top > 0 &&
+                        trip.after.surface === "agent" &&
+                        trip.after.id === readerId &&
+                        trip.before.id === readerId &&
+                        trip.after.top === trip.before.top,
+                    JSON.stringify(trip)
+                );
                 return steps;
             },
             async teardown(h, ctx) {
@@ -346,6 +440,9 @@ export default function (_kit) {
                 }
                 await restoreRoster(h);
                 await closeTabs(h, ctx);
+                if (ctx.dir != null) {
+                    rmSync(ctx.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+                }
             },
         },
     ];

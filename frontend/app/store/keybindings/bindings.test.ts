@@ -117,6 +117,7 @@ import {
     buildMemoryBindings,
     buildResMonBindings,
     buildSessionsBindings,
+    buildSettingsBindings,
     closeTargetForDoubleCtrlC,
     ctrlCReachesSession,
 } from "./bindings";
@@ -267,6 +268,7 @@ describe("layer placement", () => {
             ...buildCockpitBindings(),
             ...buildAgentBindings(model),
             ...buildSessionsBindings(),
+            ...buildSettingsBindings(),
             ...buildFilesBindings(),
             ...buildCodeBindings(model),
             ...buildMemoryBindings(),
@@ -347,6 +349,12 @@ describe("Escape back to the Cockpit", () => {
         expect(b.keys).toBe("Escape");
         expect(b.when!(ctx("jarvis"))).toBe(true);
         expect(b.when!(ctx("cockpit"))).toBe(false);
+        // Settings and Setup too; a field or a dialog on them keeps the key
+        for (const surface of ["settings", "setup"] as const) {
+            expect(b.when!(ctx(surface)), surface).toBe(true);
+            expect(b.when!({ ...ctx(surface), editable: true }), surface).toBe(false);
+            expect(b.when!({ ...ctx(surface), modalOpen: true }), surface).toBe(false);
+        }
     });
 
     // an overlay that dismisses on Escape must also suppress this, or one press does both: closes the
@@ -2143,6 +2151,30 @@ describe("global bindings", () => {
             globalStore.set(graphPeekOpenAtom, false);
         });
 
+        it.each(["Ctrl:5", "g ,", "g ."])("returns to the surface %s left, then goes home", (keys) => {
+            const { model, bindings, find } = build("agent");
+            bindings.find((b) => b.keys === keys)!.run(ctx("agent"));
+            const there = globalStore.get(model.surfaceAtom) as SurfaceKey;
+            expect(there).not.toBe("agent");
+            find("surface:back-home").run(ctx(there));
+            expect(globalStore.get(model.surfaceAtom)).toBe("agent");
+            find("surface:back-home").run(ctx("agent"));
+            expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
+        });
+
+        // Diff keeps its compare when left by a key, and nothing on Settings or Setup could clear it
+        it("a compare left on Diff does not hold Escape on Settings or Setup", () => {
+            globalStore.set(diffScopeAtom, {
+                cwd: "/repo",
+                origin: { kind: "project", name: "p" },
+                range: { kind: "compare", a: "main", b: "dev", from: { kind: "working" } },
+            } as any);
+            const b = build().find("surface:back-home");
+            expect(b.when!(at("settings"))).toBe(true);
+            expect(b.when!(at("setup"))).toBe(true);
+            expect(b.when!(at("jarvis"))).toBe(false);
+        });
+
         it("goes home when no jump brought the user here", () => {
             const { model, find } = build("jarvis");
             find("surface:back-home").run(ctx("jarvis"));
@@ -3630,6 +3662,27 @@ describe("sessions surface bindings", () => {
     it("sessions:search lets the key pass when the field is not on screen", () => {
         vi.stubGlobal("document", { querySelector: () => null });
         expect(search().run(on)).toBe(false);
+    });
+});
+
+describe("settings surface bindings", () => {
+    const on = ctx("settings");
+    const search = () => buildSettingsBindings().find((b) => b.id === "settings:search")!;
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("settings:search focuses the search field on the settings surface", () => {
+        const el = { focus: vi.fn() };
+        const querySelector = vi.fn(() => el);
+        vi.stubGlobal("document", { querySelector });
+        const b = search();
+        expect(b.keys).toBe("/");
+        expect(b.when!(on)).toBe(true);
+        expect(b.when!(ctx("sessions"))).toBe(false);
+        expect(b.when!({ ...on, editable: true })).toBe(false);
+        expect(b.when!({ ...on, modalOpen: true })).toBe(false);
+        expect(b.run(on)).toBeUndefined();
+        expect(querySelector).toHaveBeenCalledWith("[data-settings-search]");
+        expect(el.focus).toHaveBeenCalledOnce();
     });
 });
 

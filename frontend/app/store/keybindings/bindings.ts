@@ -164,7 +164,7 @@ import {
 import { checkJiraOpenAtom } from "@/app/view/jarvis/jiracheck";
 import { openTarget, peekTarget } from "@/app/view/jarvis/openref";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
-import { backToOrigin } from "@/app/view/jarvis/returnsurface";
+import { backToOrigin, switchSurface } from "@/app/view/jarvis/returnsurface";
 import { listNavAtom } from "./listnav";
 import { TO_PAGE, type Binding, type KeyContext } from "./types";
 
@@ -225,9 +225,22 @@ const navigateStrict = (ctx: KeyContext) => !ctx.editable && !ctx.modalOpen;
 // layer yields to. An overlay-layer Escape beside it cannot be ordered under it, so it stands down here instead.
 const noEscapeMenuOpen = () => globalStore.get(escapeMenusOpenAtom) === 0;
 
-// Deep (non-home) surfaces whose Escape returns to the Cockpit. Excludes cockpit (already home), agent
-// (owns Escape via buildAgentBindings: exit fullscreen / back), and settings.
-const ESC_HOME_SURFACES = new Set<SurfaceKey>(["jarvis", "sessions", "files", "usage", "code", "boards"]);
+// Deep (non-home) surfaces whose Escape goes back, else to the Cockpit. Excludes cockpit (already home) and agent
+// (owns Escape via buildAgentBindings: exit fullscreen / back).
+const ESC_HOME_SURFACES = new Set<SurfaceKey>([
+    "jarvis",
+    "sessions",
+    "files",
+    "usage",
+    "code",
+    "boards",
+    "setup",
+    "settings",
+]);
+
+// surfaces whose Escape a compare does not hold: Diff, where files:exit-compare takes it, and Setup and Settings,
+// which must lead back to the surface the user came from even with a compare left on
+const ESC_PAST_COMPARE = new Set<SurfaceKey>(["files", "setup", "settings"]);
 
 // Escape on a deep surface navigates (back, else home) only when nothing on screen owns it. A surface's own Escape
 // (Diff's compare and filters, a board's selection, Usage's Back step) and Hub's plan menu win by layer; these are
@@ -251,7 +264,7 @@ const escapeNavigates = (ctx: KeyContext): boolean =>
     // on Diff, files:exit-compare takes Escape by layer; a compare left on after leaving Diff has always held
     // Escape on the other deep surfaces too, which this keeps. The DAG modal is not here: over Hub it counts as a
     // modal (deriveKeyContext), and only Hub mounts it, so its state left set elsewhere owns nothing
-    !(ctx.surface !== "files" && globalStore.get(compareOnAtom));
+    !(!ESC_PAST_COMPARE.has(ctx.surface) && globalStore.get(compareOnAtom));
 
 // Usage's By work Back step while Usage shows, else null. The three atoms are all read whatever they
 // hold, so the PREDICATE_ATOMS completeness sweep sees each of them.
@@ -369,7 +382,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         group: "Global",
         label: `Jump to ${surface}`,
         paletteHidden: true, // duplicates the go-target for the same surface, with a worse label
-        run: () => globalStore.set(model.surfaceAtom, surface),
+        run: () => switchSurface(model.surfaceAtom, surface),
     }));
 
     const goBindings: Binding[] = GO_TARGETS.map((t) => ({
@@ -379,7 +392,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         group: "Go to",
         label: t.label,
         when: navigate,
-        run: () => globalStore.set(model.surfaceAtom, t.surface),
+        run: () => switchSurface(model.surfaceAtom, t.surface),
     }));
 
     return [
@@ -2283,6 +2296,27 @@ export function buildSessionsBindings(): Binding[] {
             when: (ctx) => ctx.surface === "sessions" && !ctx.editable && !ctx.modalOpen,
             run: () => {
                 const el = document.querySelector<HTMLInputElement>("[data-sessions-search]");
+                if (el == null) {
+                    return false;
+                }
+                el.focus();
+            },
+        },
+    ];
+}
+
+// Settings-surface keys, registered by the surface while it is mounted
+export function buildSettingsBindings(): Binding[] {
+    return [
+        {
+            id: "settings:search",
+            layer: "surface",
+            keys: "/",
+            group: "Settings",
+            label: "Search settings",
+            when: (ctx) => ctx.surface === "settings" && !ctx.editable && !ctx.modalOpen,
+            run: () => {
+                const el = document.querySelector<HTMLInputElement>("[data-settings-search]");
                 if (el == null) {
                     return false;
                 }

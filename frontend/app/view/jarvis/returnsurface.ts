@@ -1,10 +1,10 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Where each jump came from. Opening an item on another surface remembers the surface the user was on, and
-// going back (Escape, or closing the DAG modal the jump opened) returns there. The trail
-// holds only jumps made through landOn: moving by hand (the rail, a surface chord) clears it, so a back long
-// after the user moved on never pulls them somewhere stale. It restores the surface, not the selection on it.
+// Where each move came from. Opening an item on another surface (landOn) or switching by key or rail
+// (switchSurface) remembers the surface the user was on, and going back (Escape, or closing the DAG modal a jump
+// opened) returns there. A hand switch starts the trail over, so a back never pulls the user somewhere stale, and
+// any other set of the surface clears it. It restores the surface, not the selection on it.
 
 import { globalStore } from "@/app/store/jotaiStore";
 import type { PrimitiveAtom } from "jotai";
@@ -64,6 +64,16 @@ export function landOn(surfaceAtom: SurfaceAtom, to: SurfaceKey, closer?: Return
     landed = { from, closer };
     trail.push(landed);
     move(surfaceAtom, to);
+}
+
+// A move by key or rail: the trail starts over at the surface left. Picking the surface already shown moves
+// nothing, so it keeps the trail.
+export function switchSurface(surfaceAtom: SurfaceAtom, to: SurfaceKey): void {
+    if (globalStore.get(surfaceAtom) === to) {
+        return;
+    }
+    forgetOrigin();
+    landOn(surfaceAtom, to);
 }
 
 // A jump that opens something over its destination (the DAG over Hub) hands the return to that. onReturn

@@ -13,6 +13,8 @@ import { DrawCheck } from "@/app/element/drawcheck";
 import { errorNudge, MOTION } from "@/app/element/motiontokens";
 import { searchFieldKeys } from "@/app/element/searchfieldkeys";
 import { atoms, getApi, getSettingsKeyAtom } from "@/app/store/global";
+import { buildSettingsBindings } from "@/app/store/keybindings/bindings";
+import { useKeybindings } from "@/app/store/keybindings/store";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { REGION_LABEL } from "@/app/view/jarvis/briefstyle";
@@ -254,6 +256,9 @@ export function SettingsSurface({ model }: { model: AgentsViewModel }) {
     const visibleSections = useMemo(() => filterSections(sections, query), [sections, query]);
     const selected = resolveSelection(visibleSections, wanted);
     const bindings = useRowBindings(sections);
+    // stable array: run() reads the DOM, so it never needs rebuilding
+    const keys = useMemo(() => buildSettingsBindings(), []);
+    useKeybindings(keys);
 
     // keyed on the atom so a deep link made while Settings is already open still moves the selection
     const pendingSection = useAtomValue(pendingSettingsSectionAtom);

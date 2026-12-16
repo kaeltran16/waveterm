@@ -47,7 +47,7 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
 | `Ctrl`+`Shift`+`N` | Launch a Pi tab in the focused agent's folder, else the first project's; with neither, the New agent window opens |
 | `Ctrl`+`G` | Open the `g` leader from inside a field or the terminal |
 | `?` | Keyboard shortcuts (the cheat sheet) |
-| `Esc` | On Hub, Sessions, Diff, Usage, Code and Boards, with nothing there owning `Esc`: back to the surface you jumped from, else to the Cockpit |
+| `Esc` | On Hub, Sessions, Diff, Usage, Code, Boards, Setup and Settings, with nothing there owning `Esc`: back to the surface you came from, else to the Cockpit. A switch by `Ctrl`+number, `g` or the rail remembers the surface left; jumps opened from there walk back one at a time first |
 | `Esc` | With a dropdown menu open: close it |
 
 Setup and Settings have no `Ctrl`+number: the positions follow `SURFACE_ORDER`
@@ -156,7 +156,7 @@ it to the left side.
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
 | `Ctrl`+`C` `Ctrl`+`C` (within 500ms) | Close the focused agent (works inside the terminal). On a plain terminal both presses go to the shell; in Rendered the first press stops a running turn, and with text selected it copies instead |
 | `Enter` | Close an open shell task or job output peek (outside a field and a focused button). While one is open, `j` / `k` and the arrows move nothing under it |
-| `Esc` | Close an open shell task output peek, else an open subagent (back to the parent where it was scrolled), else exit fullscreen, else back to where you jumped from, else to the Cockpit. Under a brainstorm, canvas or judge center in Terminal, `Esc` stays on the agent |
+| `Esc` | Close an open shell task output peek, else an open subagent (back to the parent where it was scrolled), else exit fullscreen, else back to where you came from, else to the Cockpit. Under a brainstorm, canvas or judge center in Terminal, `Esc` stays on the agent |
 | `Enter` / `Esc` | With focus inside an open code peek card: open the peeked file in Code at the clicked line / close the card (a File tab's card keeps its tab: see the pane's tab keys). With focus in the terminal, `Esc` still reaches the agent and leaves the card open |
 
 `b`, `c` and `Shift`+`J` each open their own view while another one shows, so with several tabs in the Rendered pane
@@ -329,7 +329,13 @@ The canvas keeps Excalidraw's own tool keys while it has focus.
 
 | Keys | Action |
 |---|---|
-| `Esc` | Clear the board's selection or drop its tool, else, on a board opened from an agent (Open on a Board tab row or a drawer toast), back to that agent; on any other, back to the Cockpit |
+| `Esc` | Clear the board's selection or drop its tool, else, on a board opened from an agent (Open on a Board tab row or a drawer toast), back to that agent; on any other, back to the surface you came from, else to the Cockpit |
+
+## Settings
+
+| Key | Action |
+|---|---|
+| `/` | Search settings |
 
 ## Setup: Memory tab
 

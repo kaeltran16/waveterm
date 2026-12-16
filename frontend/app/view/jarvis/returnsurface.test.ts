@@ -5,7 +5,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { atom } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SurfaceKey } from "../agents/agents";
-import { backToOrigin, forgetOrigin, landOn, returnToOrigin, returnWhenClosed } from "./returnsurface";
+import { backToOrigin, forgetOrigin, landOn, returnToOrigin, returnWhenClosed, switchSurface } from "./returnsurface";
 
 const surfaceAtom = atom<SurfaceKey>("agent");
 const surface = () => globalStore.get(surfaceAtom);
@@ -70,7 +70,7 @@ describe("return to the surface a jump left", () => {
         expect(surface()).toBe("jarvis");
     });
 
-    it("forgets the trail once the user moves by hand", () => {
+    it("forgets the trail once something else sets the surface", () => {
         landOn(surfaceAtom, "jarvis", "dag");
         globalStore.set(surfaceAtom, "usage");
         globalStore.set(surfaceAtom, "jarvis");
@@ -119,5 +119,37 @@ describe("back over a jump", () => {
         // the DAG the first jump opened still returns to where that jump began
         returnToOrigin("dag");
         expect(surface()).toBe("agent");
+    });
+});
+
+describe("a hand switch, by key or rail", () => {
+    it.each<[string, () => void, SurfaceKey[]]>([
+        [
+            "replaces a router trail",
+            () => (landOn(surfaceAtom, "jarvis"), switchSurface(surfaceAtom, "usage")),
+            ["jarvis"],
+        ],
+        [
+            "takes a router jump on top of it, walked back one at a time",
+            () => (switchSurface(surfaceAtom, "settings"), landOn(surfaceAtom, "usage")),
+            ["settings", "agent"],
+        ],
+        [
+            "onto Agent remembers the surface left",
+            () => (switchSurface(surfaceAtom, "files"), switchSurface(surfaceAtom, "agent")),
+            ["files"],
+        ],
+        [
+            "onto the surface already shown keeps the trail",
+            () => (landOn(surfaceAtom, "jarvis"), switchSurface(surfaceAtom, "jarvis")),
+            ["agent"],
+        ],
+    ])("%s", (_name, moves, visited) => {
+        moves();
+        const walked: SurfaceKey[] = [];
+        while (backToOrigin()) {
+            walked.push(surface());
+        }
+        expect(walked).toEqual(visited);
     });
 });
