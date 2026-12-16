@@ -328,6 +328,20 @@ func TestMidTurnAutoCompactionDoesNotEndTheTurn(t *testing.T) {
 	}
 }
 
+// a worker settled at boot, before the loops start, can open a conductor with its notice: that one runs on
+func TestStartLoopsLeavesAConductorOpenedSinceTheBoot(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	StartLoops(ctx)
+
+	if !armed(t, c.blockId) {
+		t.Error("the conductor opened since the boot was stopped")
+	}
+}
+
 // at boot no conductor's process survived: each armed block is disarmed before a resync replays its prompt, and each
 // conductor still at its initiative is listed again as of its transcript's last write
 func TestStartLoopsSettlesConductorsAtBoot(t *testing.T) {

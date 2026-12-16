@@ -534,7 +534,7 @@ func TestNoticeHeldForAParentWithNoProcessIsDeliveredOnceWhenItRuns(t *testing.T
 
 // a conductor's worker that settles is heard ended once, with its outcome and its turn's whole answer
 func TestConductorsWorkerSettlingIsHeardEnded(t *testing.T) {
-	const running, noProcess, gone = "running", "with no process", "gone"
+	const running, noProcess, gone, owed = "running", "with no process", "gone", "gone, its initiative live"
 	const answer = "Fixed the parser.\nThe details follow."
 	cases := []struct {
 		name, parent string
@@ -544,6 +544,8 @@ func TestConductorsWorkerSettlingIsHeardEnded(t *testing.T) {
 		{"its notice delivered", running, true, "done|" + answer},
 		{"its notice held", noProcess, true, "done|" + answer},
 		{"its parent gone", gone, true, "orphaned|" + answer},
+		{"its parent gone, its notice owed to the initiative", owed, true, "done|" + answer},
+		{"no conductor's worker, its parent gone", owed, false, ""},
 		{"not a conductor's worker", running, false, ""},
 	}
 	for _, c := range cases {
@@ -555,8 +557,9 @@ func TestConductorsWorkerSettlingIsHeardEnded(t *testing.T) {
 				got = append(got, outcome+"|"+answer)
 			}
 			t.Cleanup(func() { WorkerEnded = prev })
+			fakeInitiative(t, c.parent == owed)
 			parentTab := uuid.NewString()
-			if c.parent != gone {
+			if c.parent != gone && c.parent != owed {
 				var parentBlock string
 				parentTab, parentBlock = f.agent(t, "", false)
 				f.running[parentBlock] = c.parent == running
@@ -579,6 +582,10 @@ func TestConductorsWorkerSettlingIsHeardEnded(t *testing.T) {
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("heard %q, want %q", got, want)
+			}
+			raised := c.parent == gone || (c.parent == owed && !c.stamped)
+			if _, _, marked := orphanMark(t, workerTab); marked != raised {
+				t.Errorf("marked orphaned %v, want %v", marked, raised)
 			}
 		})
 	}
@@ -747,10 +754,12 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		blockMeta waveobj.MetaMapType
 		tabMeta   waveobj.MetaMapType
 		child     bool
-		viewed    bool   // the tab the Agent surface shows
-		finished  bool   // its parent settled the work it was started for
-		byParent  bool   // its parent closes it with CloseWorker instead of waiting for the sweep
-		job       string // "running" or "ended": a plain job it started
+		viewed    bool          // the tab the Agent surface shows
+		finished  bool          // its parent settled the work it was started for
+		byParent  bool          // its parent closes it with CloseWorker instead of waiting for the sweep
+		job       string        // "running" or "ended": a plain job it started
+		owing     bool          // its initiative still owes its notice to its next conductor
+		adopted   time.Duration // how long ago a new conductor took it over, 0 for never
 		closed    bool
 	}{
 		{name: "stopped an hour", age: stoppedTabTTL, closed: true},
@@ -774,13 +783,19 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		{name: "work finished, a job it started runs", age: time.Minute, finished: true, job: "running"},
 		{name: "closed by its parent, a job it started runs", age: time.Minute, byParent: true, job: "running"},
 		{name: "a job it started ended", age: stoppedTabTTL, job: "ended", closed: true},
+		{name: "its notice waits for its initiative's next conductor", age: stoppedTabTTL, owing: true},
+		{name: "work finished, its notice waits for the next conductor", age: time.Minute, finished: true, owing: true},
+		{name: "taken over by a new conductor a minute ago", age: 2 * stoppedTabTTL, adopted: time.Minute},
+		{name: "taken over by a new conductor an hour ago", age: 2 * stoppedTabTTL, adopted: stoppedTabTTL, closed: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fakeLife(t)
 			prevFinished := WorkFinished
 			WorkFinished = func(context.Context, *waveobj.Tab) bool { return tc.finished }
-			t.Cleanup(func() { WorkFinished = prevFinished })
+			prevOwes := InitiativeOwes
+			InitiativeOwes = func(context.Context, *waveobj.Tab) bool { return tc.owing }
+			t.Cleanup(func() { WorkFinished, InitiativeOwes = prevFinished, prevOwes })
 			ctx := context.Background()
 			parentTab, _ := f.agent(t, "", false)
 			tabMeta := waveobj.MetaMapType{metaTabHarness: "claude", MetaParentTab: parentTab}
@@ -801,6 +816,16 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 				runningJob(t, tabId)
 			case "ended":
 				endedJob(t, tabId, parentTab)
+			}
+			if tc.adopted != 0 {
+				oref := waveobj.MakeORef(waveobj.OType_Tab, tabId)
+				orphan := waveobj.MetaMapType{MetaParentTab: uuid.NewString(), MetaWorkerInitiative: "effort:eff-1"}
+				if _, err := wstore.UpdateObjectMeta(ctx, oref, orphan, false); err != nil {
+					t.Fatal(err)
+				}
+				f.now = f.now.Add(-tc.adopted)
+				AdoptWorkers(ctx, func(w *waveobj.Tab) string { return map[bool]string{true: parentTab}[w.OID == tabId] })
+				f.now = f.now.Add(tc.adopted)
 			}
 			tabIds := []string{parentTab, tabId}
 			if tc.child {
@@ -862,11 +887,12 @@ func TestWorkerExitingOnItsOwnEndsDisarmed(t *testing.T) {
 
 // a worker whose process exits on its own with its notice owed (a failed launch, a crash) tells its parent it exited
 func TestWorkerExitingWithItsNoticeOwedEndsExited(t *testing.T) {
-	const running, noProcess, gone = "running", "with no process", "gone"
+	const running, noProcess, gone, owed = "running", "with no process", "gone", "gone, its initiative live"
 	cases := []struct{ name, parent, outcome string }{
 		{"its parent running", running, jarvis.WorkerEnd_Exited},
 		{"its parent with no process", noProcess, jarvis.WorkerEnd_Exited},
 		{"its parent gone", gone, jarvis.WorkerEnd_Orphaned},
+		{"its parent gone, its notice owed to the initiative", owed, jarvis.WorkerEnd_Exited},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -875,8 +901,9 @@ func TestWorkerExitingWithItsNoticeOwedEndsExited(t *testing.T) {
 			prev := WorkerEnded
 			WorkerEnded = func(_ context.Context, _ *waveobj.Tab, outcome, _ string) { heard = append(heard, outcome) }
 			t.Cleanup(func() { WorkerEnded = prev })
+			in := fakeInitiative(t, c.parent == owed)
 			parentTab, parentBlock := uuid.NewString(), ""
-			if c.parent != gone {
+			if c.parent != gone && c.parent != owed {
 				parentTab, parentBlock = f.agent(t, "", false)
 				f.running[parentBlock] = c.parent == running
 			}
@@ -913,6 +940,10 @@ func TestWorkerExitingWithItsNoticeOwedEndsExited(t *testing.T) {
 			case gone:
 				if _, _, marked := orphanMark(t, workerTab); !marked {
 					t.Error("the exited worker of a gone parent is not raised as an orphan")
+				}
+			case owed:
+				if _, _, marked := orphanMark(t, workerTab); marked || !slices.Equal(in.owed, []string{exitNotice}) {
+					t.Errorf("marked orphaned %v, the initiative owed %q; want the exit notice alone", marked, in.owed)
 				}
 			}
 		})

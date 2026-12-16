@@ -442,10 +442,11 @@ func sameTab(attached, tabId string) bool {
 // tests in other packages replace it.
 var Post = func(ctx context.Context, effortOID, line string) {}
 
-// NoteStatus is the agent-status feed: the conductor's session state, its kickoff's form and the usage limits are read
-// from it.
+// NoteStatus is the agent-status feed: the conductor's session state, its kickoff's form, the moments it takes workers
+// over and the usage limits are read from it.
 func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
 	attachKickoffForm(ctx, data)
+	noteWorkers(ctx, data)
 	noteSession(ctx, data)
 	noteUsage(ctx, data)
 }
@@ -491,9 +492,16 @@ func StartLoops(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				sessionTick(ctx)
-				usageTick(ctx)
+				tick(ctx)
 			}
 		}
 	}()
+}
+
+// tick is the minute's upkeep. Workers are taken over first, so a conductor just reopened is not told nothing of its own
+// is live.
+func tick(ctx context.Context) {
+	takeOverWorkers(ctx)
+	sessionTick(ctx)
+	usageTick(ctx)
 }

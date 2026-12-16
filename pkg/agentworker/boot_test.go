@@ -41,6 +41,7 @@ func TestResumeWorkersAtBoot(t *testing.T) {
 		wantStatus string // "" when nothing is published
 		wantMark   bool
 		wantAnswer string
+		initiative bool // a conductor's worker, whose initiative takes its notices
 	}{
 		{name: "mid-task worker resumes with the nudge", armed: true, owed: true, wantStart: true, wantArmed: true, wantStatus: baseds.AgentState_Working},
 		{name: "armed worker with no notice owed is disarmed", armed: true, wantStatus: baseds.AgentState_Idle},
@@ -51,6 +52,8 @@ func TestResumeWorkersAtBoot(t *testing.T) {
 			answer: "Fixed  the refresh\nDetails follow.", wantStatus: baseds.AgentState_Idle, wantMark: true, wantAnswer: "Fixed the refresh"},
 		{name: "stopped worker with its parent gone raises no earlier turn's answer", owed: true, parentGone: true,
 			wantStatus: baseds.AgentState_Idle, wantMark: true},
+		{name: "refused resume of a conductor's worker, the conductor gone, owes the initiative", armed: true, owed: true, gateRefuse: true,
+			parentGone: true, initiative: true, answer: "Fixed the refresh", wantStatus: baseds.AgentState_Idle},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -76,7 +79,11 @@ func TestResumeWorkersAtBoot(t *testing.T) {
 			if err := os.Chtimes(transcript, idleAt, idleAt); err != nil {
 				t.Fatal(err)
 			}
+			in := fakeInitiative(t, c.initiative)
 			tabMeta := waveobj.MetaMapType{"session:agent": "claude"}
+			if c.initiative {
+				tabMeta[MetaWorkerInitiative] = "effort:eff-1"
+			}
 			if !c.notWorker {
 				parentTab := uuid.NewString()
 				if !c.parentGone {
@@ -125,11 +132,18 @@ func TestResumeWorkersAtBoot(t *testing.T) {
 					t.Errorf("args = %q, want %q", got, wantArgs)
 				}
 			}
-			if got, want := meta.GetBool(MetaNoticeOwed, false), c.owed && !c.wantMark; got != want {
+			if got, want := meta.GetBool(MetaNoticeOwed, false), c.owed && !c.wantMark && !c.initiative; got != want {
 				t.Errorf("notice owed = %v, want %v", got, want)
 			}
 			if _, answer, marked := orphanMark(t, tabId); marked != c.wantMark || answer != c.wantAnswer {
 				t.Errorf("orphan mark %v answer %q, want %v answer %q", marked, answer, c.wantMark, c.wantAnswer)
+			}
+			var wantOwed []string
+			if c.initiative {
+				wantOwed = []string{agentmsg.WorkerExitNotice("", tabId, nil)}
+			}
+			if !slices.Equal(in.owed, wantOwed) {
+				t.Errorf("the initiative is owed %q, want %q", in.owed, wantOwed)
 			}
 			oref := waveobj.MakeORef(waveobj.OType_Block, blockId).String()
 			events := wps.Broker.ReadEventHistory(wps.Event_AgentStatus, oref, 1)

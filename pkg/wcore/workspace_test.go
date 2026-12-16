@@ -87,3 +87,41 @@ func TestDeleteTabBroadcastsUnlessTheCallerCollects(t *testing.T) {
 		})
 	}
 }
+
+// a close can open a tab in its own workspace: a worker's notice that the close leaves owed opens a new conductor
+func TestDeleteTabKeepsATabCreatedDuringTheClose(t *testing.T) {
+	ctx := waveobj.ContextWithUpdates(context.Background())
+	wsId, tabId := uuid.NewString(), uuid.NewString()
+	if err := wstore.DBInsert(ctx, &waveobj.Tab{OID: tabId, Meta: waveobj.MetaMapType{}}); err != nil {
+		t.Fatal(err)
+	}
+	ws := &waveobj.Workspace{OID: wsId, TabIds: []string{tabId}, ActiveTabId: tabId, Meta: waveobj.MetaMapType{}}
+	if err := wstore.DBInsert(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	var created string
+	old := AgentTabCloseHook
+	t.Cleanup(func() { AgentTabCloseHook = old })
+	AgentTabCloseHook = func(ctx context.Context, _ string) {
+		var err error
+		if created, err = CreateTab(ctx, wsId, "opened meanwhile", false, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	active, err := DeleteTab(ctx, wsId, tabId, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := GetWorkspace(ctx, wsId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.TabIds, []string{created}) {
+		t.Errorf("the workspace holds %q, want only the tab created during the close, %s", got.TabIds, created)
+	}
+	if active != created || got.ActiveTabId != created {
+		t.Errorf("active tab: returned %q, stored %q, want %s", active, got.ActiveTabId, created)
+	}
+}

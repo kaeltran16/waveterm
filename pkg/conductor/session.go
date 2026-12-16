@@ -370,6 +370,10 @@ func settleAtBoot(ctx context.Context) {
 		if a == nil || a.Conductor == "" {
 			continue
 		}
+		// one that runs was opened since the boot, by a worker settled before this
+		if s := sessionOf(ctx, a.Conductor); s != nil && sessionRunning(s.blockId) {
+			continue
+		}
 		if err := jarvis.StopRunWorker(ctx, a.Conductor); err != nil {
 			log.Printf("conductor: boot: disarming the conductor of initiative %s: %v", e.OID, err)
 		}

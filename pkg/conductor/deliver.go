@@ -54,6 +54,9 @@ var (
 func init() {
 	Post = post
 	agentworker.ConductorNotice = takeNotice
+	agentworker.InitiativeTakes = initiativeTakes
+	agentworker.InitiativeNotice = initiativeNotice
+	agentworker.InitiativeOwes = OwesNoticeOf
 	agentworker.ConductorTabClosed = tabClosed
 	agentworker.WorkFinished = workFinished
 	agentworker.WorkerStarted = workerStarted
@@ -291,6 +294,10 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 		return true
 	}
 	s := sessionOf(ctx, a.Conductor)
+	// what a closing session is typed is lost with it, though its process still runs
+	if s != nil && agentworker.TabClosing(s.tabId) {
+		s = nil
+	}
 	if s == nil {
 		// the person's held lines stay held: the replacement types them at its first prompt
 		owed := len(a.Pending) + len(a.PersonHeld)
@@ -418,6 +425,7 @@ func replaceLocked(ctx context.Context, e *waveobj.Effort) {
 		return
 	}
 	drop(ctx, e.OID, len(lines))
+	takeOverWorkers(ctx)
 }
 
 // resumeLocked restarts a stopped conductor's own session: into a compaction when one is due, since a resume past the
@@ -531,6 +539,12 @@ func takeNotice(ctx context.Context, parentTabId, notice string) bool {
 		log.Printf("conductor: owing a worker notice to initiative %s: %v", oid, err)
 		return false
 	}
+	deliverApart(oid)
+	return true
+}
+
+// deliverApart delivers what the initiative owes outside the caller's locks and context.
+func deliverApart(oid string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), deliverTimeout)
 		defer cancel()
@@ -538,5 +552,4 @@ func takeNotice(ctx context.Context, parentTabId, notice string) bool {
 		defer mu.Unlock()
 		deliverLocked(ctx, oid)
 	}()
-	return true
 }
