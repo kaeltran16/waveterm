@@ -1,8 +1,8 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// The strip above an open board's canvas, the same in the workspace board tab and the Boards surface: the board's
-// drawings row on its left, and the Edit switch pinned at its right end.
+// The strip above an open board's canvas on the Boards surface: the board's drawings row on its left, and the Edit
+// switch pinned at its right end.
 
 import { cardVariants, indicatorSlide } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
