@@ -10,8 +10,9 @@ import { formatAgeShort, formatTokens, type AgentVM } from "./agentsviewmodel";
 import { samePath } from "./projectoverviewmodel";
 import { leadAgentOf, runProgress, runTitle, type Lineage } from "./runlineage";
 import { runtimeMeta } from "./runtimemeta";
-import type { LiveSession } from "./sessionsarchivestore";
+import { sessionTitle, type LiveSession } from "./sessionsarchivestore";
 import { sessionKey } from "./sessionsruns";
+import { runFacts, runWord, type WordTone } from "./statuswords";
 import { cockpitTileOf } from "./workrefnavmodel";
 
 export const HISTORY_WINDOW_DAYS = 30;
@@ -22,9 +23,12 @@ export type HistoryRunItem = {
     key: string;
     runId: string;
     title: string;
-    line: string;
+    word: string;
+    tone: WordTone;
+    // its settled tasks of all, "" with no plan
+    count: string;
+    // what the word leaves out, "" when nothing
     warn: string;
-    tone: "ok" | "warn" | "muted";
     ts: number;
 };
 
@@ -47,52 +51,26 @@ export type HistoryEntry =
 
 export type HistoryEffort = Pick<EffortSummary, "title" | "done" | "total">;
 
-export function sessionTitle(s: LiveSession): string {
-    return s.task || "(untitled session)";
-}
-
 // the window's top-level runs: a task's, a stage's or a lead's child run belongs to its parent run, which is listed
 export function historyRuns(runs: Run[], now: number): Run[] {
     const since = now - HISTORY_WINDOW_MS;
     return runs.filter((r) => !r.taskid && !r.stagerole && !r.parentleadoref && r.createdts >= since);
 }
 
-const CANCELLED_WARN = " · cancelled";
-
-// a failed Final cancels the dag and holds the land, so it names the cause before either
-function runWarn(run: Run, dag: TaskGroup | undefined): Pick<HistoryRunItem, "warn" | "tone"> {
-    if (dag?.final?.state === "failed" || run.evidence?.verification?.state === "failed") {
-        return { warn: " · Final failed", tone: "warn" };
-    }
-    if (run.land?.state === "held") {
-        return { warn: " · land held", tone: "warn" };
-    }
-    if (run.status === "cancelled" || dag?.status === "cancelled") {
-        return { warn: CANCELLED_WARN, tone: "muted" };
-    }
-    return { warn: "", tone: "ok" };
-}
-
 export function runItem(run: Run, dag?: TaskGroup): HistoryRunItem {
-    const landed = run.land?.state === "landed";
-    const warn = runWarn(run, dag);
-    let line: string;
-    if (dag != null) {
-        const { done, total } = runProgress(dag);
-        line = `${done}/${total} tasks${landed ? " · merged" : ""}`;
-    } else if (warn.warn === CANCELLED_WARN) {
-        // the warn already names the cancel, so the status would only repeat it
-        line = "";
-    } else {
-        line = landed ? "merged" : run.status;
-    }
+    const word = runWord(runFacts(run, dag));
+    // an ended run's word says how it ended, so a final stage that failed under it is said after
+    const finalFailed = dag?.final?.state === "failed" || run.evidence?.verification?.state === "failed";
+    const { done, total } = runProgress(dag);
     // runTitle without a dag is the run's plan title, else the goal's first line, initiative refs stripped
     return {
         key: `run:${run.id}`,
         runId: run.id,
         title: runTitle(run, undefined),
-        line,
-        ...warn,
+        word: word.text,
+        tone: finalFailed ? "error" : word.tone,
+        count: total > 0 ? `${done}/${total} tasks` : "",
+        warn: finalFailed && word.key !== "final-failed" ? "final failed" : "",
         ts: run.createdts,
     };
 }

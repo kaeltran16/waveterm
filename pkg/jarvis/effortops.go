@@ -535,6 +535,11 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			if !replaced {
 				e.Chunks[idx].WorkRefs = append(e.Chunks[idx].WorkRefs, ref)
 			}
+			// a chunk with work on it is in progress; detaching later does not undo that
+			if e.Chunks[idx].Status == "pending" {
+				e.Chunks[idx].Status = "active"
+				chunkNote(e, idx, "activated", now, by)
+			}
 			chunkNote(e, idx, workNote(op.Kind, op.ORef, "attached"), now, by)
 		case "detachWork":
 			removeRef := func(idx int) bool {

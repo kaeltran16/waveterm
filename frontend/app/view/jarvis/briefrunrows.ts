@@ -8,10 +8,19 @@
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { projectLabel } from "@/app/view/agents/projectlabel";
+import { isTerminal } from "@/app/view/agents/runmodel";
 import { runStopped, type StoppedAgent } from "@/app/view/agents/runstopped";
+import {
+    chunkCount,
+    ownedWord,
+    STANDING_WORDS,
+    type AgentStanding,
+    type WaitOwner,
+} from "@/app/view/agents/statuswords";
 import {
     ACTIVE_CAP,
     mergeActiveWork,
+    needsEyes,
     SEVEN_DAYS_MS,
     type ActiveWorkRow,
     type AgentRow,
@@ -19,48 +28,74 @@ import {
 } from "./briefingmodel";
 import {
     age,
+    LINE_TONE,
     runKindCounts,
     runType,
     type BriefLine,
     type EffortRef,
     type LineTone,
     type RunKindFilter,
+    type RunRead,
     type RunType,
 } from "./briefrows";
 
-const needsEyes = (row: ActiveWorkRow) =>
-    row.kind === "blocker" || row.chip?.tone === "blocked" || row.chip?.tone === "asking";
-// a run that needs nothing from you reads by how long it has been quiet; anything else by its state
-const isDated = (row: ActiveWorkRow) => row.kind === "run" && !needsEyes(row);
-// a run quiet past seven days folds, and so does one blocked that long: a week-old block is a leftover the
-// Runs count would otherwise call live while nothing runs. An asking row stays, its ask is still open.
+// a run quiet past seven days folds, unless it needs you: a week-old block its lead never came back to is a leftover the
+// Runs count would otherwise call live (runLive in statuswords.ts, the Cockpit's count of the same runs)
 const isStale = (row: ActiveWorkRow, now: number) =>
-    row.kind === "run" && (isDated(row) || row.chip?.tone === "blocked") && now - row.ts > SEVEN_DAYS_MS;
+    row.kind === "run" && !row.needsYou && now - row.ts > SEVEN_DAYS_MS;
 
-export function sessionLine(row: ActiveWorkRow, now: number): BriefLine & { stale: boolean } {
+// what does not hold its run: a check nobody made of a finished one, and a scan's picks, which wait at its agent
+const HOLDS_NO_RUN = new Set(["run-unverified", "workflow-scan"]);
+
+// the runs the needs-you list names, by id. leadOf gives a task worker's run its lead's, whose row it is
+export function runsThatNeedYou(items: AttentionItem[], leadOf: (runId: string) => string): Set<string> {
+    return new Set(items.filter((a) => a.runid && !HOLDS_NO_RUN.has(a.kind)).map((a) => leadOf(a.runid)));
+}
+
+// A run's word, and who has what holds it. A held run reads in its owner's tone, amber for you alone.
+function runState(run: BriefLine["run"]): { state: string; stateTone: LineTone } {
+    const { word, owner } = run ?? { word: null, owner: null };
+    if (word == null) {
+        return { state: "", stateTone: "faint" };
+    }
+    if (owner != null) {
+        return { state: ownedWord(word.text, owner), stateTone: owner === "you" ? "asking" : "muted" };
+    }
+    const returning = word.key === "stopped" && word.tone === "muted";
+    return { state: returning ? word.text + " · restarting" : word.text, stateTone: LINE_TONE[word.tone] };
+}
+
+// read: what the run itself says, undefined until it loads. owner: its lead or conductor, when one of them has its wait
+export function sessionLine(
+    row: ActiveWorkRow,
+    now: number,
+    read?: RunRead,
+    owner: WaitOwner | null = null
+): BriefLine & { stale: boolean } {
     const eyes = needsEyes(row);
     const running = row.chip?.tone === "running";
-    const dated = isDated(row);
-    const shownAge = age(row.stateTs, now);
+    const isRun = row.kind === "run";
+    const run = isRun ? { word: read?.word ?? null, owner: row.needsYou ? "you" : owner } : undefined;
+    const chipTone = eyes ? "asking" : running ? "active" : "faint";
     return {
         id: "sessions:" + row.key,
         kind: (eyes ? "!" : running ? "▶" : "·") + " " + row.kind,
         kindTone: eyes ? "asking" : running ? "active" : "muted",
-        title: row.name,
+        title: read?.title ?? row.name,
         note: "",
         meta: row.meta,
-        state: dated ? shownAge : (row.chip?.label ?? row.kind),
-        stateTone: eyes ? "asking" : !dated && running ? "ok" : "muted",
+        ...(isRun ? runState(run) : { state: row.chip?.label ?? row.kind, stateTone: chipTone }),
         progress: null,
         // a run has a sheet; a blocker or a direct agent has none yet, so its row opens nothing
-        target: row.kind === "run" ? { oref: row.oref } : null,
+        target: isRun ? { oref: row.oref } : null,
         why: "",
-        age: shownAge,
+        age: age(row.stateTs, now),
         // the tooltip, and what keeps the filter matching the tab name
         detail: row.tab != null ? row.tab + " · " + row.name : "",
-        runOid: row.kind === "run" ? row.oref.replace(/^run:/, "") : undefined,
+        runOid: isRun ? row.oref.replace(/^run:/, "") : undefined,
+        run,
         agentId: row.kind === "agent" ? row.key.split(":")[1] : undefined,
-        runType: row.kind === "run" ? runType(row.mode) : undefined,
+        runType: isRun ? runType(row.mode) : undefined,
         stale: isStale(row, now),
     };
 }
@@ -71,24 +106,29 @@ export type RunRowFace = {
     elapsed: string;
     state: string;
     stateTone: LineTone;
-    dot: "live" | "asking" | "done" | "idle";
+    dot: "live" | "asking" | "done" | "error" | "idle";
     asking: boolean;
-    canStop: boolean;
-    stopped: boolean;
+    canCancel: boolean;
+    cancelled: boolean;
     // the chunk link's text and tooltip, "" when the run names no loaded initiative
     chunkLabel: string;
     chunkTip: string;
     effortOref: string;
     chunk: string;
-    // the run's lead or worker that stopped, and the words that say so on the second line, "" with none
+    // the run's lead or worker that stopped: its way back
     down: StoppedAgent | null;
-    downWords: string;
 };
 
-// the state column fits one short word; downWords carries the whole of it
-const DOWN_STATE: Record<string, string> = { exited: "exited", silent: "silent", notstarted: "failed" };
+const DOT: Record<LineTone, RunRowFace["dot"]> = {
+    active: "live",
+    asking: "asking",
+    ok: "done",
+    error: "error",
+    muted: "idle",
+    faint: "idle",
+};
 
-// A Runs row (design L266-278, model L1615-1627) from the live Run object and the roster.
+// A Runs row (design L266-278, model L1615-1627) from its line, the live Run object and the roster.
 export function runRowFace(i: {
     line: BriefLine;
     run?: Run;
@@ -99,72 +139,50 @@ export function runRowFace(i: {
 }): RunRowFace {
     const { line, run, now = Date.now() } = i;
     if (run == null) {
-        const asking = i.asking || line.state === "asking";
-        const waiting = asking || line.stateTone === "asking";
-        const isRun = line.runOid != null;
-        // only a conductor's row draws an idle agent: it stands for the live work nested under it
-        const idle = line.state === "idle";
         return {
             // a run whose Run has not loaded yet is still a run: its badge comes from the snapshot's mode
-            type: isRun ? (line.runType ?? "quick run") : (line.role ?? "agent"),
+            type: line.runOid != null ? (line.runType ?? "quick run") : (line.role ?? "agent"),
             meta: line.meta,
             elapsed: line.age,
-            state: asking ? "asking" : line.state === "working" ? "running" : line.state,
-            stateTone: waiting ? "asking" : idle ? "faint" : "active",
-            dot: waiting ? "asking" : idle ? "idle" : "live",
-            asking,
-            canStop: false,
-            stopped: false,
+            state: line.state,
+            stateTone: line.stateTone,
+            dot: DOT[line.stateTone],
+            asking: i.asking,
+            canCancel: false,
+            cancelled: false,
             chunkLabel: "",
             chunkTip: "",
             effortOref: "",
             chunk: "",
             down: null,
-            downWords: "",
         };
     }
-    const orch = run.mode === "orchestrator";
-    const status = run.status ?? "";
     const down = runStopped(run);
     // a question its asker stopped on has nobody to take the answer, so the way back comes first
     const asking = i.asking && down == null;
-    const [state, stateTone]: [string, LineTone] =
-        down != null
-            ? [DOWN_STATE[run.leaddown?.state] ?? DOWN_STATE.exited, down.returning ? "muted" : "asking"]
-            : asking
-              ? ["asking", "asking"]
-              : status === "blocked"
-                ? ["blocked", "asking"]
-                : status === "awaiting-review"
-                  ? ["review", "asking"]
-                  : status === "cancelled"
-                    ? ["stopped", "faint"]
-                    : status === "done"
-                      ? ["done", "ok"]
-                      : status === "planning"
-                        ? ["planning", "active"]
-                        : ["running", "active"];
-    const terminal = status === "done" || status === "cancelled";
+    // the roster knows of the question up to a poll before the needs-you list does
+    const { state, stateTone } = runState({
+        word: line.run?.word ?? null,
+        owner: line.run?.owner ?? (asking ? "you" : null),
+    });
     const ref = run.effortref;
     const linked = ref != null && i.effort != null;
     return {
         type: runType(run.mode),
-        meta: orch ? `lead · ${i.project}` : `${run.runtime || "claude"} · ${i.project}`,
+        meta: run.mode === "orchestrator" ? `lead · ${i.project}` : `${run.runtime || "claude"} · ${i.project}`,
         // how long it has been down, not how long the run has been in its status
         elapsed: down != null && down.since > 0 ? age(down.since, now) : line.age,
         state,
         stateTone,
-        dot:
-            stateTone === "asking" ? "asking" : status === "done" ? "done" : terminal || down != null ? "idle" : "live",
+        dot: DOT[stateTone],
         asking,
-        canStop: !terminal,
-        stopped: status === "cancelled",
+        canCancel: !isTerminal(run.status),
+        cancelled: run.status === "cancelled",
         chunkLabel: linked ? ref.chunklabel : "",
         chunkTip: linked ? i.effort.title : "",
         effortOref: linked ? i.effort.oref : "",
         chunk: ref?.chunklabel ?? "",
         down,
-        downWords: down == null ? "" : down.returning ? down.word + " · restarting" : down.word,
     };
 }
 
@@ -177,10 +195,11 @@ export function sessionWindow(
     legs: { activeRuns: RunRow[]; directAgents: AgentRow[] },
     open: boolean,
     now: number,
-    projects: Record<string, { path?: string }>
+    projects: Record<string, { path?: string }>,
+    needsYou?: ReadonlySet<string>
 ): { rows: ActiveWorkRow[]; more: number } {
     const activeRuns = legs.activeRuns.map((r) => ({ ...r, project: projectLabel(r.project, projects) }));
-    const merged = mergeActiveWork({ activeRuns, blockers: [], directAgents: legs.directAgents });
+    const merged = mergeActiveWork({ activeRuns, blockers: [], directAgents: legs.directAgents, needsYou });
     const live = merged.filter((r) => !isStale(r, now));
     const perKind = new Map<string, number>();
     const shown = live.filter((r) => {
@@ -194,9 +213,10 @@ export function sessionWindow(
 // The Runs chips count what the head's "N live" counts: a stale run is stated by its fold, not by a chip.
 export function liveRunKindCounts(
     legs: { activeRuns: RunRow[]; directAgents: AgentRow[] },
-    now: number
+    now: number,
+    needsYou?: ReadonlySet<string>
 ): Record<RunKindFilter, number> {
-    const live = mergeActiveWork({ ...legs, blockers: [] }).filter((r) => !isStale(r, now));
+    const live = mergeActiveWork({ ...legs, blockers: [], needsYou }).filter((r) => !isStale(r, now));
     return runKindCounts(
         live.filter((r) => r.kind === "run").map((r) => r.mode),
         live.filter((r) => r.kind === "agent").length
@@ -205,7 +225,7 @@ export function liveRunKindCounts(
 
 type RunsLine = BriefLine & { stale: boolean };
 type GroupAgent = Pick<AgentVM, "id" | "name" | "parentTabId" | "state" | "project" | "agent">;
-type GroupEffort = Pick<EffortSummary, "oref" | "title" | "done" | "total">;
+type GroupEffort = Pick<EffortSummary, "oref" | "title" | "done" | "total" | "chunks">;
 
 const counted = (n: number, noun: string) => (n > 0 ? `${n} ${noun}${n === 1 ? "" : "s"}` : "");
 
@@ -220,6 +240,8 @@ export function groupUnderConductors(i: {
     // the initiative that started each run, by run oid
     runConductor: Record<string, string | undefined>;
     collapsed: ReadonlySet<string>;
+    // each roster agent's standing (standingsAtomFor)
+    standings: Record<string, AgentStanding>;
 }): RunsLine[] {
     const byId = new Map(i.agents.map((a) => [a.id, a]));
     const conductorOf = new Map<string, string>(); // tab id by the initiative's bare oid
@@ -269,24 +291,29 @@ export function groupUnderConductors(i: {
             g.members.push(l);
         }
     }
-    return order.flatMap((o) =>
-        "members" in o ? conductorLines(o, byId.get(o.id), i.conductors[o.id], i.collapsed) : [o]
-    );
+    return order.flatMap((o) => {
+        if (!("members" in o)) {
+            return [o];
+        }
+        const agent = byId.get(o.id);
+        const own = o.own ?? standingLine(agent, i.standings[o.id] ?? agent.state);
+        return conductorLines({ ...o, own }, i.conductors[o.id], i.collapsed);
+    });
 }
 
 function conductorLines(
-    g: { id: string; own?: RunsLine; members: RunsLine[] },
-    agent: GroupAgent,
+    g: { id: string; own: RunsLine; members: RunsLine[] },
     effort: GroupEffort,
     collapsed: ReadonlySet<string>
 ): RunsLine[] {
-    const own = g.own ?? idleConductorLine(agent);
+    const { own } = g;
     const runs = g.members.filter((m) => m.runOid != null).length;
     const open = !collapsed.has(g.id);
+    const { done, total } = chunkCount(effort);
     const head: RunsLine = {
         ...own,
         title: effort.title,
-        meta: [own.meta, `${effort.done}/${effort.total} chunks`].filter(Boolean).join(" · "),
+        meta: [own.meta, `${done}/${total} chunks`].filter(Boolean).join(" · "),
         role: "conductor",
         fold:
             g.members.length > 0
@@ -306,10 +333,11 @@ function conductorLines(
     return [head, ...nested];
 }
 
-// a conductor with no Runs line of its own (it idles between wakes, or the kind filter left only its runs)
-function idleConductorLine(a: GroupAgent): RunsLine {
-    const asking = a.state === "asking";
-    const working = a.state === "working";
+// a conductor with no Runs line of its own (it waits between wakes, or the kind filter left only its runs)
+function standingLine(a: GroupAgent, standing: AgentStanding): RunsLine {
+    const asking = standing === "asking";
+    const working = standing === "working";
+    const { text, tone } = STANDING_WORDS[standing];
     return {
         id: "sessions:agent:" + a.id,
         kind: (asking ? "!" : working ? "▶" : "·") + " agent",
@@ -317,8 +345,8 @@ function idleConductorLine(a: GroupAgent): RunsLine {
         title: a.name,
         note: "",
         meta: [a.agent, a.project].filter(Boolean).join(" · "),
-        state: asking ? "asking" : working ? "working" : "idle",
-        stateTone: asking ? "asking" : working ? "ok" : "faint",
+        state: text,
+        stateTone: LINE_TONE[tone],
         progress: null,
         target: null,
         why: "",

@@ -15,7 +15,7 @@ import { markBriefingSeen } from "./briefingstore";
 import type { HistoryRows } from "./briefnav";
 import { LegMissing, NoMatch } from "./briefprimitives";
 import { historyText, type BriefLine, type HistoryMark, type HistoryOutcome, type LineTarget } from "./briefrows";
-import { CURSOR_RING, cursorAttrs, MONO_FAINT, REGION_LABEL } from "./briefstyle";
+import { CURSOR_RING, cursorAttrs, MONO_FAINT, REGION_LABEL, TONE_TEXT } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 
 // whether the Waiting tray is open: the toolbar chip opens it, and so does the line's "N unverified"
@@ -265,21 +265,22 @@ function GroupHead({ label, meta }: { label: string; meta: string }) {
 const MARK_ICON: Record<HistoryMark, LucideIcon> = { initiative: Flag, run: Workflow, record: ScrollText };
 
 function Outcome({ outcome, className }: { outcome: Exclude<HistoryOutcome, null>; className: string }) {
-    return outcome === "unverified" ? (
+    const { text, tone } = outcome;
+    return (
         <span
-            data-jarvis-history-outcome={outcome}
-            className={cn("items-center gap-[5px] font-mono text-[10.5px] font-semibold text-asking", className)}
+            data-jarvis-history-outcome={text}
+            className={cn(
+                "items-center gap-[5px] whitespace-nowrap font-mono text-[10.5px] font-semibold",
+                TONE_TEXT[tone],
+                className
+            )}
         >
-            <span className="h-1.5 w-1.5 rounded-full bg-asking" />
-            unverified
-        </span>
-    ) : (
-        <span
-            data-jarvis-history-outcome={outcome}
-            className={cn("items-center gap-1 font-mono text-[10.5px] font-semibold text-success", className)}
-        >
-            <Check size={11} strokeWidth={2.4} aria-hidden />
-            landed
+            {tone === "ok" ? (
+                <Check size={11} strokeWidth={2.4} aria-hidden />
+            ) : (
+                <span className="h-1.5 w-1.5 rounded-full bg-current" />
+            )}
+            {text}
         </span>
     );
 }

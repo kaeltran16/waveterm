@@ -68,7 +68,7 @@ describe("buildRunPeek: an orchestrator run", () => {
         expect(buildRunPeek(input()).phases).toEqual([
             { label: "Plan", state: "passed", tone: "done" },
             { label: "Plan review", state: "passed", tone: "done" },
-            { label: "Tasks", state: "8 of 8 landed", tone: "done", count: 8 },
+            { label: "Tasks", state: "8/8 tasks", tone: "done", count: 8 },
             { label: "Final", state: "unverified", tone: "warning" },
         ]);
     });
@@ -82,7 +82,7 @@ describe("buildRunPeek: an orchestrator run", () => {
         expect(buildRunPeek(input({ run: run({ status: "executing" }), group: g })).phases).toEqual([
             { label: "Plan", state: "passed", tone: "done" },
             { label: "Plan review", state: "accepted", tone: "done" },
-            { label: "Tasks", state: "1 of 3 landed", tone: "running", count: 1 },
+            { label: "Tasks", state: "1/3 tasks", tone: "running", count: 1 },
             { label: "Final", state: "waiting", tone: "pending" },
         ]);
     });
@@ -151,14 +151,14 @@ describe("buildRunPeek: an orchestrator run", () => {
         const tasksPhase = (states: string[]) =>
             buildRunPeek(input({ group: group({ tasks: states.map((s, i) => task(`t-${i}`, s)) }) })).phases?.[2];
 
-        it("is running with nothing landed when the graph has no tasks", () => {
-            expect(tasksPhase([])).toStrictEqual({ label: "Tasks", state: "0 of 0 landed", tone: "running", count: 0 });
+        it("is running with nothing merged when the graph has no tasks", () => {
+            expect(tasksPhase([])).toStrictEqual({ label: "Tasks", state: "0/0 tasks", tone: "running", count: 0 });
         });
 
-        it("is done once every task landed", () => {
+        it("is done once every task merged", () => {
             expect(tasksPhase(["done", "skipped"])).toStrictEqual({
                 label: "Tasks",
-                state: "2 of 2 landed",
+                state: "2/2 tasks",
                 tone: "done",
                 count: 2,
             });
@@ -167,7 +167,7 @@ describe("buildRunPeek: an orchestrator run", () => {
         it.each(["failed", "stalled"])("is failed when one task among others is %s", (state) => {
             expect(tasksPhase(["done", state, "pending"])).toStrictEqual({
                 label: "Tasks",
-                state: "1 of 3 landed",
+                state: "1/3 tasks",
                 tone: "failed",
                 count: 1,
             });
@@ -178,7 +178,7 @@ describe("buildRunPeek: an orchestrator run", () => {
             (state) => {
                 expect(tasksPhase(["done", state, "pending"])).toStrictEqual({
                     label: "Tasks",
-                    state: "1 of 3 landed",
+                    state: "1/3 tasks",
                     tone: "warning",
                     count: 1,
                 });
@@ -230,7 +230,15 @@ describe("buildRunPeek: an orchestrator run", () => {
         const view = buildRunPeek(input());
         expect(view.title).toBe("Implement the vault sync design");
         expect(view.goal).toContain("The spec is approved.");
-        expect(view.status).toEqual({ label: "done", tone: "done" });
+    });
+
+    it.each<[string, Partial<Run>, Partial<TaskGroup> | null, { label: string; tone: string }]>([
+        ["done with nothing to merge", {}, {}, { label: "done", tone: "success" }],
+        ["its land held", { land: { state: "held" } }, {}, { label: "land held", tone: "warning" }],
+        ["no plan in", { status: "executing" }, null, { label: "planning", tone: "working" }],
+        ["its lead wraps up", { status: "executing" }, {}, { label: "lead wrapping up", tone: "working" }],
+    ])("reads the run's word: %s", (_, over, dag, status) => {
+        expect(buildRunPeek(input({ run: run(over), group: dag && group(dag) })).status).toEqual(status);
     });
 });
 

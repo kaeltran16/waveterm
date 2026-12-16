@@ -5,9 +5,7 @@ import {
     canResume,
     cancelSurvivors,
     currentPhaseIndex,
-    dagProgressLabel,
     defaultRunId,
-    finishedRunLabel,
     isOrchestrator,
     isTerminal,
     leadAsker,
@@ -21,7 +19,6 @@ import {
     runComplete,
     runLiveWorkers,
     runRuntimeView,
-    runStatusView,
     runTree,
     steerTarget,
 } from "./runmodel";
@@ -45,128 +42,6 @@ function run(over: Partial<Run> = {}): Run {
         ...over,
     };
 }
-
-describe("runStatusView", () => {
-    it("maps awaiting-review to a review tone with a spaced label", () => {
-        expect(runStatusView("awaiting-review")).toEqual({ label: "awaiting review", tone: "review" });
-    });
-    it("maps a dag's plan-review to a review tone", () => {
-        expect(runStatusView("plan-review")).toEqual({ label: "reviewing plan", tone: "review" });
-    });
-    it("maps a dag's finalizing to verifying with a running tone", () => {
-        expect(runStatusView("finalizing")).toEqual({ label: "verifying", tone: "running" });
-    });
-    it("maps executing to a running tone", () => {
-        expect(runStatusView("executing").tone).toBe("running");
-    });
-    it("falls back to the raw status with a planning tone", () => {
-        expect(runStatusView("weird")).toEqual({ label: "weird", tone: "planning" });
-    });
-    it("says where a done run's branch stands on its way back into its base", () => {
-        expect(runStatusView("done", { state: "pending" })).toEqual({ label: "landing", tone: "running" });
-        expect(runStatusView("done", { state: "held", reason: "dirty checkout" })).toEqual({
-            label: "land held",
-            tone: "blocked",
-        });
-        expect(runStatusView("done", { state: "landed" })).toEqual({ label: "landed", tone: "done" });
-        expect(runStatusView("done")).toEqual({ label: "done", tone: "done" });
-    });
-});
-
-describe("finishedRunLabel", () => {
-    const info = (status?: string, land?: RunLand, dagStatus = "done"): RunInfo => ({
-        runId: "r",
-        channelId: "ch",
-        title: "t",
-        project: "p",
-        status,
-        land,
-        dag: { status: dagStatus } as TaskGroup,
-    });
-    it("says the lead is wrapping up until it completes the run", () => {
-        expect(finishedRunLabel(info("executing"))).toBe("lead wrapping up");
-    });
-    it("follows the land once the run is done", () => {
-        expect(finishedRunLabel(info("done"))).toBe("run complete");
-        expect(finishedRunLabel(info("done", { state: "pending" }))).toBe("landing");
-        expect(finishedRunLabel(info("done", { state: "held" }))).toBe("land held");
-        expect(finishedRunLabel(info("done", { state: "landed" }))).toBe("landed");
-    });
-    it("says a cancelled run is cancelled", () => {
-        expect(finishedRunLabel(info("executing", undefined, "cancelled"))).toBe("run cancelled");
-    });
-    // completing a run whose final stage failed cancels its dag and holds the land; a later forced land lands it
-    it("follows the land of a done run whose dag was cancelled", () => {
-        expect(finishedRunLabel(info("done", { state: "held" }, "cancelled"))).toBe("land held");
-        expect(finishedRunLabel(info("done", { state: "landed" }, "cancelled"))).toBe("landed");
-    });
-});
-
-describe("dagProgressLabel", () => {
-    const tasks = [{ state: "done" }, { state: "done" }, { state: "running" }];
-    const info = (dagStatus: string, taskList = tasks, leadStarted?: boolean): RunInfo => ({
-        runId: "r",
-        channelId: "ch",
-        title: "t",
-        project: "p",
-        status: "executing",
-        leadStarted,
-        dag: { status: dagStatus, tasks: taskList } as TaskGroup,
-    });
-    it("counts done tasks while the plan executes", () => {
-        expect(dagProgressLabel(info("running"), false)).toBe("2/3 done");
-    });
-    it("does not read as done while the final stage verifies, even with every task done", () => {
-        const allDone = [{ state: "done" }, { state: "done" }] as TaskGroup["tasks"];
-        expect(dagProgressLabel(info("finalizing", allDone), false)).toBe("2/2 · verifying");
-        expect(dagProgressLabel(info("finalizing", allDone), true)).toBe("2/2 · verifying");
-    });
-    it("leaves the final stage's running step to the stage's own row", () => {
-        const allDone = [{ state: "done" }, { state: "done" }] as TaskGroup["tasks"];
-        const at = (final: FinalStage): RunInfo => {
-            const run = info("finalizing", allDone);
-            return { ...run, dag: { ...run.dag, final } as TaskGroup };
-        };
-        const stages: FinalStage[] = [
-            { state: "checking", round: 1, step: "tree" },
-            { state: "checking", round: 1, step: "verify", verifierrunid: "v" },
-            { state: "final", round: 1, step: "final" },
-            { state: "verifying", round: 1 },
-        ];
-        for (const final of stages) {
-            expect(dagProgressLabel(at(final), false)).toBe("2/2 · verifying");
-        }
-    });
-    it("says what a held verifier waits for in place of verifying, and nothing of it once the stage failed", () => {
-        const allDone = [{ state: "done" }, { state: "done" }] as TaskGroup["tasks"];
-        const run = info("finalizing", allDone);
-        const at = (state: string, held: string): RunInfo => ({
-            ...run,
-            dag: { ...run.dag, final: { state, round: 1, held } } as TaskGroup,
-        });
-        expect(dagProgressLabel(at("verifying", "cpu"), false)).toBe("2/2 · waiting for CPU");
-        expect(dagProgressLabel(at("verifying", "memory"), false)).toBe("2/2 · waiting for memory");
-        expect(dagProgressLabel(at("failed", "cpu"), false)).toBe("2/2 · final failed");
-    });
-    // a failed stage runs nothing; "verifying" read as if the stage still ran
-    it("says the final stage failed rather than verifying", () => {
-        const allDone = [{ state: "done" }, { state: "done" }] as TaskGroup["tasks"];
-        const run = info("finalizing", allDone);
-        const failed = { ...run, dag: { ...run.dag, final: { state: "failed", round: 1 } } as TaskGroup };
-        expect(dagProgressLabel(failed, false)).toBe("2/2 · final failed");
-    });
-    it("says whether a leadless run's lead has started", () => {
-        expect(dagProgressLabel(info("running"), true)).toBe("2/3 · no lead yet");
-        expect(dagProgressLabel(info("running", tasks, true), true)).toBe("2/3 · lead closed");
-    });
-    it("leaves a stopped lead to the row's own words, rather than calling it closed", () => {
-        const stopped = { ...info("running", tasks, true), stopped: { word: "lead exited" } } as RunInfo;
-        expect(dagProgressLabel(stopped, true)).toBe("2/3 done");
-    });
-    it("hands a done dag to the finished-run label", () => {
-        expect(dagProgressLabel(info("done"), false)).toBe("lead wrapping up");
-    });
-});
 
 describe("ownRunId", () => {
     const lineage: Lineage = {

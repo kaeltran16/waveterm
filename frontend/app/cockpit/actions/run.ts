@@ -43,7 +43,7 @@ import {
     finalStageRerunnable,
     sheetLead,
 } from "@/app/view/jarvis/runsheetmodel";
-import { allRunsAtom, type ProjectRun } from "../palette-data";
+import { allRunsAtom, projectRunTitle, type ProjectRun } from "../palette-data";
 import { askBoardAction } from "./boardask";
 import type { ThingAction, ThingKindDef } from "./types";
 
@@ -264,7 +264,7 @@ export const RUN_KIND: ThingKindDef<RunThing> = {
         const cancelling = get(cancellingRunIdsAtom);
         return get(allRunsAtom).map((p) => ({
             key: `run:${p.run.id}`,
-            title: p.run.goal || "(untitled run)",
+            title: projectRunTitle(p.run, lineage.runs[p.run.id]?.dag),
             thing: buildRunThing(p, agents, lineage, { cancelling: cancelling.has(p.run.id) }),
         }));
     },

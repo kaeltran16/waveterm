@@ -412,7 +412,7 @@ export const autoPlan = {
                 !waiting.go &&
                 waiting.reopen &&
                 onRun?.band === `Waiting, conductor tab closed: run “${fx.closedRun}”` &&
-                onRun.state === "waiting" &&
+                onRun.state === "asleep" &&
                 onRun.row === `tab closedwaits for run “${fx.closedRun}”` &&
                 WAKE.test(onWake?.band ?? "") &&
                 WAKE.test(onWake.row) &&

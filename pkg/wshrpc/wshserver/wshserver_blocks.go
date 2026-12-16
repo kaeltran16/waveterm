@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/blocklogger"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
@@ -54,7 +55,10 @@ func (ws *WshServer) ControllerInputCommand(ctx context.Context, data wshrpc.Com
 		}
 		inputUnion.InputData = inputBuf[:nw]
 	}
-	return blockcontroller.SendInput(data.BlockId, inputUnion)
+	oref := waveobj.MakeORef(waveobj.OType_Block, data.BlockId).String()
+	return agentask.SendTyped(oref, inputUnion.InputData, func() error {
+		return blockcontroller.SendInput(data.BlockId, inputUnion)
+	})
 }
 
 func (ws *WshServer) ControllerAppendOutputCommand(ctx context.Context, data wshrpc.CommandControllerAppendOutputData) error {

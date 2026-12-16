@@ -486,11 +486,12 @@ export async function arrange(h, name, { finished = false, layer } = {}) {
     return ctx;
 }
 
-// reseeds the run at a newer version, so the cache takes it over the one already there, with arrange's layer
-export async function reseed(h, ctx, { finished = false, now = Date.now() } = {}) {
+// reseeds the run at a newer version, so the cache takes it over the one already there, with arrange's layer or the
+// call's own
+export async function reseed(h, ctx, { finished = false, now = Date.now(), layer = ctx.layer } = {}) {
     ctx.version += 1;
     ctx.now = now;
-    await seedRun(h, now, { version: ctx.version, finished, layer: ctx.layer });
+    await seedRun(h, now, { version: ctx.version, finished, layer });
 }
 
 // the run object with patch over it, at a newer version, as an update from the server would land

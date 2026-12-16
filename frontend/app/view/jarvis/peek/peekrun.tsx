@@ -109,7 +109,7 @@ function RunPeekView({ view }: { view: PeekRunView }) {
                         RUN_TONE[view.status.tone]
                     )}
                 >
-                    {view.status.tone === "done" ? <Check aria-hidden="true" size={11} strokeWidth={2.4} /> : null}
+                    {view.status.tone === "success" ? <Check aria-hidden="true" size={11} strokeWidth={2.4} /> : null}
                     {view.status.label}
                 </span>
             </div>

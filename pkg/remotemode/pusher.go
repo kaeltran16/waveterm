@@ -38,6 +38,7 @@ var pusherKindWords = map[string]string{
 	jarvis.AttentionWorkerOrphan:     "Parent ended",
 	jarvis.AttentionInitiativeReview: "Branch review",
 	jarvis.AttentionInitiativeHeld:   "Merge held",
+	jarvis.AttentionChunkBlocked:     "Blocked chunk",
 }
 
 var pusherInitiativeWords = map[string]string{

@@ -1,3 +1,5 @@
+import { chunkCount } from "@/app/view/agents/statuswords";
+
 export type ChunkTone = "done" | "active" | "blocked" | "deferred" | "skipped" | "pending";
 
 const TONES: Record<string, ChunkTone> = {
@@ -72,17 +74,18 @@ export function nextWake(chunks: { status: string; wakets?: number }[]): number 
 // done/(total-skipped): skips shrink the denominator so a finished-by-skipping effort still reads 100%.
 // the count line shows "x of y · n skipped" only when something was skipped; all-skipped is a corner.
 export function buildEffortCard(e: EffortSummary): EffortCardModel {
-    const skipped = e.chunks?.filter((c) => c.status === "skipped").length ?? 0;
-    const denominator = Math.max(1, e.total - skipped);
+    const { done, total } = chunkCount(e);
+    const skipped = e.total - total;
+    const denominator = Math.max(1, total);
     let countLine: string;
     if (e.total > 0 && skipped === e.total) {
         countLine = "all skipped";
     } else {
-        countLine = `${e.done} of ${e.total - skipped}`;
+        countLine = `${done} of ${total}`;
         if (skipped > 0) countLine += ` · ${skipped} skipped`;
         if (e.activechunk) countLine += ` · active: ${e.activechunk}`;
     }
-    const pct = skipped === e.total && e.total > 0 ? 100 : Math.round((e.done / denominator) * 100);
+    const pct = skipped === e.total && e.total > 0 ? 100 : Math.round((done / denominator) * 100);
     const chunks = e.chunks ?? [];
     const chips = chunks.slice(0, CHIP_CAP).map((c) => ({ label: c.label, tone: chunkTone(c.status) }));
     return {
@@ -93,8 +96,8 @@ export function buildEffortCard(e: EffortSummary): EffortCardModel {
         ticket: e.ticket,
         status: e.status,
         parentoid: e.parentoid,
-        done: e.done,
-        remaining: Math.max(0, e.total - e.done - skipped),
+        done,
+        remaining: Math.max(0, total - done),
         skipped,
         progressPct: Math.min(100, pct),
         countLine,
@@ -225,8 +228,7 @@ export function effortFacts(effort: Effort, all: EffortSummary[]): EffortFacts {
                 title: k.title,
                 status: k.status,
                 tone: effortTone(k.status),
-                done: k.done,
-                total: k.total,
+                ...chunkCount(k),
             })),
     };
 }

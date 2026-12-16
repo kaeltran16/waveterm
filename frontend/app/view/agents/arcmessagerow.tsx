@@ -41,8 +41,8 @@ import {
     fmtGap,
     initiativeLines,
     judgeResultOf,
-    landedCount,
     planPassedInGap,
+    settledTasks,
     waitedSummary,
     wakeEvents,
     wakeParts,
@@ -107,7 +107,8 @@ async function fetchBriefRun(runId: string): Promise<BriefRun> {
         goal: run.goal,
         planSkill: run.planskill,
         autonomous: dag?.autonomous ?? run.autonomous,
-        tasks: (dag?.tasks ?? []).map((t) => ({ id: t.id, label: t.label, state: t.state })),
+        mergerequired: dag?.mergerequired,
+        tasks: (dag?.tasks ?? []).map((t) => ({ id: t.id, label: t.label, state: t.state, merged: t.merged })),
     };
 }
 
@@ -363,13 +364,13 @@ function partWords(p: WakePart, ev: WakeEvents, run: BriefRun | undefined): Part
                 body: "items",
             };
         case "run-finished": {
-            const n = landedCount(run);
+            const n = settledTasks(run);
             const meta =
                 n == null
                     ? undefined
-                    : n.landed === n.total
-                      ? `all ${plural(n.total, "task")} landed`
-                      : `${n.landed} of ${plural(n.total, "task")} landed`;
+                    : n.settled === n.total
+                      ? `all ${plural(n.total, "task")} ${n.word}`
+                      : `${n.settled} of ${plural(n.total, "task")} ${n.word}`;
             return { tone: "plain", headline: "Run finished", meta, body: "items" };
         }
         case "questions":
@@ -574,10 +575,10 @@ function WaitedFold({
 }) {
     const [open, setOpen] = useState(false);
     const phrase = [
-        summary.landed > 0 && (summary.landed === 1 ? "1 task landed" : `${summary.landed} tasks landed`),
+        summary.merged > 0 && `${plural(summary.merged, "task")} merged`,
         summary.failed > 0 && `${summary.failed} failed`,
         summary.finalRuns > 0 && "Final ran",
-        summary.landed + summary.failed + summary.finalRuns === 0 &&
+        summary.merged + summary.failed + summary.finalRuns === 0 &&
             summary.events.length > 0 &&
             plural(summary.events.length, "event"),
     ]

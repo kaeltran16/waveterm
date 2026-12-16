@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
+import type { OpenTarget } from "@/app/view/jarvis/address";
 import { describe, expect, it } from "vitest";
 import { askAgent, inlineSelections, needsGroups, needsRows, needsTarget } from "./palette-needs";
 
@@ -37,6 +38,21 @@ describe("palette-needs", () => {
     it("escalations are asks, and dag, run and unknown kinds blocked", () => {
         const rows = needsRows([item("escalation"), item("dag-blocked"), item("run-land-held"), item("mystery")], []);
         expect(rows.map((r) => r.group)).toEqual(["asks", "blocked", "blocked", "blocked"]);
+    });
+
+    it("an agent's own prompt and a kickoff are asks, and a blocked chunk is blocked", () => {
+        const kinds = ["agent-permission", "agent-trust", "agent-dialog", "brainstorm", "chunk-blocked"];
+        const rows = needsRows(
+            kinds.map((k) => item(k)),
+            []
+        );
+        expect(rows.map((r) => r.group)).toEqual(["asks", "asks", "asks", "asks", "blocked"]);
+    });
+
+    it("resolves a prompt to its agent by tab, with none of the options an earlier question left", () => {
+        const prompt = { ...item("agent-permission", "permission:block:b1"), oref: "tab:t1" };
+        const [row] = needsRows([prompt], [agent({ ask: oneQ })]);
+        expect(row).toMatchObject({ agent: { id: "t1" }, review: false, options: [] });
     });
 
     it("a workflow scan waiting on picks is a review", () => {
@@ -135,6 +151,32 @@ describe("palette-needs", () => {
             const orphan = at({ kind: "worker-orphan", key: "worker-orphan:w1", oref: "tab:w1" });
             expect(target(orphan)).toEqual({ kind: "open", target: { kind: "agent", tabId: "w1" } });
             expect(target(at({ kind: "worker-orphan", key: "worker-orphan:w1" }))).toBeNull();
+        });
+
+        it.each<[string, Partial<AttentionItem>, OpenTarget]>([
+            [
+                "an agent's prompt in a run, at the agent the roster does not list",
+                { kind: "agent-trust", oref: "tab:new", channelid: "c1", runid: "r1" },
+                { kind: "agent", tabId: "new" },
+            ],
+            ["a kickoff's form", { kind: "brainstorm", oref: "brainstorm:lag" }, { kind: "brainstorm", topic: "lag" }],
+            [
+                "a blocked chunk, at the chunk",
+                { kind: "chunk-blocked", effortoid: "e1", chunklabel: "Tray" },
+                { kind: "effort", effortId: "e1", chunk: "Tray" },
+            ],
+            [
+                "a check-in, at its initiative",
+                { kind: "initiative-checkin", effortoid: "e1" },
+                { kind: "effort", effortId: "e1" },
+            ],
+        ])("opens %s", (_, over, want) => {
+            expect(target(at(over))).toEqual({ kind: "open", target: want });
+        });
+
+        it("opens a prompt's agent in the roster as a question's", () => {
+            const prompt = at({ kind: "agent-dialog", oref: "tab:t1", channelid: "c1", runid: "r1" });
+            expect(target(prompt, [agent({})])).toEqual({ kind: "agent", agentId: "t1" });
         });
 
         it("an ask whose agent left the roster opens its channel, never an answer", () => {

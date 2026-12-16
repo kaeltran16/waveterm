@@ -8,13 +8,15 @@
 
 import { linkLostSince, type WsLink } from "@/app/store/wslink";
 import { liveWindowAgents, providerPlanUsage, type AgentVM } from "@/app/view/agents/agentsviewmodel";
+import { isAgentPrompt } from "@/app/view/agents/cockpitsessionmodel";
 import { mergeRateLimitWindows, topProviderUsage, type SavedSnapshot } from "@/app/view/agents/ratelimitstore";
 import { heldLandFrom, type PetSignals } from "./petcondition";
 
-// pkg/jarvis/attention.go's kinds the avatar's posture reads. Named here rather than inlined so the mapping to
-// its posture vocabulary is one line to check against the server.
-const ATTENTION_ESCALATION = "escalation";
-const ATTENTION_ASK = "ask";
+// the kinds the avatar's posture reads, pkg/jarvis/attention.go's and the window's brainstorm. Named here rather than
+// inlined so the mapping to its posture vocabulary is one line to check against the server. An agent at a prompt of
+// its own, or whose brainstorm waits, is stopped on an answer as one with a question is.
+const isEscalation = (i: AttentionItem) => i.kind === "escalation";
+const isAgentWaiting = (i: AttentionItem) => i.kind === "ask" || i.kind === "brainstorm" || isAgentPrompt(i);
 
 export type PetSources = {
     agents: AgentVM[];
@@ -25,10 +27,6 @@ export type PetSources = {
     attention: AttentionItem[];
     link: WsLink;
 };
-
-function count(items: AttentionItem[], kind: string): number {
-    return items.reduce((n, i) => (i.kind === kind ? n + 1 : n), 0);
-}
 
 export function petSignalsFrom({
     agents,
@@ -60,8 +58,8 @@ export function petSignalsFrom({
         heldLand: heldLandFrom(attention),
         rateLimit,
         attention: {
-            escalations: count(attention, ATTENTION_ESCALATION),
-            blockedWorkers: count(attention, ATTENTION_ASK),
+            escalations: attention.filter(isEscalation).length,
+            blockedWorkers: attention.filter(isAgentWaiting).length,
         },
     };
 }

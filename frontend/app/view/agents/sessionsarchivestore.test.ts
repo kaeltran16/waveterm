@@ -73,6 +73,16 @@ describe("overlayLive", () => {
         const [s] = overlayLive([mk()], [mkAgent({ state: "asking" })]);
         expect(s.needsAttention).toBe(true);
     });
+    it("gives a live session its agent's name and standing, and an ended one neither", () => {
+        const [live] = overlayLive([mk()], [mkAgent({ name: "Fix the flake", state: "idle" })], { t1: "your-turn" });
+        expect(live).toMatchObject({ name: "Fix the flake", standing: "your-turn", needsAttention: false });
+        const [ended] = overlayLive([mk()], [], { t1: "your-turn" });
+        expect([ended.name, ended.standing]).toEqual([undefined, undefined]);
+    });
+    it("marks needsAttention by the standing, so a conductor at a check-in needs you", () => {
+        const [s] = overlayLive([mk()], [mkAgent({ state: "idle" })], { t1: "asking" });
+        expect(s.needsAttention).toBe(true);
+    });
     it("marks needsAttention for an ended waiting session", () => {
         const [s] = overlayLive([mk({ status: "waiting" })], []);
         expect(s.live).toBe(false);

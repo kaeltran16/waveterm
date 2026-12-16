@@ -18,7 +18,9 @@ import {
     soloStatus,
     taskStatus,
     withoutBrainstormSessions,
+    type Status,
 } from "./sessionsruns";
+import type { AgentStanding } from "./statuswords";
 
 const HOUR = 3_600_000;
 
@@ -40,6 +42,7 @@ const mk = (over: Partial<LiveSession> = {}): LiveSession => ({
     events: [],
     live: false,
     needsAttention: false,
+    ...(over.live ? { standing: "working" as const } : {}),
     ...over,
 });
 
@@ -61,6 +64,8 @@ const dagOf = (tasks: TaskNode[], over: Partial<TaskGroup> = {}): TaskGroup =>
         planpath: "C:\\docs\\plans\\p.md",
         ...over,
     }) as TaskGroup;
+
+const RUNNING = { mode: "orchestrator", status: "executing" } as Run;
 
 describe("groupRunSessions", () => {
     it("folds a run's sessions into one entry and leaves the rest solo", () => {
@@ -125,8 +130,8 @@ describe("taskStatus", () => {
         const dag = dagOf([task("t-3", "running"), task("t-5", "pending", { deps: ["t-3"] })]);
         expect(taskStatus(dag.tasks[1], dag, undefined)).toEqual({ key: "pending", text: "waits on 3" });
     });
-    it("says landed only for a merged task", () => {
-        expect(taskStatus(task("t-1", "done", { merged: true }), undefined, undefined).text).toBe("landed");
+    it("says merged only for a merged task", () => {
+        expect(taskStatus(task("t-1", "done", { merged: true }), undefined, undefined).text).toBe("merged");
         expect(taskStatus(task("t-1", "done"), undefined, undefined).text).toBe("done");
     });
     it("treats every failure state as needing you", () => {
@@ -153,23 +158,22 @@ describe("runView", () => {
     } as DagStatusDigest;
 
     it("lists the lead and every task, and surfaces only the ones that need you", () => {
-        const v = runView({ group: groupRunSessions(sessions).runs[0], dag, digest, leadAtPrompt: true });
+        const v = runView({ group: groupRunSessions(sessions).runs[0], run: RUNNING, dag, digest });
         expect(v.title).toBe("Port the header");
         expect(v.plan).toBe("p.md");
         expect(v.members.map((m) => m.key)).toEqual([LEAD_MEMBER, "t-1", "t-2", "t-3", "t-4"]);
-        expect(v.members[0].status).toEqual({ key: "idle", text: "waiting on engine" });
         expect(v.needs.map((m) => m.key)).toEqual(["t-3"]);
         expect(v.ask).toEqual({ member: "t-3", num: "3", text: "Keep the 78px rail?" });
-        expect(v.head).toEqual({ key: "asking", text: "1 asking" });
+        expect(v.head).toEqual({ key: "asking", text: "running · 1 asking" });
         expect(v.segs).toEqual(["done", "running", "asking", "pending"]);
-        expect(v.landed).toBe(1);
+        expect({ done: v.done, total: v.total }).toEqual({ done: 1, total: 4 });
         expect(v.tokens).toBe(200);
         expect(defaultMember(v)).toBe("t-3");
     });
 
     it("opens a run with nothing asking on its lead", () => {
-        const v = runView({ group: groupRunSessions(sessions).runs[0], dag });
-        expect(v.head).toEqual({ key: "running", text: "2 running" });
+        const v = runView({ group: groupRunSessions(sessions).runs[0], run: RUNNING, dag });
+        expect(v.head).toEqual({ key: "running", text: "running" });
         expect(defaultMember(v)).toBe(LEAD_MEMBER);
     });
 
@@ -180,8 +184,8 @@ describe("runView", () => {
             dag.tasks.map((t) => ({ ...t, state: "done" })),
             { status: "done" }
         );
-        const v = runView({ group: groupRunSessions(ended).runs[0], dag: done });
-        expect(v.head).toEqual({ key: "done", text: "" });
+        const v = runView({ group: groupRunSessions(ended).runs[0], run: { status: "done" } as Run, dag: done });
+        expect(v.head).toEqual({ key: "done", text: "done", still: true });
         expect(v.lastactivets).toBe(HOUR);
         expect(v.open).toBe(false);
         expect(v.members[0].status).toEqual({ key: "done", text: "done" });
@@ -208,7 +212,7 @@ describe("runView", () => {
 
     it("cancelled run head reads cancelled even with a failed task", () => {
         const failed = dagOf([task("t-1", "done"), task("t-2", "failed")], { status: "cancelled" });
-        expect(runView({ group: groupRunSessions(sessions).runs[0], dag: failed, digest }).head).toEqual({
+        expect(runView({ group: groupRunSessions(sessions).runs[0], run: RUNNING, dag: failed, digest }).head).toEqual({
             key: "muted",
             text: "cancelled",
         });
@@ -228,9 +232,9 @@ describe("runView", () => {
         expect(live.needs).toEqual([]);
         expect(live.head.key).not.toBe("failed");
         const ended = sessions.map((s) => ({ ...s, live: false }));
-        const alone = runView({ group: groupRunSessions(ended).runs[0], dag: failing });
+        const alone = runView({ group: groupRunSessions(ended).runs[0], run: RUNNING, dag: failing });
         expect(alone.needs.map((m) => m.key)).toEqual(["t-2", "t-3"]);
-        expect(alone.head).toEqual({ key: "failed", text: "2 need you" });
+        expect(alone.head).toEqual({ key: "failed", text: "running · 2 need you", still: true });
     });
 
     it("blocked run with an ended lead keeps its needs", () => {
@@ -239,7 +243,7 @@ describe("runView", () => {
         const v = runView({ group: groupRunSessions(ended).runs[0], run: { status: "blocked" } as Run, dag: blocked });
         expect(v.open).toBe(true);
         expect(v.needs.map((m) => m.key)).toEqual(["t-2"]);
-        expect(v.head).toEqual({ key: "failed", text: "1 needs you" });
+        expect(v.head).toEqual({ key: "failed", text: "blocked · 1 needs you", still: true });
     });
 
     // the Agents tree's green check: the plan done, the lead finished and the branch landed
@@ -270,6 +274,12 @@ describe("session placement", () => {
         expect(memberOfSession({ role: "worker" })).toBe(LEAD_MEMBER);
         expect(memberOfSession({ role: "review", taskid: "t-2" })).toBe("t-2");
     });
+    it("labels a live solo session by its agent's name, an ended one by its prompt", () => {
+        expect(sessionLabel(mk({ live: true, name: "Land: Tally" }), {})).toBe("Land: Tally");
+        expect(sessionLabel(mk(), {})).toBe("do the thing");
+        expect(sessionLabel(mk({ task: "" }), {})).toBe("(untitled session)");
+    });
+
     it("labels a feed event by its run and place", () => {
         const titles = { r1: "Port the header" };
         expect(sessionLabel(mk({ runid: "r1", role: "worker", taskid: "t-3" }), titles)).toBe(
@@ -370,7 +380,7 @@ describe("stage sessions", () => {
     it("leaves the run's task counts and needs-you rows to its tasks", () => {
         const v = runView({ group: groupRunSessions(sessions).runs[0], dag });
         expect(v.total).toBe(1);
-        expect(v.landed).toBe(1);
+        expect(v.done).toBe(1);
         expect(v.segs).toEqual(["done"]);
         expect(v.needs).toEqual([]);
     });
@@ -419,9 +429,13 @@ describe("sessionPrimary", () => {
 });
 
 describe("soloStatus", () => {
-    it("soloStatus maps live, asking, ended waiting and done", () => {
-        expect(soloStatus(mk({ live: true, needsAttention: true }))).toEqual({ key: "asking", text: "asking" });
-        expect(soloStatus(mk({ live: true }))).toEqual({ key: "running", text: "running" });
+    it("reads a live session by its agent's standing, an ended one by how it ended", () => {
+        const live = (standing: AgentStanding) => soloStatus(mk({ live: true, standing }));
+        expect(live("asking")).toEqual({ key: "asking", text: "asking" });
+        expect(live("your-turn")).toEqual({ key: "turn", text: "your turn" });
+        expect(live("watching")).toEqual({ key: "idle", text: "watching" });
+        expect(live("working")).toEqual({ key: "running", text: "working" });
+        expect(live("idle")).toEqual({ key: "idle", text: "idle" });
         expect(soloStatus(mk({ status: "waiting", needsAttention: true }))).toEqual({
             key: "asking",
             text: "needs you",
@@ -597,87 +611,60 @@ describe("runView members", () => {
 });
 
 describe("runView lead status", () => {
-    const statusOf = (over: Partial<LiveSession>, input: Partial<Parameters<typeof runView>[0]> = {}) =>
+    const statusOf = (over: Partial<LiveSession>) =>
         runView({
             group: groupRunSessions([mk({ id: "l", runid: "r1", role: "lead", live: true, ...over })]).runs[0],
-            ...input,
+            run: RUNNING,
+            dag: dagOf([]),
         }).members[0].status;
-    const open = dagOf([], { status: "running" });
 
-    it("asks for you when the live lead needs attention, even at its prompt with the dag open", () => {
-        expect(statusOf({ needsAttention: true }, { dag: open, leadAtPrompt: true })).toEqual({
-            key: "asking",
-            text: "asking",
-        });
-    });
-
-    it("waits on the engine only at its prompt with the dag still open", () => {
-        expect(statusOf({}, { dag: open, leadAtPrompt: true })).toEqual({ key: "idle", text: "waiting on engine" });
-        const working = { key: "running", text: "working" };
-        expect(statusOf({}, { dag: open, leadAtPrompt: false })).toEqual(working);
-        expect(statusOf({}, { dag: open })).toEqual(working);
-        expect(statusOf({}, { leadAtPrompt: true })).toEqual(working);
-    });
-
-    it("reads a live lead at its prompt on an ended dag as idle, not working", () => {
-        const idle = { key: "idle", text: "idle" };
-        expect(statusOf({}, { dag: dagOf([], { status: "done" }), leadAtPrompt: true })).toEqual(idle);
-        expect(statusOf({}, { dag: dagOf([], { status: "cancelled" }), leadAtPrompt: true })).toEqual(idle);
-        // not at its prompt, the lead is working whatever the dag
-        expect(statusOf({}, { dag: dagOf([], { status: "done" }), leadAtPrompt: false })).toEqual({
-            key: "running",
-            text: "working",
-        });
+    it("reads a live lead by its standing, so one waiting on the engine is watching", () => {
+        expect(statusOf({ standing: "watching" })).toEqual({ key: "idle", text: "watching" });
+        expect(statusOf({ standing: "asking" })).toEqual({ key: "asking", text: "asking" });
     });
 });
 
 describe("runView head status", () => {
-    const headOf = (list: LiveSession[], over: Partial<Parameters<typeof runView>[0]> = {}) =>
-        runView({ group: groupRunSessions(list).runs[0], ...over }).head;
     const lead = (over: Partial<LiveSession> = {}) => mk({ id: "lead", runid: "r1", role: "lead", ...over });
+    const headOf = (run: Partial<Run> | undefined, dag?: TaskGroup, live = true) =>
+        runView({ group: groupRunSessions([lead({ live })]).runs[0], run: run && ({ ...RUNNING, ...run } as Run), dag })
+            .head;
+    const built = [task("t-1", "done", { merged: true })];
 
-    it("says how many tasks need you, singular or plural", () => {
-        const two = dagOf([task("t-1", "done"), task("t-2", "failed"), task("t-3", "stalled")]);
-        expect(headOf([lead()], { dag: two })).toEqual({ key: "failed", text: "2 need you" });
-        const one = dagOf([task("t-1", "done"), task("t-2", "failed")]);
-        expect(headOf([lead()], { dag: one })).toEqual({ key: "failed", text: "1 needs you" });
+    it.each<[string, Partial<Run>, TaskGroup | undefined, Status]>([
+        ["a lead with no plan in", {}, undefined, { key: "running", text: "planning" }],
+        ["a plan to approve", { status: "awaiting-review" }, undefined, { key: "turn", text: "plan to approve" }],
+        ["a lead wrapping up", {}, dagOf(built, { status: "done" }), { key: "running", text: "lead wrapping up" }],
+        [
+            "a held land",
+            { status: "done", land: { state: "held" } },
+            dagOf(built, { status: "done" }),
+            { key: "turn", text: "land held" },
+        ],
+        [
+            "a landed run whose lead's tab is open",
+            { status: "done", land: { state: "landed" } },
+            dagOf(built, { status: "done" }),
+            { key: "done", text: "landed" },
+        ],
+        ["a cancelled dag", {}, dagOf(built, { status: "cancelled" }), { key: "muted", text: "cancelled" }],
+    ])("reads %s as the run's word", (_, run, dag, head) => {
+        expect(headOf(run, dag)).toEqual(head);
     });
 
-    it("counts a task in review or verifying as running", () => {
-        const dag = dagOf([task("t-1", "done"), task("t-2", "reviewing"), task("t-3", "verifying")]);
-        expect(headOf([lead()], { dag })).toEqual({ key: "running", text: "2 running" });
+    it("holds its mark still once no session of the run is live", () => {
+        expect(headOf({}, undefined, false)).toEqual({ key: "running", text: "planning", still: true });
     });
 
-    it("counts a task in review alone as running", () => {
-        const dag = dagOf([task("t-1", "done"), task("t-2", "reviewing")]);
-        expect(headOf([lead()], { dag })).toEqual({ key: "running", text: "1 running" });
+    it("reads a run that has not loaded by its sessions alone", () => {
+        expect(headOf(undefined)).toEqual({ key: "running", text: "running" });
+        expect(headOf(undefined, undefined, false)).toEqual({ key: "done", text: "done", still: true });
     });
 
-    it("reads a cancelled dag as cancelled, even while the lead is live", () => {
-        const dag = dagOf([task("t-1", "done")], { status: "cancelled" });
-        expect(headOf([lead({ live: true })], { dag })).toEqual({ key: "muted", text: "cancelled" });
-    });
-
-    it("reads a live run with nothing running as working, or planning before it has a dag", () => {
-        const dag = dagOf([task("t-1", "done")], { status: "running" });
-        expect(headOf([lead({ live: true })], { dag })).toEqual({ key: "running", text: "working" });
-        expect(headOf([lead({ live: true })])).toEqual({ key: "running", text: "planning" });
-    });
-
-    it("reads a live lead on a run that is not open as lead idle, not working", () => {
-        const done = dagOf([task("t-1", "done")], { status: "done" });
-        expect(headOf([lead({ live: true })], { dag: done })).toEqual({ key: "idle", text: "lead idle" });
-        const ended = dagOf([task("t-1", "done")], { status: "running" });
-        expect(headOf([lead({ live: true })], { dag: ended, run: { status: "done" } as Run })).toEqual({
-            key: "idle",
-            text: "lead idle",
-        });
-    });
-
-    // its age is the card's and the detail's to render, from view.lastactivets
-    it("leaves an ended run's head text empty", () => {
-        const dag = dagOf([task("t-1", "done")], { status: "done" });
-        expect(headOf([lead({ lastactivets: HOUR })], { dag })).toEqual({ key: "done", text: "" });
+    it("counts a task that finished and has not merged as not settled", () => {
+        const dag = dagOf([...built, task("t-2", "done"), task("t-3", "skipped")]);
+        const v = runView({ group: groupRunSessions([lead()]).runs[0], run: RUNNING, dag });
+        expect({ done: v.done, total: v.total }).toEqual({ done: 2, total: 3 });
     });
 });
 

@@ -7,6 +7,8 @@
 // runs `node -e ""`, which exits at once.
 // Then stopped agents: a held orchestrator run no engine tick dispatches and a deferred quick run, seeded as the engine
 // leaves them when the lead or worker exits. The page's own RpcApi answers the ways back, so none reaches the engine.
+// Then the run's word on its row: that same run planning its plan, failing its plan review, and done with its land held
+// and no tab of it left.
 
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -200,6 +202,131 @@ async function arrangeStopped(h, ctx) {
     };
 }
 
+// a run row's second line: its fold chip and its word, the word's color read as the token it is
+const runLine = (row) => `(() => {
+    const row = ${row};
+    if (!row) return null;
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const probe = document.createElement("span");
+    document.body.appendChild(probe);
+    const tones = Object.fromEntries(["warning", "muted", "error", "success"].map((t) => {
+        probe.style.color = "var(--color-" + t + ")";
+        return [getComputedStyle(probe).color, t];
+    }));
+    probe.remove();
+    const line = row.querySelector("[data-tree-run-line]");
+    return {
+        chip: flat(row.querySelector('button[aria-label$=" workers"]')) || null,
+        line: flat(line),
+        tone: line ? (tones[getComputedStyle(line).color] ?? "other") : null,
+    };
+})()`;
+const FOLD = `document.querySelector('[data-agent-tree] [data-tree-row="done"]')`;
+const foldShown = `(() => {
+    const fold = ${FOLD};
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const failed = fold?.querySelector("[data-fold-failed]");
+    const probe = document.createElement("span");
+    probe.style.backgroundColor = "var(--color-error)";
+    document.body.appendChild(probe);
+    const error = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return {
+        text: flat(fold),
+        mark: failed ? (getComputedStyle(failed).backgroundColor === error ? "error" : "other") : fold?.querySelector("svg.lucide-check") ? "check" : null,
+        open: document.querySelectorAll('[data-agent-tree] [data-tree-stage="plan-reviewer"]').length,
+    };
+})()`;
+const POLL_WAIT_MS = 15_000; // a run's row with no tab comes with the next poll of the runs
+
+async function runWordSteps(h, ctx, s, rec) {
+    const { run } = s;
+    const LEAD = ROW(s.leadTab);
+    const settle = () => agentPage(h, `await nap(600); return true;`);
+    const write = (over) => fstWriteRun(h, run.runId, ({ leaddown: _, land: __, ...r }) => ({ ...r, status: "executing", ...over }));
+
+    // 11. planning: the same lead on a run that names no plan, as a goal run is until its plan is in
+    const planId = randomUUID();
+    await agentPage(
+        h,
+        `WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: ${JSON.stringify(planId)}, obj: ${JSON.stringify({
+            otype: "run", oid: planId, id: planId, version: 1, meta: {}, phases: [], runtime: "claude", status: "executing",
+            mode: "orchestrator", channeloid: run.channelId, projectpath: run.cwd, goal: "Add totals by month",
+        })} });
+        return true;`
+    );
+    await setRoster(h, [{ ...s.lead, runId: planId }]);
+    await polishWaitFor(h, `(${runLine(LEAD)})?.line === "planning"`, WAIT_MS);
+    const planning = await h.ev(runLine(LEAD));
+    await h.shot(SHOT(11, "planning"));
+    rec(
+        "11. planning: a run whose lead has no plan in yet reads planning on its row, with no chip to fold",
+        planning?.line === "planning" && planning.chip === null,
+        JSON.stringify(planning)
+    );
+
+    // 12. a failed plan review: both reviewers ended, so only the dag has their rows
+    const reviewers = [
+        { lens: "full", state: "failed", runid: randomUUID() },
+        { lens: "second", state: "passed", runid: randomUUID() },
+    ];
+    await write({});
+    await seedHeldRun(
+        h,
+        run,
+        { "t-1": { state: "pending", runid: "" }, "t-2": { state: "pending", runid: "", merged: false } },
+        { status: "plan-review", planreview: { state: "failed", round: 1, reviewers } }
+    );
+    await setRoster(h, [s.lead]);
+    await polishWaitFor(h, `(${foldShown}).text.includes("plan reviews") && (${runLine(LEAD)})?.line === "plan review failed"`, WAIT_MS);
+    await settle();
+    const folded = { fold: await h.ev(foldShown), row: await h.ev(runLine(LEAD)) };
+    await h.shot(SHOT(12, "failed-review-folded"));
+    await h.ev(`${FOLD}?.firstElementChild?.click()`);
+    await polishWaitFor(h, `(${foldShown}).open === 2`, WAIT_MS);
+    await settle();
+    const open = await h.ev(foldShown);
+    await h.shot(SHOT(12, "failed-review-open"));
+    await h.ev(`${FOLD}?.firstElementChild?.click()`);
+    const failedFold = (f) => f.text === "2 plan reviews, 1 failed" && f.mark === "error";
+    rec(
+        "12. a failed plan review: its fold carries the error mark, not a check, and says 1 failed, folded and open, and the run's row reads plan review failed in the error tone over its 0/2 tasks",
+        failedFold(folded.fold) &&
+            folded.fold.open === 0 &&
+            failedFold(open) &&
+            open.open === 2 &&
+            folded.row.line === "plan review failed" &&
+            folded.row.tone === "error" &&
+            folded.row.chip === "0/2 tasks",
+        JSON.stringify({ folded, open })
+    );
+
+    // 13. the run ends with its land held and every tab of it closed
+    const RUN = `document.querySelector('[data-agent-tree] [data-tree-run="${run.runId}"]')`;
+    await seedHeldRun(
+        h,
+        run,
+        { "t-1": { state: "done", merged: true }, "t-2": { state: "done", merged: true } },
+        { status: "done", planreview: { state: "passed", round: 1, reviewers: [] } }
+    );
+    const held = { state: "held", reason: "agent-tree: uncommitted changes in the checkout" };
+    await setRoster(h, [s.quick]);
+    await focusAgent(h, s.quickTab);
+    await write({ status: "done", completedts: Date.now(), land: held });
+    await polishWaitFor(h, `(${runLine(RUN)})?.line === "land held"`, POLL_WAIT_MS);
+    await settle();
+    const landHeld = await h.ev(runLine(RUN));
+    await h.shot(SHOT(13, "held-land"));
+    await write({ status: "done", completedts: Date.now(), land: { ...held, dismissed: true } });
+    const left = await polishWaitFor(h, `${RUN} == null`, WAIT_MS);
+    await write({});
+    rec(
+        "13. a held land with no tab left: the run keeps its row, reading land held over its 2/2 tasks, and leaves the tree once the land is dismissed",
+        landHeld?.line === "land held" && landHeld.chip === "2/2 tasks" && left,
+        JSON.stringify({ landHeld, left })
+    );
+}
+
 async function stoppedSteps(h, ctx, rec) {
     const s = await arrangeStopped(h, ctx);
     const { run } = s;
@@ -270,7 +397,7 @@ async function stoppedSteps(h, ctx, rec) {
             closed.wordWhole &&
             closed.titleClipped &&
             closed.mark === "error" &&
-            closed.text.includes("1/2 done") &&
+            closed.text.includes("1/2 tasks") &&
             !closed.text.includes("lead closed") &&
             same(closed.wayBack, ["Relaunch lead"]) &&
             same(closedClick.sent, [relaunch]) &&
@@ -311,6 +438,7 @@ async function stoppedSteps(h, ctx, rec) {
             finished,
         detail({ quick, resumed, onlyCancel, finished })
     );
+    await runWordSteps(h, ctx, s, rec);
 }
 
 export default function (_kit) {

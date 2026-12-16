@@ -264,7 +264,10 @@ pane apply to it, and it works in the project's checkout, where `.superpowers/` 
 ### Answering the lead
 
 The lead is told to put every question and approval through its ask tool, so each one lands in the Hub's
-Waiting tray instead of scrolling past in a terminal. The Jarvis nav icon carries the count.
+Waiting tray instead of scrolling past in a terminal. The Cockpit's nav badge carries the count, as it does for every
+question, permission or trust prompt an agent's tile shows; Hub's badge counts every other wait that is yours, so the two
+add up to the Ctrl+P **Needs you** list. Who has each wait, and the words every surface uses for a run and an agent, are
+in [`docs/reference/status-words.md`](reference/status-words.md).
 
 ![A lead's question in the Hub's Waiting tray, open under the toolbar's waiting chip](images/orchestrator-guide/08-brief-waiting.png)
 
@@ -813,7 +816,9 @@ the row. Both banner and panel go away once every listed task has started; the c
 
 Open a run from the Waiting tray, **Sessions**, or right after **Start run**. Top to bottom:
 
-- **Verb** and subtext: Planning, Starting, Executing, Waiting on you, Landing, Blocked, Done, Cancelled.
+- **Word**: the run's word, as every surface says it (planning, reviewing plan, plan to approve, running, blocked,
+  verifying, final failed, lead wrapping up, landing, land held, landed, done, failed, cancelled, or who stopped),
+  and whose a wait is after it: "final failed · waits on you", "blocked · lead has it".
 - **Meter** (one segment per task) and chips: elapsed, worker minutes, landed, answered, forwarded,
   unverified, attention.
 - **Timing** (orchestrator runs): one bar per activity (Planning, Execution, Task review, Merge & Verify,
@@ -878,7 +883,7 @@ track the line its merge posts) that rides on
 the lead's next wake, and the run-finished wake carries whatever is left, so the lead learns what landed without a
 turn per task. A wake reads its action first, then the questions, then `Unverified:` (what passed reviews could
 not verify), and the recaps last under `Since your last wake:`. `wsh jarvis dag status` shows each task's result and latest review. While the lead
-waits at its prompt, its row reads `standing by`; its Workflow mark stays accent, without the pulse, while a worker,
+waits at its prompt, its row reads `watching`; its Workflow mark stays accent, without the pulse, while a worker,
 reviewer or Verify is at work, and goes muted only when nothing is.
 
 ---
@@ -1004,10 +1009,10 @@ had landed in the meantime with `status.txt` set to `broken`, so both merges' Ve
 woke the lead with both lines in one message, it restored `status.txt`, committed, and continued both. The
 timeline above records the whole sequence, conflict to **Verify passed**, in about two minutes.
 
-While the lead has a conflict, a refused merge or a failed Verify, the run's item stays in the Waiting tray but says
-the lead was woken for it, and gives no commands: there is nothing for you to do yet. It becomes yours, with the
-commands to settle it by hand, when the lead forwards it (`wsh jarvis dag forward`) or stops. A new failure of that
-task, or a new attempt at it, is the lead's again.
+While the lead has a conflict, a refused merge or a failed Verify, the run is not in the Waiting tray: its row under
+**Runs** reads "blocked · lead has it", and there is nothing for you to do yet. It becomes yours, with the commands to
+settle it by hand, when the lead forwards it (`wsh jarvis dag forward`) or stops. A new failure of that task, or a new
+attempt at it, is the lead's again.
 
 To do it yourself: fix the tree where lanes land (the run's own branch tree, which the card names), commit, then `resolve` on the DAG node (or
 `wsh jarvis dag merge <task> --continue`).
@@ -1073,7 +1078,7 @@ The way back depends on whether the run has a submitted plan:
   the picks instead. The run reads Executing and the timeline gains a **Worker resumed** row. Claude and pi runs that
   recorded a session have it; any other offers **Cancel run** alone.
 - **Cancel run** ends the run. It stands beside the way back in the Waiting tray, on the run's page and in the
-  agent's header; the Runs row has **Stop**, which does the same. The tree row and the tile have no room for it, so
+  agent's header; the Runs row has **Cancel**, which does the same. The tree row and the tile have no room for it, so
   they show it only when there is nothing to resume.
 
 A refusal shows its reason under the button. Relaunch lead and Resume clear all five. After `dag submit` so does a
@@ -1425,7 +1430,9 @@ the run once those changes are committed, stashed or moved aside, with the force
 failed final stage lands by itself once a rerun of the stage passes or ends unverified. Every other hold waits
 for you. A dismissed hold is not retried.
 
-A held land raises a **land held** item in the Hub's Waiting tray: "The run's branch was not merged back: <reason>". For
+A held land raises a **land held** item in the Hub's Waiting tray: "The run's branch was not merged back: <reason>". It
+is yours at once when only the checkout holds it, since nothing tells the conductor of that; in a conducted run any other
+hold is the conductor's first, for its five watching minutes. For
 a hold on uncommitted changes its line says the run lands by itself once they are gone. Otherwise clear the reason,
 then run `wsh runs land <run-id>`, which retries and prints where the land stands. The Jarvis
 peek's row does the same with **Retry land** (a branch you merged by hand lands at once), and **Dismiss** drops

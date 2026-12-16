@@ -92,7 +92,7 @@ export function stepTab(ws: WorkspaceState, delta: number): string | null {
     return tabKey(ws.tabs[(((from + delta) % n) + n) % n]);
 }
 
-// waiting: something waits on you; held: a run's wait its conductor has; unseen: joined behind and not shown yet. A
+// waiting: something waits on you; held: a run's wait its lead or conductor has; unseen: joined behind and not shown yet. A
 // run with a wait follows the wait; one without keeps today's rule (its asks that are yours)
 export type TabDot = "waiting" | "held" | "unseen";
 
@@ -115,9 +115,9 @@ export function tabNeeds(tab: WorkspaceTab, wait: RunWait | null, input: WaitInp
 
 // The Tasks view's row a wait's card sits under: the Final, Plan review or its task, else "top", above the rows.
 // rowIds are the rows the view draws: "planreview", the task ids and "final".
-export function waitAnchor(item: AttentionItem | undefined, wait: RunWait, rowIds: string[]): string {
+export function waitAnchor(wait: RunWait, rowIds: string[]): string {
     const row =
-        wait.short === "Final failed" ? "final" : wait.short === "Plan to approve" ? "planreview" : item?.taskid;
+        wait.short === "Final failed" ? "final" : wait.short === "Plan to approve" ? "planreview" : wait.item.taskid;
     return row && rowIds.includes(row) ? row : "top";
 }
 

@@ -753,16 +753,16 @@ const sessionsPin = (kit) => ({
         await clickFilter(h, "All");
         await remount(h);
 
-        // 0. the live fixture lists under Live now with its running mark
+        // 0. the live fixture lists under Live now with its working mark
         const t0 = Date.now();
         let g0 = await pinGroups(h);
-        const liveShows = (g) => !!live && g.find((x) => x.key === "live")?.rows.some((r) => r.key === live.key && r.pulse && r.text.includes("running"));
+        const liveShows = (g) => !!live && g.find((x) => x.key === "live")?.rows.some((r) => r.key === live.key && r.pulse && r.text.includes("working"));
         while (!liveShows(g0) && Date.now() - t0 < LIVE_WAIT_MS) {
             await startArchiveLoad(h);
             await nap(h, 1000);
             g0 = await pinGroups(h);
         }
-        rec("0. the live fixture session lists under Live now, running", !ctx.liveError && !run.arrangeError && liveShows(g0), {
+        rec("0. the live fixture session lists under Live now, working", !ctx.liveError && !run.arrangeError && liveShows(g0), {
             liveError: ctx.liveError,
             arrangeError: run.arrangeError,
             live: live?.key,
@@ -811,7 +811,7 @@ const sessionsPin = (kit) => ({
         });
         if (m3b.open) await closeMenu(h);
 
-        // 4. pin the live card: first in Pinned, still running, gone from Live now; the live count holds
+        // 4. pin the live card: first in Pinned, still working, gone from Live now; the live count holds
         const liveBefore = await liveFact(h);
         if (live) await reportLive(h, live);
         await menuPick(h, live?.key, "Pin");
@@ -821,10 +821,10 @@ const sessionsPin = (kit) => ({
         const p4 = g4.find((g) => g.key === "pinned");
         const liveAfter = await liveFact(h);
         rec(
-            "4. Pin on the live card lists it first under Pinned with its running mark, out of Live now; the live count holds",
+            "4. Pin on the live card lists it first under Pinned with its working mark, out of Live now; the live count holds",
             p4?.rows[0]?.key === live?.key &&
                 p4.rows[0].pulse &&
-                p4.rows[0].text.includes("running") &&
+                p4.rows[0].text.includes("working") &&
                 !inGroup(g4, "live", live?.key) &&
                 liveBefore > 0 &&
                 liveAfter === liveBefore,

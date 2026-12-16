@@ -4,6 +4,7 @@ import {
     buildAgentTree,
     doneFoldLabel,
     rowFocusKey,
+    runRowLine,
     stageOutcome,
     stageRowAge,
     stageSubline,
@@ -150,11 +151,12 @@ describe("rowFocusKey and treeFocusOrder", () => {
                 project: "p",
                 run: r,
                 count: 1,
-                landed: 1,
+                merged: 1,
                 skipped: 0,
                 cancelled: 0,
                 stages: 0,
                 planReviews: 0,
+                failedReviews: 0,
                 open: true,
             })
         ).toBeUndefined();
@@ -454,11 +456,11 @@ describe("buildAgentTree with run lineage", () => {
                 w2: { kind: "worker", leadRunId: "run-1", taskId: "t-2" },
             })
         );
-        // the verifying task is under way but has no session, so it is not counted as an agent; the skipped one
-        // folds with what finished
+        // the verifying task is under way but has no session, so neither count takes it; the skipped one folds with
+        // what finished
         expect(shape(rows)).toEqual([
             "group:waveterm:2:0",
-            "lead:run-1:2",
+            "lead:run-1:1",
             "done:0:false",
             "worker:t-1:-",
             "worker:t-2:w2",
@@ -528,7 +530,7 @@ describe("buildAgentTree with run lineage", () => {
             const rows = buildAgentTree([agent("lead", "idle")], lineage([gated("held")], roles));
             expect(shape(rows)).toEqual([
                 "group:waveterm:1:0",
-                "lead:run-1:2",
+                "lead:run-1:0",
                 "done:1:false",
                 "worker:t-2:-",
                 "worker:t-3:-",
@@ -544,7 +546,7 @@ describe("buildAgentTree with run lineage", () => {
 
         it("folds a done task past the gate as before", () => {
             const rows = buildAgentTree([agent("lead", "idle")], lineage([gated("merged")], roles));
-            expect(shape(rows)).toEqual(["group:waveterm:1:0", "lead:run-1:1", "done:2:false", "worker:t-3:-"]);
+            expect(shape(rows)).toEqual(["group:waveterm:1:0", "lead:run-1:0", "done:2:false", "worker:t-3:-"]);
         });
     });
 
@@ -738,6 +740,39 @@ describe("buildAgentTree with run lineage", () => {
                     expect(stage && rowFocusKey(stage)).toBe(endedReviewerId("run-1", "rv-second"));
                 });
 
+                // W1-42: a green check over two failed rows
+                it.each<[string, Partial<PlanReviewStage>, number]>([
+                    ["failed", {}, 1],
+                    [
+                        "failed and at its next round",
+                        {
+                            state: "reviewing",
+                            round: 2,
+                            pastrounds: [{ round: 1, reviewers: failedRound().dag.planreview.reviewers }],
+                            reviewers: [{ lens: "followup", state: "reviewing", runid: "rv-2" }],
+                        },
+                        1,
+                    ],
+                    [
+                        "passed after a failed round",
+                        {
+                            state: "passed",
+                            round: 2,
+                            pastrounds: [{ round: 1, reviewers: failedRound().dag.planreview.reviewers }],
+                            reviewers: [{ lens: "followup", state: "passed", runid: "rv-2" }],
+                        },
+                        0,
+                    ],
+                    ["accepted by you", { state: "accepted" }, 0],
+                ])("counts the failed sessions of a review that %s", (_name, review, want) => {
+                    const r = failedRound();
+                    r.dag.planreview = { ...r.dag.planreview, ...review };
+                    const folded = buildAgentTree([agent("lead", "idle")], lineage([r], LEAD_ONLY));
+                    expect(folded.find((row) => row.kind === "done")).toMatchObject({ failedReviews: want });
+                    const open = buildAgentTree([agent("lead", "idle")], lineage([r], LEAD_ONLY), doneOpen);
+                    expect(open.find((row) => row.kind === "done")).toMatchObject({ open: true, failedReviews: want });
+                });
+
                 it("gives a reviewer whose tab is still in the roster only that tab's row", () => {
                     const r = failedRound();
                     const rows = buildAgentTree(
@@ -848,7 +883,7 @@ describe("buildAgentTree with run lineage", () => {
             const r = run("run-1", [task("t-1", "pending")]);
             r.dag.planreview = { state: "reviewing", round: 1 };
             const rows = buildAgentTree(
-                [agent("lead", "idle"), stageAgent("rev1", "rv1")],
+                [agent("lead", "idle"), { ...stageAgent("rev1", "rv1"), state: "working" }],
                 lineage([r], {
                     lead: { kind: "lead", runId: "run-1" },
                     rev1: { kind: "stage", leadRunId: "run-1", stageRole: "plan-reviewer" },
@@ -895,13 +930,13 @@ describe("buildAgentTree with run lineage", () => {
 
         it("is absent while tasks run and the stage has no state", () => {
             const r = staged([task("t-1", "done"), task("t-2", "running")], "running");
-            expect(tree(r)).toEqual(["group:waveterm:1:0", "lead:run-1:1", "done:1:false", "worker:t-2:-"]);
+            expect(tree(r)).toEqual(["group:waveterm:1:0", "lead:run-1:0", "done:1:false", "worker:t-2:-"]);
         });
 
         it("is there once the dag is finalizing, before any verifier session", () => {
             const r = staged([task("t-1", "done")], "finalizing", { state: "checking", round: 1, step: "tree" });
-            // the stage is live for its lead, and no agent for the group
-            expect(tree(r)).toEqual(["group:waveterm:1:0", "lead:run-1:1", "done:1:false", "final:-"]);
+            // a stage at its commands has no session: none for the lead's chip, and no agent for the group
+            expect(tree(r)).toEqual(["group:waveterm:1:0", "lead:run-1:0", "done:1:false", "final:-"]);
         });
 
         it("is the current round's verifier session once that is in the roster, with no second row", () => {
@@ -962,7 +997,7 @@ describe("buildAgentTree with run lineage", () => {
             });
             expect(tree(r)).toEqual([
                 "group:waveterm:1:0",
-                "lead:run-1:1",
+                "lead:run-1:0",
                 "done:1:false",
                 "worker:t-2:-",
                 "final:-",
@@ -976,7 +1011,7 @@ describe("buildAgentTree with run lineage", () => {
                 round: 1,
                 verifierrunid: "v1",
             });
-            expect(tree(r)).toEqual(["group:waveterm:1:0", "lead:run-1:1", "done:1:false", "final:-"]);
+            expect(tree(r)).toEqual(["group:waveterm:1:0", "lead:run-1:0", "done:1:false", "final:-"]);
         });
 
         it("does not take a verifier session with no run id as the row's agent when no verifier is named", () => {
@@ -998,7 +1033,7 @@ describe("buildAgentTree with run lineage", () => {
             const r = staged([task("t-1", "running")], "running", { state: "", round: 1, verifierrunid: "v1" });
             expect(tree(r, ["v1"])).toEqual([
                 "group:waveterm:2:0",
-                "lead:run-1:2",
+                "lead:run-1:1",
                 "worker:t-1:-",
                 "stage:verifier:v1",
             ]);
@@ -1019,15 +1054,15 @@ describe("buildAgentTree with run lineage", () => {
             expect(shape(rows)).toContain("stage:verifier:v1");
         });
 
-        it("counts toward the lead's live only while the stage runs", () => {
-            const live = (final: FinalStage) =>
-                tree(staged([task("t-1", "done")], "finalizing", final)).find((s) => s.startsWith("lead:"));
-            expect(live({ state: "checking", round: 1 })).toBe("lead:run-1:1");
-            expect(live({ state: "final", round: 1 })).toBe("lead:run-1:1");
-            expect(live({ state: "verifying", round: 1 })).toBe("lead:run-1:1");
-            expect(live({ state: "", round: 1 })).toBe("lead:run-1:0");
-            expect(live({ state: "failed", round: 1 })).toBe("lead:run-1:0");
-            expect(live({ state: "passed", round: 1 })).toBe("lead:run-1:0");
+        it("counts its verifier's session toward the lead's live only while the stage runs", () => {
+            const live = (state: string) =>
+                tree(staged([task("t-1", "done")], "finalizing", { state, round: 1, verifierrunid: "v1" }), [
+                    "v1",
+                ]).find((s) => s.startsWith("lead:"));
+            expect(live("final")).toBe("lead:run-1:1");
+            expect(live("verifying")).toBe("lead:run-1:1");
+            expect(live("failed")).toBe("lead:run-1:0");
+            expect(live("passed")).toBe("lead:run-1:0");
         });
     });
 
@@ -1089,7 +1124,7 @@ describe("buildAgentTree with run lineage", () => {
         // an asking tab opens the fold, even though the others in it are not asking
         expect(shape(rows)).toEqual([
             "group:waveterm:2:1",
-            "lead:run-1:1",
+            "lead:run-1:2",
             "worker:t-1:worker:+3v",
             "  nested:t-1:reviewer",
             "  nested:t-1:old1",
@@ -1551,22 +1586,145 @@ describe("stageRowAge", () => {
 });
 
 describe("doneFoldLabel", () => {
+    const NONE = { count: 0, merged: 0, skipped: 0, cancelled: 0, stages: 0, planReviews: 0, failedReviews: 0 };
     // "2/14 done" counted a skipped task the fold said nothing of ("1 done")
-    it("names what landed apart from what was skipped or cancelled", () => {
-        expect(doneFoldLabel({ count: 1, landed: 1, skipped: 1, cancelled: 0, stages: 0, planReviews: 0 })).toBe(
-            "1 landed · 1 skipped"
-        );
-        expect(doneFoldLabel({ count: 2, landed: 1, skipped: 0, cancelled: 2, stages: 1, planReviews: 0 })).toBe(
-            "1 landed · 1 done · 2 cancelled · 1 review"
+    it("names what merged apart from what was skipped or cancelled", () => {
+        expect(doneFoldLabel({ ...NONE, count: 1, merged: 1, skipped: 1 })).toBe("1 merged · 1 skipped");
+        expect(doneFoldLabel({ ...NONE, count: 2, merged: 1, cancelled: 2, stages: 1 })).toBe(
+            "1 merged · 1 done · 2 cancelled · 1 review"
         );
     });
     it("counts plan review sessions apart from the other stages", () => {
-        expect(doneFoldLabel({ count: 2, landed: 2, skipped: 0, cancelled: 0, stages: 3, planReviews: 2 })).toBe(
-            "2 landed · 2 plan reviews · 1 review"
+        expect(doneFoldLabel({ ...NONE, count: 2, merged: 2, stages: 3, planReviews: 2 })).toBe(
+            "2 merged · 2 plan reviews · 1 review"
         );
-        expect(doneFoldLabel({ count: 0, landed: 0, skipped: 0, cancelled: 0, stages: 1, planReviews: 1 })).toBe(
-            "1 plan review"
+        expect(doneFoldLabel({ ...NONE, stages: 1, planReviews: 1 })).toBe("1 plan review");
+    });
+    it("says how many plan reviews failed", () => {
+        expect(doneFoldLabel({ ...NONE, stages: 2, planReviews: 2, failedReviews: 1 })).toBe(
+            "2 plan reviews, 1 failed"
         );
+    });
+});
+
+describe("runRowLine", () => {
+    const task = (id: string, state: string, merged = false): TaskNode =>
+        ({ id, label: id, state, merged }) as TaskNode;
+    const TASKS = [task("t-1", "done", true), task("t-2", "running"), task("t-3", "pending")];
+    const run = (over: Partial<RunInfo> = {}, dag: Partial<TaskGroup> = {}): RunInfo => ({
+        runId: "run-1",
+        channelId: "ch",
+        title: "t",
+        project: "waveterm",
+        mode: "orchestrator",
+        status: "executing",
+        leadStarted: true,
+        planIn: true,
+        dag: {
+            oid: "dag-1",
+            runid: "run-1",
+            mergerequired: true,
+            status: "running",
+            tasks: TASKS,
+            ...dag,
+        } as TaskGroup,
+        ...over,
+    });
+    const noPlan = (over: Partial<RunInfo> = {}) => run({ dag: undefined, planIn: undefined, ...over });
+    const down = { who: "lead", word: "lead exited", returning: false } as RunInfo["stopped"];
+
+    it.each<[string, RunInfo, Partial<Parameters<typeof runRowLine>[1]>, Omit<ReturnType<typeof runRowLine>, "rest">]>([
+        [
+            "sessions at work: the chip counts them and the count follows the word",
+            run(),
+            { live: 2 },
+            { chip: "2 live", text: "running · 1/3 tasks", tone: "muted", title: "running · 1/3 tasks" },
+        ],
+        [
+            "nobody at work: the chip is the count",
+            run(),
+            {},
+            { chip: "1/3 tasks", text: "running", tone: "muted", title: "running" },
+        ],
+        // W1-50: a task done and not merged yet is not counted
+        [
+            "a task done and not merged",
+            run({}, { tasks: [task("t-1", "done"), task("t-2", "done")] }),
+            {},
+            { chip: "0/2 tasks", text: "running", tone: "muted", title: "running" },
+        ],
+        // W1-11: "executing" while its lead wrote the plan
+        ["a lead with no plan in", noPlan(), {}, { text: "planning", tone: "muted", title: "planning" }],
+        [
+            "a failed plan review",
+            run({}, { status: "plan-review", planreview: { state: "failed" } as PlanReviewStage }),
+            {},
+            { chip: "1/3 tasks", text: "plan review failed", tone: "error", title: "plan review failed" },
+        ],
+        [
+            "blocked, its lead's: grey, with the owner in its tooltip",
+            run({}, { status: "blocked" }),
+            { owner: "lead" },
+            { chip: "1/3 tasks", text: "blocked", tone: "muted", title: "blocked · lead has it" },
+        ],
+        [
+            "blocked, yours",
+            run({}, { status: "blocked" }),
+            { owner: "you" },
+            { chip: "1/3 tasks", text: "blocked", tone: "warning", title: "blocked · waits on you" },
+        ],
+        [
+            "a worker's question you hold leaves a running run its own word",
+            run(),
+            { owner: "you" },
+            { chip: "1/3 tasks", text: "running", tone: "muted", title: "running" },
+        ],
+        [
+            "a lead wrapping up",
+            run({}, { status: "done", tasks: [task("t-1", "done", true)] }),
+            {},
+            { chip: "1/1 tasks", text: "lead wrapping up", tone: "muted", title: "lead wrapping up" },
+        ],
+        [
+            "landed",
+            run({ status: "done", land: { state: "landed" } as RunLand }, { status: "done" }),
+            {},
+            { chip: "1/3 tasks", text: "landed", tone: "success", title: "landed" },
+        ],
+        [
+            "a held land with no lead tab says nothing of the lead",
+            run({ status: "done", land: { state: "held" } as RunLand }, { status: "done" }),
+            { leadless: true, owner: "you" },
+            { chip: "1/3 tasks", text: "land held", tone: "warning", title: "land held · waits on you" },
+        ],
+        [
+            "a run whose first lead has not started",
+            run({ leadStarted: false }),
+            { leadless: true },
+            { chip: "1/3 tasks", text: "running · no lead yet", tone: "muted", title: "running · no lead yet" },
+        ],
+        [
+            "a run whose lead's tab is closed, at work",
+            run(),
+            { leadless: true, live: 1 },
+            {
+                chip: "1 live",
+                text: "running · 1/3 tasks · lead closed",
+                tone: "muted",
+                title: "running · 1/3 tasks · lead closed",
+            },
+        ],
+        // the row says who stopped beside its title
+        ["a stopped lead", run({ stopped: down }), {}, { chip: "1/3 tasks", text: "", tone: "muted", title: "" }],
+        [
+            "a stopped lead with a worker still at work keeps the count",
+            run({ stopped: down }),
+            { live: 1 },
+            { chip: "1 live", text: "1/3 tasks", tone: "muted", title: "1/3 tasks" },
+        ],
+    ])("%s", (_name, r, over, want) => {
+        const { rest, ...line } = runRowLine(r, { live: 0, leadless: false, owner: null, ...over });
+        expect({ ...line, text: line.text + rest.join("") }).toEqual(want);
     });
 });
 
@@ -1791,6 +1949,42 @@ describe("buildAgentTree with a conductor", () => {
             "conductor:cond:0r:2a:0:idle:open",
             "parent:s1@1",
             "parent:q1@1",
+        ]);
+    });
+
+    // W1-33: with its tabs closed, a run whose land is held left the tree while it waited on the user
+    it("keeps a landing run with no tab in the roster, under its conductor or its project", () => {
+        const held = (runId: string, extra: Partial<RunInfo> = {}) => ({
+            ...landed(runId),
+            land: { state: "held" } as RunLand,
+            ...extra,
+        });
+        const runs = [held("run-6"), held("run-7", { conductorEffort: undefined, project: "loom" })];
+        const rows = buildAgentTree(
+            [agent("cond", "idle")],
+            { ...lineage(runs, {}), landing: ["run-6", "run-7"] },
+            folds(),
+            undefined,
+            CONDUCTORS
+        );
+        expect(shape(rows)).toEqual([
+            "group:waveterm:1:0",
+            "conductor:cond:1r:0a:0:live:open",
+            "run:run-6@1",
+            "done@1",
+            "group:loom:0:0",
+            "run:run-7@0",
+            "done@0",
+        ]);
+    });
+
+    it("gives a landing run whose lead is in the roster that lead's row alone", () => {
+        const held = { ...landed("run-2"), land: { state: "held" } as RunLand };
+        const tree = { ...lineage([held], { lead2: { kind: "lead", runId: "run-2" } }), landing: ["run-2"] };
+        expect(shape(buildAgentTree([agent("lead2", "idle")], tree))).toEqual([
+            "group:waveterm:1:0",
+            "lead:run-2@0",
+            "done@0",
         ]);
     });
 

@@ -10,6 +10,8 @@
 
 import { formatAge, formatAgeShort } from "@/app/view/agents/agentsviewmodel";
 import { projectLabel } from "@/app/view/agents/projectlabel";
+import { runTitle } from "@/app/view/agents/runlineage";
+import type { runWord, WaitOwner, WordTone } from "@/app/view/agents/statuswords";
 import { parseAddress, type OpenTarget } from "./address";
 import { autonomyFace, type AutonomyFace } from "./autonomymodel";
 import {
@@ -27,12 +29,17 @@ import {
 import { headline, noteBody } from "./effortfeed";
 import type { EffortCardModel } from "./effortmodel";
 import type { InitiativeWait } from "./initiativewaits";
-import { runTitle, shortTitle } from "./runreport";
+import { shortTitle } from "./runreport";
 
 export { shortTitle };
 
 export type LineTone = "ok" | "active" | "asking" | "error" | "muted" | "faint";
 export type LineTarget = { queue: QueueOpenTarget } | { oref: string } | null;
+
+// what a run says of itself: its name, and its word. Hub reads both off the run, never off the snapshot's item, which is
+// as old as the snapshot and carries no land
+export type RunRead = { title: string; word: RunWord };
+export type RunWord = ReturnType<typeof runWord>;
 
 export type BriefLine = {
     // region-prefixed: one object can sit in two regions, and j/k has to see both rows
@@ -51,6 +58,8 @@ export type BriefLine = {
     age: string;
     detail: string;
     runOid?: string;
+    // Runs: the run's word, null until it loads, and who has what holds it
+    run?: { word: RunWord | null; owner: WaitOwner | null };
     agentId?: string;
     hasReport?: boolean;
     fresh?: boolean;
@@ -58,6 +67,8 @@ export type BriefLine = {
     // a shipped run's initiative and the chunk it executed
     initiative?: { title: string; chunk: string };
     group?: "delta" | "shipped";
+    // History: a finished run's word
+    ended?: RunWord;
     // an initiative's Jira key, "" with none: the meta draws it as a link
     ticket?: string;
     // an initiative the conductor drives: its mode and the line under its title
@@ -202,12 +213,19 @@ export function filterCount(matched: number, total: number, filtering: boolean):
     return filtering ? `${matched} of ${total}` : String(total);
 }
 
-// Acknowledge takes a run's unverified row at the click, ahead of the server's next list. One raised after that
-// is new, so it stays.
+// Acknowledge takes a run's unverified row at the click, and Unblock or Done a blocked chunk's, ahead of the server's
+// next list. One raised after that is new, so it stays.
 export const ackKey = (runId: string) => `ack:${runId}`;
-export function withoutAckedRuns(rows: QueueRow[], settled: Map<string, number>): QueueRow[] {
+function settleKey(r: QueueRow): string | null {
+    if (r.chunk != null) {
+        return r.key;
+    }
+    return queueAction(r).kind === "ack-run" ? ackKey(r.runId ?? "") : null;
+}
+export function withoutSettledRows(rows: QueueRow[], settled: Map<string, number>): QueueRow[] {
     return rows.filter((r) => {
-        const at = queueAction(r).kind === "ack-run" ? settled.get(ackKey(r.runId ?? "")) : undefined;
+        const key = settleKey(r);
+        const at = key != null ? settled.get(key) : undefined;
         return at == null || (r.ts ?? 0) > at;
     });
 }
@@ -407,26 +425,33 @@ const DELTA_TONE: Record<string, LineTone> = {
     dossier: "asking",
 };
 
-// what happened: a run's start says its status, its finish its summary. The project is the line's meta.
-function deltaDetail(row: DeltaRow): string {
+// what happened: a run's start says the run's word now, its finish its summary. The project is the line's meta.
+function deltaDetail(row: DeltaRow, run: RunRead | undefined): string {
     const detail = row.detail ?? "";
-    const status = detail.startsWith("status: ") ? detail.slice("status: ".length) : null;
-    if (row.kind === "dossier" && status != null) {
-        return "current status: " + status;
+    if (row.kind === "dossier" && detail.startsWith("status: ")) {
+        return "current status: " + detail.slice("status: ".length);
     }
     if (row.kind === "run-done") {
         return plainSummary(detail);
     }
-    return row.kind === "run-created" && status != null ? status : detail;
+    return row.kind === "run-created" ? (run?.word.text ?? "") : detail;
 }
 
-function deltaLine(row: DeltaRow, now: number, project: string): BriefLine {
+const RUN_OREF = "run:";
+export const runIdOf = (oref: string | null): string | undefined =>
+    oref?.startsWith(RUN_OREF) ? oref.slice(RUN_OREF.length) : undefined;
+const runOf = (oref: string | null, runs: BehindContext["runs"]) => runs?.get(runIdOf(oref) ?? "");
+
+function deltaLine(row: DeltaRow, now: number, project: string, runs: BehindContext["runs"]): BriefLine {
+    const run = runOf(row.oref, runs);
     return {
         id: "behind:" + row.key,
         // a dossier's wording carries its status after " · "; the kind column takes only the event
         kind: row.wording.split(" · ")[0],
         kindTone: DELTA_TONE[row.kind] ?? "muted",
-        title: shortTitle(row.title),
+        title: RUN_EVENTS.has(row.kind)
+            ? (run?.title ?? runTitle({ goal: row.title }, undefined))
+            : shortTitle(row.title),
         note: "",
         meta: project,
         state: age(row.ts, now),
@@ -435,7 +460,7 @@ function deltaLine(row: DeltaRow, now: number, project: string): BriefLine {
         target: row.oref != null ? { oref: row.oref } : null,
         why: "",
         age: "",
-        detail: deltaDetail(row),
+        detail: deltaDetail(row, run),
         group: "delta",
     };
 }
@@ -444,6 +469,8 @@ function deltaLine(row: DeltaRow, now: number, project: string): BriefLine {
 export type BehindContext = {
     efforts?: EffortIndex;
     projects?: Record<string, { path?: string }> | null;
+    // what each run says of itself, by oid. One that has not loaded is named by its goal and says nothing more
+    runs?: ReadonlyMap<string, RunRead>;
 };
 
 // an initiative the index does not hold (archived, or another project's) has no title to show
@@ -492,7 +519,7 @@ export function behindGroups(
         for (const r of g.rows) {
             const k = foldKey(r);
             if (k == null) {
-                lines.push(deltaLine(r, now, name(r.project)));
+                lines.push(deltaLine(r, now, name(r.project), ctx.runs));
             } else if (!placed.has(k)) {
                 // the digest sits where the initiative's first event did, so the day keeps its order
                 placed.add(k);
@@ -510,7 +537,8 @@ export function behindGroups(
                 id: "behind:shipped:" + s.oref,
                 kind: "Shipped",
                 kindTone: "ok",
-                title: runTitle(s.goal, s.summary),
+                title: runOf(s.oref, ctx.runs)?.title ?? runTitle({ goal: s.goal }, undefined),
+                ended: runOf(s.oref, ctx.runs)?.word,
                 note: "",
                 meta: name(s.project),
                 state: age(s.completedTs, now),
@@ -531,7 +559,39 @@ export function behindGroups(
     return out;
 }
 
-export type HistoryOutcome = "landed" | "unverified" | null;
+export type HistoryOutcome = { text: string; tone: LineTone } | null;
+
+export const LINE_TONE: Record<WordTone, LineTone> = {
+    working: "active",
+    warning: "asking",
+    error: "error",
+    success: "ok",
+    muted: "faint",
+};
+
+function outcomeOf(line: BriefLine): HistoryOutcome {
+    if (line.state === "unverified") {
+        return { text: line.state, tone: "asking" };
+    }
+    return line.ended != null ? { text: line.ended.text, tone: LINE_TONE[line.ended.tone] } : null;
+}
+
+const TIP_MAX = 199;
+
+// A row's lines as its tooltip. Over the limit the longest are cut, so each still shows.
+function tooltip(lines: string[]): string {
+    const shown = lines.filter((l) => l !== "");
+    let room = TIP_MAX - (shown.length - 1);
+    const shortestFirst = shown.map((_, i) => i).sort((a, b) => shown[a].length - shown[b].length);
+    shortestFirst.forEach((at, i) => {
+        const share = Math.floor(room / (shown.length - i));
+        if (shown[at].length > share) {
+            shown[at] = shown[at].slice(0, share - 1).trimEnd() + "…";
+        }
+        room -= shown[at].length;
+    });
+    return shown.join("\n");
+}
 // what a row is about, which picks its icon: the same icons as the pane's tabs
 export type HistoryMark = "initiative" | "run" | "record";
 
@@ -560,8 +620,8 @@ export function historyText(line: BriefLine): {
     return {
         text,
         meta,
-        tip: [line.title, text, meta].filter((t) => t !== "").join("\n"),
-        outcome: line.state === "unverified" ? "unverified" : shipped ? "landed" : null,
+        tip: tooltip([line.title, text, meta]),
+        outcome: outcomeOf(line),
         mark: digest ? "initiative" : shipped || runTarget ? "run" : "record",
     };
 }

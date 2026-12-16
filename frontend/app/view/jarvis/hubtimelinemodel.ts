@@ -10,8 +10,16 @@
 // not parse yields no entry rather than a wrong one.
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
-import { isLiveRun, runLineFace, runStage, type RunWait } from "@/app/view/agents/cockpitsessionmodel";
+import { isLiveRun, runLineFace, type RunRead } from "@/app/view/agents/cockpitsessionmodel";
 import { isTerminal } from "@/app/view/agents/runmodel";
+import {
+    runFacts,
+    runWord,
+    sentence,
+    STANDING_WORDS,
+    type AgentStanding,
+    type WordTone,
+} from "@/app/view/agents/statuswords";
 import { plainSummary } from "./briefrows";
 import { isInitiativeWorker, ofInitiative } from "./initiativewaits";
 
@@ -21,9 +29,10 @@ export type TimelineInput = {
     workers: AgentVM[];
     seenTs: number | null;
     now: number;
-    runWaits: Record<string, RunWait | null>;
+    // by agent id (standingsAtomFor)
+    standings: Record<string, AgentStanding>;
     // by run id; a run with none yet reads from its own record
-    digests: Record<string, DagStatusDigest>;
+    reads: Record<string, RunRead>;
 };
 export type PinnedLine = {
     kind: "run" | "agent";
@@ -33,7 +42,6 @@ export type PinnedLine = {
     state: string;
     since: number;
 };
-export type RunEndState = "landed" | "held" | "failed" | "cancelled" | "done";
 export type WorkerEndState = "done" | "exited" | "orphaned" | "closed";
 // cleared: the plan shrank back, or nothing was left open, so nobody had to answer
 export type CheckinAnswer = "keep going" | "stop" | "cleared";
@@ -54,7 +62,9 @@ export type TimelineEntry =
           ts: number;
           runId: string;
           title: string;
-          state: "started" | RunEndState;
+          // "started", or the ended run's runWord
+          state: string;
+          tone: WordTone;
           reason: string | null;
           chunk: number | null;
       }
@@ -100,7 +110,6 @@ const EV = {
     workerAnswered: "worker-answered",
 } as const;
 const CHECKIN_ANSWERS: ReadonlySet<string> = new Set<CheckinAnswer>(["keep going", "stop", "cleared"]);
-const AGENT_TEXT: Record<AgentVM["state"], string> = { working: "Working", asking: "Asks you", idle: "Idle" };
 
 // the trail notes effortops stamps on a chunk (pkg/jarvis/effortops.go, jarvisstate.RunFinishedPrefix)
 const TRAIL_NOTE =
@@ -175,37 +184,27 @@ const firstLine = (s: string | undefined): string | null =>
 
 const runTitle = (run: Run): string => run.title || firstLine(run.goal) || run.id;
 
-// as runStage words an ended run: a done run with no land, or a landed one, landed
-function runEndState(run: Run): RunEndState {
-    if (run.status === "failed" || run.status === "cancelled") {
-        return run.status;
-    }
-    if (run.land?.state === "held") {
-        return "held";
-    }
-    return run.land == null || run.land.state === "landed" ? "landed" : DONE;
-}
-
 function runEntries(e: Effort, run: Run): TimelineEntry[] {
     const base = { kind: "run" as const, runId: run.id, title: runTitle(run), chunk: runChunk(e, run) };
-    const started: TimelineEntry = { ...base, ts: run.createdts, state: "started", reason: null };
+    const started: TimelineEntry = { ...base, ts: run.createdts, state: "started", tone: "working", reason: null };
     if (!runEnded(run)) {
         return [started];
     }
     const ts = run.completedts || run.statusts || run.createdts;
     const reason = run.land?.reason || plainSummary(run.report ?? "") || null;
-    return [started, { ...base, ts, state: runEndState(run), reason }];
+    const { text, tone } = runWord(runFacts(run));
+    return [started, { ...base, ts, state: text, tone, reason }];
 }
 
 function runPin(e: Effort, run: Run, i: TimelineInput): PinnedLine {
-    const wait = i.runWaits[run.id] ?? null;
-    const face = runLineFace(run, runStage(run, i.digests[run.id], i.now), wait);
+    const read = i.reads[run.id] ?? { wait: null };
+    const { wait } = read;
     return {
         kind: "run",
         id: run.id,
         work: runTitle(run),
         chunk: runChunk(e, run),
-        state: face.text,
+        state: runLineFace(run, read, i.now).text,
         since: wait?.owner === "you" ? wait.since : run.createdts,
     };
 }
@@ -328,7 +327,7 @@ function workerPins(i: TimelineInput, turns: WorkerTurn[], starts: WorkerStart[]
                 id: a.id,
                 work: a.task,
                 chunk: chunkOfRef(i.effort, AGENT_PREFIX + a.id) ?? chunkNumber(i.effort, start?.label),
-                state: AGENT_TEXT[a.state],
+                state: sentence(STANDING_WORDS[i.standings[a.id] ?? a.state].text),
                 since: agentSince(a, i.now) ?? start?.ts ?? i.now,
             };
         });

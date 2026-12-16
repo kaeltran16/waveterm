@@ -1011,21 +1011,7 @@ func latestAgentState(blockId, tabId string) string {
 
 // LatestAgentStatus is the newest status reported for a block or its tab, zero when there is none.
 func LatestAgentStatus(blockId, tabId string) baseds.AgentStatusData {
-	var best baseds.AgentStatusData
-	scopes := []string{waveobj.MakeORef(waveobj.OType_Block, blockId).String(), waveobj.MakeORef(waveobj.OType_Tab, tabId).String()}
-	for _, scope := range scopes {
-		// an empty id's oref is "", the scope the broker keeps every event under
-		if scope == "" {
-			continue
-		}
-		for _, ev := range wps.Broker.ReadEventHistory(wps.Event_AgentStatus, scope, 1) {
-			var d baseds.AgentStatusData
-			if utilfn.ReUnmarshal(&d, ev.Data) == nil && d.State != "" && d.Ts >= best.Ts {
-				best = d
-			}
-		}
-	}
-	return best
+	return jarvis.LatestAgentStatus(blockId, tabId)
 }
 
 // SendToSession delivers text to an agent session the way a wake is: over its mod's stream when it holds

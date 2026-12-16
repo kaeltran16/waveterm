@@ -2,6 +2,7 @@ package jarvis
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,15 +167,54 @@ func TestABlockedDagWaitsBehindItsLeadsOwnQuestion(t *testing.T) {
 	}
 }
 
-func TestALandingFailureIsTheLeadsUntilItIsDownOrForwardsIt(t *testing.T) {
+// Hub lists only what this list holds, so a lead's run that reads blocked, by itself or through its dag, must have an
+// item here, which says so when the lead has it.
+func TestEveryBlockedLeadRunHasAnItem(t *testing.T) {
+	failed := func(r *waveobj.Run, dagORef string) *waveobj.Run {
+		next, err := FailPhase(*r, 0, 600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.DagORef = dagORef
+		return &next
+	}
+	exited := &waveobj.RunLeadDown{Ts: 900, State: "exited"}
+	for name, c := range map[string]struct {
+		in      AttentionInput
+		leadHas bool
+	}{
+		"its lead exited before a plan":                 {attentionFor(nil, failed(leadRun(nil), "")), false},
+		"its lead exited before a plan, and is down":    {attentionFor(nil, failed(leadRun(exited), "")), false},
+		"its lead was gone with nothing left to run":    {attentionFor(dagWithStatus("running"), failed(leadRun(exited), "dag-1")), false},
+		"its dag is blocked":                            {attentionFor(dagWithStatus("blocked"), leadRun(nil)), true},
+		"its dag is blocked and its lead is down":       {attentionFor(dagWithStatus("blocked"), leadRun(exited)), false},
+		"its dag is blocked and its lead asks the user": {withAsk(attentionFor(dagWithStatus("blocked"), leadRun(nil)), "tab:lead", ""), false},
+	} {
+		items := BuildAttention(c.in)
+		i := slices.IndexFunc(items, func(it wshrpc.AttentionItem) bool { return it.RunId == "run-1" })
+		if i < 0 || items[i].LeadHas != c.leadHas {
+			t.Errorf("%s: items = %+v, want one of the run's with leadhas %v", name, items, c.leadHas)
+		}
+	}
+}
+
+func TestABlockedDagIsTheLeadsUntilItIsDownOrForwardsIt(t *testing.T) {
 	forward := func(taskID, askID string) waveobj.RunEvent {
 		return tallyEvent(t, waveobj.RunEventKindTaskForwarded, 300, map[string]any{"taskid": taskID, "askid": askID})
 	}
 	later := func(kind string) waveobj.RunEvent { return tallyEvent(t, kind, 400, map[string]any{"taskid": "t-3"}) }
-	for _, task := range []waveobj.TaskNode{
-		{ID: "t-3", State: "blocked-merge"},
-		{ID: "t-3", State: "blocked-merge", MergeError: "untracked file would be overwritten"},
-		{ID: "t-3", State: "verify-failed"},
+	for _, way := range []struct {
+		name     string
+		task     waveobj.TaskNode
+		failures int
+	}{
+		{"conflict", waveobj.TaskNode{ID: "t-3", State: "blocked-merge"}, 1},
+		{"refused merge", waveobj.TaskNode{ID: "t-3", State: "blocked-merge", MergeError: "untracked file would be overwritten"}, 1},
+		{"failed Verify", waveobj.TaskNode{ID: "t-3", State: "verify-failed"}, 1},
+		{"failed review", waveobj.TaskNode{ID: "t-3", State: "review-failed"}, 1},
+		{"failed task", waveobj.TaskNode{ID: "t-3", State: "failed", LastFailureKind: "setup"}, 1},
+		{"failure limit", waveobj.TaskNode{ID: "t-3", State: "failed"}, 3},
+		{"stalled", waveobj.TaskNode{ID: "t-3", State: "stalled"}, 1},
 	} {
 		for _, c := range []struct {
 			name    string
@@ -192,20 +232,46 @@ func TestALandingFailureIsTheLeadsUntilItIsDownOrForwardsIt(t *testing.T) {
 			{"a new merge after the forward", nil, []waveobj.RunEvent{later(waveobj.RunEventKindTaskMergeStarted), forward("t-3", "")}, true},
 		} {
 			g := dagWithStatus("blocked")
-			g.Tasks = []waveobj.TaskNode{task}
+			g.Tasks, g.Failures = []waveobj.TaskNode{way.task}, way.failures
 			in := attentionFor(g, leadRun(c.down))
 			in.DagEvents = map[string][]waveobj.RunEvent{"dag-1": c.events}
-			got := itemsOfKind(BuildAttention(in), AttentionDagBlocked)
-			if len(got) != 1 {
-				t.Fatalf("%s %s: items = %+v, want the blocked dag", task.State, c.name, got)
-			}
-			commands := strings.Contains(got[0].Why, "wsh jarvis dag merge t-3 --continue")
-			byHand := commands || strings.Contains(got[0].Why, "git add")
-			woken := strings.Contains(got[0].Why, "The lead was woken for it")
-			if got[0].LeadHas != c.leadHas || woken != c.leadHas || byHand == c.leadHas {
-				t.Errorf("%s %s: leadhas = %v, why = %q", task.State, c.name, got[0].LeadHas, got[0].Why)
-			}
+			checkWhoHasTheDag(t, way.name+", "+c.name, in, c.leadHas)
 		}
+	}
+}
+
+// checkWhoHasTheDag checks the blocked dag's item, and that its text has a command, or tells the human to retry or
+// skip, only when the lead does not have it.
+func checkWhoHasTheDag(t *testing.T, name string, in AttentionInput, leadHas bool) {
+	t.Helper()
+	got := itemsOfKind(BuildAttention(in), AttentionDagBlocked)
+	if len(got) != 1 {
+		t.Fatalf("%s: items = %+v, want the blocked dag", name, got)
+	}
+	byHand := strings.Contains(got[0].Why, "`wsh ") || strings.Contains(got[0].Why, "until you retry or skip")
+	if got[0].LeadHas != leadHas || byHand == leadHas {
+		t.Errorf("%s: leadhas = %v, text %q, why %q", name, got[0].LeadHas, got[0].Text, got[0].Why)
+	}
+}
+
+func TestAFailedFinalStageIsTheLeadsUntilItIsDown(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		g := dagWithStatus("blocked")
+		g.Final = &waveobj.FinalStage{State: "failed", Round: 1, Killed: killed, Detail: "Final failed (exit 1)"}
+		checkWhoHasTheDag(t, "lead up", attentionFor(g, leadRun(nil)), true)
+		checkWhoHasTheDag(t, "lead down", attentionFor(g, leadRun(&waveobj.RunLeadDown{Ts: 900, State: "exited"})), false)
+	}
+}
+
+// the lead handed over one of two failures: the item is yours and names that one, not the one the lead keeps
+func TestABlockedDagNamesTheForwardedFailure(t *testing.T) {
+	g := dagWithStatus("blocked")
+	g.Tasks = []waveobj.TaskNode{{ID: "t-1", State: "review-failed"}, {ID: "t-2", Label: "the parser", State: "failed"}}
+	in := attentionFor(g, leadRun(nil))
+	in.DagEvents = map[string][]waveobj.RunEvent{"dag-1": {tallyEvent(t, waveobj.RunEventKindTaskForwarded, 300, map[string]any{"taskid": "t-2"})}}
+	got := itemsOfKind(BuildAttention(in), AttentionDagBlocked)
+	if len(got) != 1 || got[0].LeadHas || got[0].TaskId != "t-2" || !got[0].Retry || got[0].Text != "the parser failed" {
+		t.Fatalf("items = %+v, want t-2's failure as yours", got)
 	}
 }
 

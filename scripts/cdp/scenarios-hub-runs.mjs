@@ -30,24 +30,35 @@ const LABELLED_SUMMARY = "Tasks:\n- t-1: per-host counters\n- t-2: stats page";
 const LABELLED_LINE = "t-1: per-host counters";
 const AGENT_TASKS = ["nest workers under their lead", "polish the composer", "probe", "pick the first tenant"];
 
-// A row's meta and chunk link read the live Run, which no backend holds for a fixture oid. The page's object cache
-// takes them before the Hub first asks; the reload drops a failed load an earlier Hub in this page left behind.
+// in the page: puts a run, and the dag of one whose plan is in, in the object cache
+const SEED_LIB = `
+    const WOS = await mod("app/store/wos.ts");
+    const seedObj = (otype, oid, over) =>
+        WOS.updateWaveObject({ updatetype: "update", otype, oid, obj: { otype, oid, id: oid, version: 1, meta: {}, ...over } });
+    const seedDag = (runId, dag) => {
+        seedObj("dag", "g-" + runId, { runid: runId, tasks: [], ...dag });
+        return "g-" + runId;
+    };
+`;
+
+// A row's word, meta and chunk link read the live Run and its dag, which no backend holds for a fixture oid. The page's
+// object cache takes them before the Hub first asks; the reload drops a failed load an earlier Hub in this page left
+// behind.
 async function seedRuns(h) {
     await h.reload();
-    await lookEval(h, `
-        const WOS = await mod("app/store/wos.ts");
+    await lookEval(h, `${SEED_LIB}
         const fxm = await mod("app/view/jarvis/briefingfixtures.ts");
         const linked = fxm.HUB_FIXTURE.linkedRun;
         const items = fxm.BRIEFING_FIXTURES.hub.load.snapshot.state.projects.flatMap((p) => p.active ?? []);
         for (const a of items.filter((a) => a.kind === "run")) {
             const oid = a.navtarget.slice("run:".length);
-            const obj = {
-                otype: "run", oid, id: oid, version: 1, meta: {}, phases: [],
-                goal: a.title, mode: a.mode, runtime: "claude", projectpath: a.project,
-                status: a.detail.slice("status: ".length), createdts: a.ts, statusts: a.statusts,
+            const status = a.detail.slice("status: ".length);
+            seedObj("run", oid, {
+                phases: [], goal: a.title, mode: a.mode, runtime: "claude", projectpath: a.project,
+                status, createdts: a.ts, statusts: a.statusts,
+                dagoref: a.mode === "orchestrator" ? seedDag(oid, { status: status === "blocked" ? "blocked" : "running" }) : "",
                 effortref: oid === linked.oid ? { effortoid: linked.effortOid, chunklabel: linked.chunk } : undefined,
-            };
-            WOS.updateWaveObject({ updatetype: "update", otype: "run", oid, obj });
+            });
         }
     `);
 }
@@ -82,8 +93,7 @@ const RUNS_LIB = `
             link: link == null ? null : { text: flat(link), tip: link.title, arrow: link.querySelector("svg") != null },
             acts: [...acts.querySelectorAll("button")].map(flat),
             state: flat(state),
-            down: flat(row.querySelector("[data-jarvis-run-down]")),
-            downMuted: row.querySelector("[data-jarvis-run-down]")?.classList.contains("text-ink-mid") === true,
+            stateWhole: state.scrollWidth <= state.clientWidth,
             wayBack: [...row.querySelectorAll("[data-way-back]")].map((b) => b.dataset.wayBack),
             tone: Object.keys(tones).find((k) => tones[k].join() === painted.join()) ?? painted.join(),
             stateLast: state.getBoundingClientRect().left >= acts.getBoundingClientRect().right,
@@ -138,7 +148,12 @@ async function polishedStep(h) {
             blocked?.meta === "lead · waveterm · 2h" &&
             blocked.state === "blocked" &&
             blocked.tone === "amber" &&
-            blocked.acts.join() === "Stop,Open" &&
+            blocked.acts.join() === "Cancel,Open" &&
+            // the other one is in the needs-you list
+            row("Opal backoff rerun")?.state === "blocked · waits on you" &&
+            composer.state === "working" &&
+            row(AGENT_TASKS[3])?.state === "asking" &&
+            got.rows.every((r) => r.stateWhole) &&
             AGENT_TASKS.every((t) => row(t) != null) &&
             composer.tip === "loom · " + AGENT_TASKS[1] &&
             row("probe")?.tip === "probe" &&
@@ -190,7 +205,117 @@ async function staleOpenStep(h) {
     };
 }
 
-const STATE_PX = 62;
+const WORDS = {
+    planning: "Plan the tenant split",
+    wrapping: "Trim the importer's retries",
+    held: "Move the parser to its own package",
+    unverified: "Split the schema from the loader",
+    unloaded: "A run whose object has not loaded",
+};
+
+// the hub fixture with five more runs: one with no plan in, one whose final stage ended and whose lead has not completed
+// it, two that ended with their land held, and one no object stands for. The snapshot calls the first two executing.
+// The second held one's only item of yours is a check nobody made, which holds no run: the live list has it, Hub's rows
+// do not, and the row names the run's one owner, as the tree does
+const DEV_ITEMS_KEY = "wave:dev-attention-items";
+const UNVERIFIED_KEY = "run-unverified:r-words-unverified";
+async function wordsStep(h) {
+    const look = (what) => lookEval(h, `${RUNS_LIB}
+        const row = (title) => rows().find((r) => flat(r).includes(title));
+        const words = ${JSON.stringify(WORDS)};
+        ${what}
+        return Object.fromEntries(Object.entries(words).map(([k, title]) => {
+            const r = row(title);
+            return [k, r == null ? null : (({ state, acts, tone, stateWhole }) => ({ state, acts, tone, stateWhole }))(read(r))];
+        }));
+    `);
+    let got, cancelled;
+    try {
+        await lookEval(h, `${SEED_LIB}
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
+            const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+            const words = ${JSON.stringify(WORDS)};
+            const hub = BRIEFING_FIXTURES.hub;
+            const snap = hub.load.snapshot;
+            const [first, ...rest] = snap.state.projects;
+            const now = snap.queryStartedAt;
+            const items = Object.entries(words).map(([k, title], i) => ({
+                project: first.project, kind: "run", title, detail: "status: " + (k === "held" || k === "unverified" ? "done" : "executing"),
+                ts: now - (i + 1) * 60_000, statusts: now - 60_000, navtarget: "run:r-words-" + k, mode: "orchestrator",
+            }));
+            const run = (k, over) => seedObj("run", "r-words-" + k, {
+                phases: [], goal: words[k], mode: "orchestrator", runtime: "claude", projectpath: first.project,
+                status: "executing", createdts: now, statusts: now, ...over,
+            });
+            run("planning", {});
+            run("wrapping", { dagoref: seedDag("r-words-wrapping", { status: "done", final: { state: "passed", round: 1 } }) });
+            run("held", { status: "done", dagoref: seedDag("r-words-held", { status: "done" }), land: { state: "held", reason: "the merge conflicts with main" } });
+            run("unverified", { status: "done", dagoref: seedDag("r-words-unverified", { status: "done" }), land: { state: "held", reason: "the merge conflicts with main" } });
+            const held = {
+                kind: "run-land-held", key: "run-land-held:r-words-held", channelid: "ch-hub", runid: "r-words-held",
+                source: words.held, text: "The run's branch was not merged back: the merge conflicts with main",
+                action: "Review", phaseidx: 0, waitingsince: now,
+            };
+            BRIEFING_FIXTURES.hubWords = {
+                ...hub,
+                load: { ...hub.load, snapshot: { ...snap, state: { ...snap.state, projects: [{ ...first, active: [...items, ...first.active] }, ...rest] } } },
+                attention: [held, ...hub.attention],
+            };
+            globalStore.set(briefingFixtureAtom, "hubWords");
+            localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, JSON.stringify([{
+                kind: "run-unverified", key: ${JSON.stringify(UNVERIFIED_KEY)}, runid: "r-words-unverified", source: words.unverified,
+                text: "Nobody checked what the run made", action: "Review", phaseidx: 0, waitingsince: now,
+            }]));
+            await (await mod("app/view/agents/attentionstore.ts")).loadAttention();
+            // already yours: a run the shell does not list has no conductor to read, so its wait would stay pending
+            const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            const t = Date.now();
+            globalStore.set(C.escalationStateAtom, (prev) => ({ ...prev, [${JSON.stringify(UNVERIFIED_KEY)}]: {
+                openedAt: t, watchedMs: 0, lastTs: t, yours: true, why: "none", state: null, conductorName: null, goneSince: null,
+            } }));
+        `);
+        got = await look(`await until(() => [words.held, words.unverified].every((t) => /waits on you/.test(flat(row(t)?.lastElementChild))), 5000); await nap(500);`);
+        await scrollToRegion(h, "sessions");
+        await h.shot("cdp-shots/hub-runs-3b-words.png");
+        await lookEval(h, `${SEED_LIB}
+            const held = WOS.getObjectValue(WOS.makeORef("run", "r-words-planning"));
+            // the store drops an update that is not a newer version
+            seedObj("run", "r-words-planning", { ...held, version: held.version + 1, status: "cancelled" });
+        `);
+        cancelled = (await look(`await until(() => flat(row(words.planning)?.lastElementChild) === "cancelled", 3000); await nap(500);`)).planning;
+        await h.shot("cdp-shots/hub-runs-3c-cancelled.png");
+    } finally {
+        await lookEval(h, `
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            globalStore.set((await mod("app/view/jarvis/briefingstore.ts")).briefingFixtureAtom, "hub");
+            delete (await mod("app/view/jarvis/briefingfixtures.ts")).BRIEFING_FIXTURES.hubWords;
+            localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
+            await (await mod("app/view/agents/attentionstore.ts")).loadAttention();
+            const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            globalStore.set(C.escalationStateAtom, (prev) => {
+                const { [${JSON.stringify(UNVERIFIED_KEY)}]: _, ...rest } = prev;
+                return rest;
+            });
+            await nap(500);
+        `);
+    }
+    const reads = (r, state, acts, tone) => r?.state === state && r.acts.join() === acts && r.tone === tone && r.stateWhole;
+    return {
+        step: "a run with no plan in reads planning, one whose final stage ended lead wrapping up, one that could not land keeps its row and reads land held with whose it is, also when its only wait of yours holds no run, one not loaded says nothing, and a cancelled one reads cancelled with no Cancel",
+        ok:
+            reads(got.planning, "planning", "Cancel,Open", "blue") &&
+            reads(got.wrapping, "lead wrapping up", "Cancel,Open", "blue") &&
+            reads(got.held, "land held · waits on you", "Open", "amber") &&
+            reads(got.unverified, "land held · waits on you", "Open", "amber") &&
+            got.unloaded?.state === "" &&
+            got.unloaded.acts.join() === "Open" &&
+            cancelled?.state === "cancelled" &&
+            cancelled.acts.join() === "Open",
+        detail: JSON.stringify({ got, cancelled }),
+    };
+}
+
 const REFUSED = "run is already being resumed";
 const REVIEW_TITLE = "The plan review failed twice. Proceed as the lead proposes?";
 
@@ -202,11 +327,7 @@ async function stoppedSteps(h, ctx) {
         const rowOf = (title) => rows().find((r) => flat(r).includes(title));
         await until(() => rowOf(fx.workerGone.title)?.querySelector("[data-way-back]") != null, 5000);
         await nap(300);
-        const full = (title) => {
-            const r = rowOf(title);
-            const s = r?.lastElementChild;
-            return r == null ? null : { ...read(r), stateFits: s.scrollWidth <= ${STATE_PX} };
-        };
+        const full = (title) => (rowOf(title) == null ? null : read(rowOf(title)));
         return { lead: full(fx.leadDown.title), worker: full(fx.workerGone.title), back: full(fx.leadBack.title) };
     `);
     await h.shot("cdp-shots/hub-runs-4-stopped.png");
@@ -215,27 +336,25 @@ async function stoppedSteps(h, ctx) {
         {
             step: "stopped runs",
             ok:
-                lead?.state === "exited" &&
-                lead.stateFits &&
+                lead?.state === "lead exited · waits on you" &&
+                lead.stateWhole &&
                 lead.tone === "amber" &&
-                lead.down === "lead exited" &&
                 lead.wayBack.join() === "relaunch-lead" &&
-                lead.acts.join() === "Relaunch lead,Stop,Open" &&
-                worker?.state === "exited" &&
+                lead.acts.join() === "Relaunch lead,Cancel,Open" &&
+                worker?.state === `${RUN_STOPPED_WORKER} · waits on you` &&
+                worker.stateWhole &&
                 worker.tone === "amber" &&
-                worker.down === RUN_STOPPED_WORKER &&
                 worker.wayBack.join() === "resume" &&
-                worker.acts.join() === "Resume,Stop,Open",
+                worker.acts.join() === "Resume,Cancel,Open",
             detail: JSON.stringify({ lead, worker }),
         },
         {
             step: "restarting lead",
             ok:
-                back?.state === "exited" &&
+                back?.state === "lead exited · restarting" &&
+                back.stateWhole &&
                 back.tone !== "amber" &&
-                back.down === "lead exited · restarting" &&
-                back.downMuted &&
-                back.acts.join() === "Stop,Open",
+                back.acts.join() === "Cancel,Open",
             detail: JSON.stringify(back),
         },
     ];
@@ -470,6 +589,7 @@ export const hubRuns = {
         });
         steps.push(await polishedStep(h));
         steps.push(await staleOpenStep(h));
+        steps.push(await wordsStep(h));
         await arrangeStoppedRun(h, ctx, "hub-runs");
         const fx = await lookEval(h, `return (await mod("app/view/jarvis/briefingfixtures.ts")).HUB_STOPPED;`);
         steps.push(...(await stoppedSteps(h, ctx)));

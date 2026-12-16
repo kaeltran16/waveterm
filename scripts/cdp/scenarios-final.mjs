@@ -718,6 +718,8 @@ async function fstShowEndReview(h, ctx, state) {
 // alone, with no memory event. finalizing, so the tree's run line reads the stage; t-1 is still at work, so a tick
 // puts the dag back to running and the nudge seeds it again
 const FST_HELD_WORD = "waiting for CPU";
+// the same stage in the run tab's Tasks list once its session runs
+const FST_RAN_WORD = "verifying · Verifier";
 const FST_HELD_HEADLINE = "Waiting for CPU";
 const fstSeedHeldVerifier = (h, ctx, held) =>
     seedDag(
@@ -1351,7 +1353,7 @@ export const finalStageScenario = {
         await shot("b4b-held-dag");
         await rvCloseDag(h);
         const runSeed = await fstSeedHeldVerifier(h, ctx, false);
-        const ranTask = await fstUntil(h, FST_STAGE_WORD, (w) => w === "Verifier", { nudge: runSeed });
+        const ranTask = await fstUntil(h, FST_STAGE_WORD, (w) => w === FST_RAN_WORD, { nudge: runSeed });
         const ranStage = await fstAgent(
             h,
             (s) => s.rows[0].sub.startsWith("verifier reviewing") && s.lead.includes("verifying") && s.status?.startsWith("Verifying"),
@@ -1360,10 +1362,10 @@ export const finalStageScenario = {
         await shot("b4b-run-headline");
         await clickRow();
         rec(
-            "B4b. the verifier's session held at the gate, with no memory event: the tree's final row, its run line and the strip's label, the Run section's headline, and the run tab's Tasks list read waiting for CPU and none says reviewing or verifying, and the DAG's Final peek says Verifier waiting for CPU, not when it starts; once the session runs the row reads verifier reviewing, the run line verifying, the headline Verifying and the Tasks list Verifier",
+            "B4b. the verifier's session held at the gate, with no memory event: the tree's final row, its run line and the strip's label, the Run section's headline, and the run tab's Tasks list read waiting for CPU and none says reviewing or verifying, and the DAG's Final peek says Verifier waiting for CPU, not when it starts; once the session runs the row reads verifier reviewing, the run line verifying, the headline Verifying and the Tasks list verifying · Verifier",
             () =>
                 heldStage.rows[0].sub === `verifier ${FST_HELD_WORD}` &&
-                heldStage.lead.includes(`· ${FST_HELD_WORD}`) &&
+                heldStage.lead.includes(FST_HELD_WORD) &&
                 !heldStage.lead.includes("verifying") &&
                 heldStage.strip.endsWith(`final verification ${FST_HELD_WORD}`) &&
                 heldStage.status === FST_HELD_HEADLINE &&
@@ -1371,10 +1373,10 @@ export const finalStageScenario = {
                 heldDag.peek.text.includes(`Verifier ${FST_HELD_WORD}`) &&
                 !heldDag.peek.text.includes("Verifier starts") &&
                 /^verifier reviewing · 4m \d\ds$/.test(ranStage.rows[0].sub) &&
-                ranStage.lead.includes("· verifying") &&
+                ranStage.lead.includes("verifying") &&
                 ranStage.strip.endsWith("final verification running") &&
                 ranStage.status === "Verifying" &&
-                ranTask === "Verifier",
+                ranTask === FST_RAN_WORD,
             {
                 held: { row: heldStage?.rows, lead: heldStage?.lead, strip: heldStage?.strip, status: heldStage?.status, task: heldTask, peek: heldDag?.peek?.text },
                 ran: { row: ranStage?.rows, lead: ranStage?.lead, strip: ranStage?.strip, status: ranStage?.status, task: ranTask },

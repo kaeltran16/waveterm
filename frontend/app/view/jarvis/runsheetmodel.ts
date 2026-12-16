@@ -9,6 +9,7 @@ import type { AgentVM } from "../agents/agentsviewmodel";
 import { userOwnedAsks } from "../agents/childaskmodel";
 import { verifCounts } from "../agents/runcompletion";
 import { isTerminal, leadAsker, leadWorker } from "../agents/runmodel";
+import { runFacts, runWord } from "../agents/statuswords";
 import { formatElapsed } from "../orchestrate/dagdigest";
 import {
     routeLabel,
@@ -175,6 +176,11 @@ export function doneBody(run: Pick<Run, "status" | "report">): "report" | "evide
     return (run.report ?? "").trim() !== "" ? "report" : "evidence";
 }
 
+// the heading over a done run's commits: they are in the base only once its branch landed
+export function builtHeading(run: Run): string {
+    return runWord(runFacts(run)).key === "landed" ? "what landed" : "what it built";
+}
+
 // both bodies link the repository diff; evidence still sealing shows a placeholder without one
 export function doneBodyHasDiff(run: Pick<Run, "status" | "report" | "evidence">): boolean {
     const body = doneBody(run);
@@ -200,6 +206,6 @@ export function evidenceLines(ev: RunEvidence, digest: DagStatusDigest | undefin
         verifs.length > 0
             ? `verification: ${counts.pass} passed, ${counts.fail} failed${counts.unknown ? `, ${counts.unknown} unknown` : ""}`
             : "verification: none recorded",
-        digest?.report?.unverified ? "unverified: a landed commit has no test attributed" : null,
+        digest?.report?.unverified ? "unverified: a merged commit has no test attributed" : null,
     ].filter((l): l is string => !!l);
 }

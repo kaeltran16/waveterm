@@ -25,6 +25,13 @@ func TestBuildWaiting(t *testing.T) {
 		{Kind: jarvis.AttentionAsk, Key: "ask:block:gone", AskORef: "block:gone", Source: "worker-3", ChannelName: "arc"},
 		{Kind: jarvis.AttentionAsk, Key: "ask:block:solo", AskORef: "block:solo", Source: "agent", WaitingSince: 2},
 		{Kind: "unverified", Key: "unv:r2", Source: "Fix login", ChannelName: "web", Text: "Run finished unverified", WaitingSince: 50},
+		// the phone draws its own permission rows, and the lead's items are not the owner's
+		{Kind: jarvis.AttentionAgentPermission, Key: "permission:block:a", Source: "agent", Text: "Allow this command? ls"},
+		{Kind: jarvis.AttentionAgentTrust, Key: "trust:block:b", Source: "agent"},
+		{Kind: jarvis.AttentionAgentDialog, Key: "dialog:block:c", Source: "agent"},
+		{Kind: jarvis.AttentionDagBlocked, Key: "dag-blocked:d1", Source: "Ship auth", ChannelName: "arc", Text: "t-1 failed", LeadHas: true},
+		{Kind: jarvis.AttentionDagBlocked, Key: "dag-blocked:d2", Source: "Ship search", ChannelName: "arc", Text: "t-2 failed", WaitingSince: 40},
+		{Kind: jarvis.AttentionChunkBlocked, Key: "chunk:effort:e1:links", EffortOID: "e1", Source: "parser", Text: "links", WaitingSince: 30},
 	}
 	asks := map[string]agentask.PendingAsk{
 		"block:new":       {AskId: "a-new", Questions: q, Ts: 300},
@@ -55,6 +62,8 @@ func TestBuildWaiting(t *testing.T) {
 			{Key: "held:r1", Kind: jarvis.AttentionRunLandHeld, Title: "Ship it", Project: "arc", WaitingSince: 100, Reason: "merge conflict in go.mod"},
 			{Key: "initiative-review:e1", Kind: jarvis.AttentionInitiativeReview, Title: "parser", Project: "waveterm", WaitingSince: 80, Reason: "done line met. Review the branch and merge."},
 			{Key: "unv:r2", Kind: "unverified", Title: "Fix login", Project: "web", WaitingSince: 50, Reason: "Run finished unverified"},
+			{Key: "dag-blocked:d2", Kind: jarvis.AttentionDagBlocked, Title: "Ship search", Project: "arc", WaitingSince: 40, Reason: "t-2 failed"},
+			{Key: "chunk:effort:e1:links", Kind: jarvis.AttentionChunkBlocked, Title: "parser", Project: "waveterm", WaitingSince: 30, Reason: "links"},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

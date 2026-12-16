@@ -35,12 +35,14 @@ import { useKeybindings } from "@/app/store/keybindings/store";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { attentionAtom } from "@/app/view/agents/attentionstore";
+import { loadAttention } from "@/app/view/agents/attentionstore";
 import { channelsAtom, loadChannels } from "@/app/view/agents/channelsstore";
+import { needsYouAtomFor, runIndexAtom, standingsAtomFor } from "@/app/view/agents/cockpitsessionstore";
 import { conductorsAtom } from "@/app/view/agents/conductorstore";
 import { openAsk } from "@/app/view/agents/openask";
 import { useKeyboardSide } from "@/app/view/agents/panehost";
 import { projectListAtom, projectsAtom } from "@/app/view/agents/projectsstore";
+import type { AgentStanding } from "@/app/view/agents/statuswords";
 import { HUB_PANE, MIN_TRANSCRIPT_PX, paneShape, paneWidth, tabKey } from "@/app/view/agents/workspacemodel";
 import { paneHoldsKeys, takeSide, WorkspacePane } from "@/app/view/agents/workspacepane";
 import {
@@ -68,6 +70,7 @@ import {
     projectBriefing,
     SEVEN_DAYS_MS,
     withoutSettledChunks,
+    type ActiveWorkRow,
 } from "./briefingmodel";
 import {
     briefingCursorAtom,
@@ -104,15 +107,17 @@ import {
     kindLabels,
     lineKindCounts,
     projectCountLabels,
+    runIdOf,
     runKindLegs,
-    withoutAckedRuns,
+    withoutSettledRows,
     workProjectCount,
     type BriefLine,
     type LineTarget,
     type RunKindFilter,
 } from "./briefrows";
-import { groupUnderConductors, liveRunKindCounts, sessionLine, sessionWindow } from "./briefrunrows";
+import { groupUnderConductors, liveRunKindCounts, runsThatNeedYou, sessionLine, sessionWindow } from "./briefrunrows";
 import { RunsRegion } from "./briefruns";
+import { endedRunReadsAtom, runHoldersAtom, runReadsAtom } from "./briefrunstore";
 import { REGION_LABEL } from "./briefstyle";
 import { BriefToastView } from "./brieftoast";
 import { BriefToolbar } from "./brieftoolbar";
@@ -191,6 +196,7 @@ const briefFoldedOpenAtom = atom(false);
 
 // stable empties, so a region with no rows does not churn the memos that read it
 const NO_HISTORY: BehindLineModel["history"] = { since: [], earlierToday: [], days: [] };
+const NO_STANDINGS: Record<string, AgentStanding> = {};
 
 // the effortstore writes the mutation layer goes through, and the RPCs Waiting's in-place buttons send
 const EFFORT_WRITES: EffortWrites = {
@@ -223,7 +229,11 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
             throw e;
         }
     },
-    setChunkStatus,
+    // the list drops a chunk's row, or takes it back, at its next read: at once rather than at the next poll
+    setChunkStatus: async (...args) => {
+        await setChunkStatus(...args);
+        fireAndForget(loadAttention);
+    },
     setMeta: (data) => RpcApi.SetMetaCommand(TabRpcClient, data),
     landRun: (data) => RpcApi.LandRunCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
     // the workspace lets an answer start a new conductor when the last one's tab was closed
@@ -235,6 +245,14 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
         ),
     effortMerge: (data) => mergeEffort(data.effortoid),
 };
+
+// the runs some rows name, the same array while they name the same ones: an atom is made per list, and the rows are
+// rebuilt on every roster change
+function useRunIds(rows: { oref: string | null }[]): string[] {
+    const ids = [...new Set(rows.flatMap((r) => runIdOf(r.oref) || []))];
+    return useMemo(() => ids, [ids.join()]);
+}
+const NO_ROWS: { oref: string }[] = [];
 
 // The regions scroll as one column, so a cursor moved off-screen has to be brought back.
 function scrollToCursor() {
@@ -251,7 +269,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const { snapshot, loading, error } = useAtomValue(briefingStateAtom);
     const fixture = useAtomValue(briefingFixtureAtom);
     const liveAgents = useAtomValue(model.agentsAtom);
-    const liveAttention = useAtomValue(attentionAtom);
+    const liveAttention = useAtomValue(needsYouAtomFor(model));
+    const liveStandings = useAtomValue(standingsAtomFor(model));
 
     useEffect(() => {
         loadBriefing();
@@ -333,6 +352,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const selectedInitiative = openEffortId != null ? initiativeLineId("effort:" + openEffortId) : null;
 
     const agents = fixture != null ? BRIEFING_FIXTURES[fixture].agents : liveAgents;
+    // a fixture's agents are in no roster, so each reads by its own state
+    const standings = fixture != null ? NO_STANDINGS : liveStandings;
     // the plan-gate modal reads the roster out of this atom, and the Stage was its only writer
     useEffect(() => {
         setDagModalAgentsContext(model, agents);
@@ -349,18 +370,18 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         return projectBriefing({
             state: snapshot.state,
             agents,
+            standings,
             actualCursor: cursorTs,
             queryStartedAt: snapshot.queryStartedAt,
             sevenDaysAgo: snapshot.queryStartedAt - SEVEN_DAYS_MS,
         });
-    }, [snapshot, agents, cursorTs]);
+    }, [snapshot, agents, standings, cursorTs]);
 
     // a fixture seeds attention the same way it seeds the roster, so every fixture previews the queue.
     const attention = fixture != null ? BRIEFING_FIXTURES[fixture].attention : liveAttention;
-    // the full projection, not the drawn rows: a blocked chunk on an initiative behind a fold is still waiting on
-    // you, so the queue reads every effort. A chunk
-    // Unblock or Done just settled is gone from this one list, so its Waiting row, the summary and its
-    // initiative's "N blocked" agree before the snapshot catches up.
+    // the full projection, not the drawn rows: a blocked chunk on an initiative behind a fold still joins its card. A
+    // chunk Unblock or Done just settled is gone from here at the click, as its Waiting row is (withoutSettledRows), so
+    // the two agree before the snapshot catches up.
     const settled = useAtomValue(settledChunksAtom);
     const efforts = useMemo(
         () =>
@@ -374,7 +395,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const queue = useMemo(
         () =>
             model_ != null
-                ? withoutAckedRuns(
+                ? withoutSettledRows(
                       buildAttentionQueue({ attention, efforts, blockers: model_.blockers, agents }),
                       settled
                   )
@@ -441,26 +462,45 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const drawnCards = useMemo(() => groups.groups.flatMap((g) => g.rows.map((r) => r.card)), [groups]);
     const [runKind, setRunKind] = useAtom(briefRunKindAtom);
     const projects = useAtomValue(projectsAtom);
+    // what each run says of itself, read off the run: the snapshot's item is as old as the snapshot, and carries no land
+    const runIds = useRunIds(model_?.activeRuns ?? NO_ROWS);
+    const runReads = useAtomValue(useMemo(() => runReadsAtom(runIds), [runIds]));
+    const runHolders = useAtomValue(useMemo(() => runHoldersAtom(runIds), [runIds]));
+    const leads = useAtomValue(runIndexAtom).byId;
+    const needsYou = useMemo(() => runsThatNeedYou(attention, (id) => leads.get(id)?.id ?? id), [attention, leads]);
+    const lineOf = useCallback(
+        (r: ActiveWorkRow, now: number) => {
+            const runId = runIdOf(r.oref) ?? "";
+            return sessionLine(r, now, runReads.get(runId), runHolders.get(runId));
+        },
+        [runReads, runHolders]
+    );
     const sessions = useMemo(
         () =>
             model_ == null
                 ? { rows: [], more: 0 }
-                : sessionWindow(runKindLegs(model_, runKind), sessionsOpen || filtering, Date.now(), projects),
-        [model_, sessionsOpen, runKind, filtering, projects]
+                : sessionWindow(
+                      runKindLegs(model_, runKind),
+                      sessionsOpen || filtering,
+                      Date.now(),
+                      projects,
+                      needsYou
+                  ),
+        [model_, sessionsOpen, runKind, filtering, projects, needsYou]
     );
     // the chips count what the head's "N live" counts; the stale fold states the rest. While filtering, each
     // counts its live lines the filter keeps, of every kind, since the chips are how you switch kind.
     const runKinds = useMemo(() => {
         const now = Date.now();
-        const total = liveRunKindCounts(model_ ?? { activeRuns: [], directAgents: [] }, now);
+        const total = liveRunKindCounts(model_ ?? { activeRuns: [], directAgents: [] }, now, needsYou);
         if (model_ == null || !filtering) {
             return { total: total.all, labels: kindLabels(total, null) };
         }
-        const live = sessionWindow(model_, true, now, projects)
-            .rows.map((r) => sessionLine(r, now))
+        const live = sessionWindow(model_, true, now, projects, needsYou)
+            .rows.map((r) => lineOf(r, now))
             .filter((l) => !l.stale);
         return { total: total.all, labels: kindLabels(total, lineKindCounts(filterLines(live, query))) };
-    }, [model_, filtering, query, projects]);
+    }, [model_, filtering, query, projects, needsYou, lineOf]);
     // moment 1: which rows are new to YOU. Excludes History deliberately: its own group label already says
     // which of its rows are since your last visit.
     const freshInitiatives = useMemo(
@@ -530,6 +570,12 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     // History folds a run into its initiative by title and names a row's project
     const effortIndex = useAtomValue(briefEffortIndexAtom);
     const projectList = useAtomValue(projectListAtom);
+    // a run it says started can still be going
+    const startedIds = useRunIds(model_?.delta ?? NO_ROWS);
+    const endedIds = useRunIds(model_?.shipped ?? NO_ROWS);
+    const startedReads = useAtomValue(useMemo(() => runReadsAtom(startedIds), [startedIds]));
+    const endedReads = useAtomValue(useMemo(() => endedRunReadsAtom(endedIds), [endedIds]));
+    const historyReads = useMemo(() => new Map([...startedReads, ...endedReads]), [startedReads, endedReads]);
     const behind = useMemo(
         () =>
             model_ == null
@@ -540,27 +586,24 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                       queue,
                       cursorTs,
                       now: Date.now(),
-                      context: { efforts: effortIndex, projects },
+                      context: { efforts: effortIndex, projects, runs: historyReads },
                       // a fixture brings its own cursor, whatever this machine has stored
                       firstVisit: fixture == null && visitCursor == null,
                   }),
-        [model_, queue, cursorTs, effortIndex, projects, fixture, visitCursor]
+        [model_, queue, cursorTs, effortIndex, projects, historyReads, fixture, visitCursor]
     );
     const history = useMemo(
         () => historyRows(behind?.history ?? NO_HISTORY, query, historyDay),
         [behind, query, historyDay]
     );
-    const tray = useMemo(
-        () => trayRows({ queue, runs: model_?.activeRuns ?? [], efforts, projects, now: Date.now() }, query),
-        [queue, model_, efforts, projects, query]
-    );
+    const tray = useMemo(() => trayRows({ queue, projects, now: Date.now() }, query), [queue, projects, query]);
     const conductors = useAtomValue(conductorsAtom);
     const collapsedConductors = useAtomValue(briefCollapsedConductorsAtom);
     const waits = useAtomValue(useMemo(() => waitsByCardAtom(model, drawnCards), [model, drawnCards]));
     const lines = useMemo(() => {
         const now = Date.now();
         const flat = filterLines(
-            sessions.rows.map((r) => sessionLine(r, now)),
+            sessions.rows.map((r) => lineOf(r, now)),
             query
         );
         return {
@@ -571,11 +614,12 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 conductors,
                 runConductor: Object.fromEntries((model_?.activeRuns ?? []).map((r) => [r.oid, r.conductorEffort])),
                 collapsed: collapsedConductors,
+                standings,
             }),
             // the head's "N live" counts runs and agents, folded or not, never a conductor row that only groups them
             liveN: flat.filter((l) => !l.stale).length,
         };
-    }, [drawnCards, waits, sessions, query, agents, conductors, model_, collapsedConductors]);
+    }, [drawnCards, waits, sessions, lineOf, query, agents, conductors, model_, collapsedConductors, standings]);
     const staleCount = lines.sessions.filter((l) => l.stale).length;
     const view = useMemo(() => {
         const shows = (id: RegionId) => only == null || only === id;
@@ -734,10 +778,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const openWaiting = (item: TrayItem, e?: React.MouseEvent) => {
         if (e?.ctrlKey) {
             openLine(item.line.target, e);
-        } else if (item.queue != null) {
-            openQueueRow(queueDeps, item.queue, item.line);
         } else {
-            queueDeps.openLine(item.line.target);
+            openQueueRow(queueDeps, item.queue, item.line);
         }
     };
     const cursorLine = useMemo(
@@ -885,15 +927,9 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                         fresh={freshWaiting}
                         cursor={cursor}
                         onOpen={openWaiting}
-                        onAct={(item, act) =>
-                            item.queue != null
-                                ? fireAndForget(() => actOnQueue(queueDeps, item.queue, item.line, act))
-                                : openWaiting(item)
-                        }
+                        onAct={(item, act) => fireAndForget(() => actOnQueue(queueDeps, item.queue, item.line, act))}
                         onAckAll={(group) =>
-                            fireAndForget(() =>
-                                ackAll(queueDeps, ackableRuns(group.items.flatMap((i) => i.queue ?? [])))
-                            )
+                            fireAndForget(() => ackAll(queueDeps, ackableRuns(group.items.map((i) => i.queue))))
                         }
                     />
                 }

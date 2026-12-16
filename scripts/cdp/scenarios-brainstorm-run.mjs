@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dagPeekPublish } from "./scenarios-runs.mjs";
-import { dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
+import { APP_MOD, dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const DISPATCH_WAIT_MS = 60_000;
 const RUN_WAIT_MS = 15_000;
@@ -96,6 +96,41 @@ const UNVERIFIED_FINAL = { state: "unverified", round: 1, unverified: ["the plan
 const PASSED_FINAL = { state: "passed", round: 1 };
 
 const id8 = (id) => id.slice(0, ID_CHARS);
+
+// The engine completes a run with no lead once its dag is done, and the fixture has none. A run whose lead has not
+// completed it is held in the page as the engine left it before that, with its end and land taken off; release puts
+// the stored run back.
+const PAGE_LIB = `
+    ${APP_MOD}
+    const { globalStore } = await mod("app/store/jotaiStore.ts");
+    const WOS = await mod("app/store/wos.ts");
+`;
+function holdRunUnfinished(h, run) {
+    const held = { ...run, status: "executing", land: undefined, completedts: undefined };
+    return h.ev(`(async () => {
+        ${PAGE_LIB}
+        const oref = "run:" + ${JSON.stringify(run.oid)};
+        const wov = WOS.getWaveObjectValue(oref);
+        const held = { value: ${JSON.stringify(held)}, loading: false, error: false };
+        wov.pendingPromise = null;
+        globalStore.set(wov.dataAtom, held);
+        const off = globalStore.sub(wov.dataAtom, () => {
+            if (globalStore.get(wov.dataAtom) !== held) globalStore.set(wov.dataAtom, held);
+        });
+        (window.__bsRunHeld ??= {})[oref] = off;
+        return true;
+    })()`);
+}
+function releaseRun(h, runId) {
+    return h.ev(`(async () => {
+        ${PAGE_LIB}
+        const oref = "run:" + ${JSON.stringify(runId)};
+        window.__bsRunHeld?.[oref]?.();
+        delete window.__bsRunHeld?.[oref];
+        await WOS.reloadWaveObject(oref).catch(() => {});
+        return true;
+    })()`);
+}
 
 const RUN_READ = (pane) => `(() => {
     const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
@@ -287,7 +322,7 @@ export default function (kit) {
     const storedFinal = async (h, ctx) => (await waveService(h, "object", "GetObject", [`dag:${ctx.dagId}`]))?.final;
 
     // the fixture run, settled, with a brainstorm terminal whose file names it; ctx.bs is the brainstorm's
-    async function arrangeRunStep(h, fx, status, final, land, canvasSetup) {
+    async function arrangeRunStep(h, fx, status, final, canvasSetup) {
         const ctx = await arrangeSheetDagRun(h, fx.label, tasksOf(fx === BLOCKED ? BLOCKED_LANES : LANDED_LANES));
         if (ctx.arrangeError != null) return ctx;
         try {
@@ -295,15 +330,13 @@ export default function (kit) {
             if (!ctx.dagId) throw new Error("the run has no dag");
             ctx.childRunId = await waitForDispatch(h, ctx, "t-1");
             await seedSettled(h, ctx, status, final);
-            ctx.runDone = status === "done";
             // unlinked by the seed, so its end derives nothing; cancelled, so its worker frees the temp dir
             await h.rpc("cancelrun", { channelid: ctx.channelId, runid: ctx.childRunId });
-            // a run on its own branch, which says nothing has merged until it lands; the path is never made
+            // a run on its own branch, which says nothing has landed until it does; the path is never made
             await fstWriteRun(h, ctx.runId, (run) => ({
                 ...run,
                 basebranch: "main",
                 landpath: join(ctx.cwd, "wave-tree"),
-                ...(land ? { land } : {}),
             }));
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
@@ -324,6 +357,7 @@ export default function (kit) {
     }
 
     async function teardownRunStep(h, ctx, name) {
+        if (ctx.runId) await releaseRun(h, ctx.runId).catch(() => {});
         if (ctx.bs) await bsTeardownAgent(h, ctx.bs, name);
         if (ctx.childRunId) {
             await h.rpc("cancelrun", { channelid: ctx.channelId, runid: ctx.childRunId }).catch((e) => {
@@ -351,7 +385,7 @@ export default function (kit) {
     const blocked = {
         name: "brainstorm-run-blocked",
         surface: "agent",
-        arrange: (h) => arrangeRunStep(h, BLOCKED, "blocked", FAILED_FINAL, null),
+        arrange: (h) => arrangeRunStep(h, BLOCKED, "blocked", FAILED_FINAL),
         async assert(h, ctx) {
             const missing = await showRunStep(h, ctx);
             if (missing != null) return [skipStep("could not verify", `could not verify: ${missing}`)];
@@ -367,8 +401,8 @@ export default function (kit) {
                     s.open?.text === `Open run ${short}` &&
                     s.open.primary &&
                     s.card.includes("The run built every task, but its final check failed") &&
-                    s.card.includes(`All 10 tasks landed on wave/${short}`) &&
-                    s.card.includes("The final check failed in round 2, so nothing has merged into main yet") &&
+                    s.card.includes(`All 10 tasks merged into wave/${short}`) &&
+                    s.card.includes("The final check failed in round 2, so nothing has landed on main yet") &&
                     s.handedHead === "What you handed over · 12 the design the run builds from" &&
                     s.handed.length === 12 &&
                     s.handed.every((r, i) => r.title === BLOCKED_DECISIONS[i][0] && r.from === BLOCKED_DECISIONS[i][2]) &&
@@ -408,7 +442,7 @@ export default function (kit) {
         name: "brainstorm-run-landed",
         surface: "agent",
         arrange: (h) =>
-            arrangeRunStep(h, LANDED, "done", UNVERIFIED_FINAL, { state: "landed", commit: SHA }, (bs) => {
+            arrangeRunStep(h, LANDED, "done", PASSED_FINAL, (bs) => {
                 // the fixture canvas, a sibling Close must leave, and what a canvas of ../escape would name
                 bs.canvasDir = join(bs.cwd, ".superpowers", "design", LANDED.topic);
                 mkdirSync(join(bs.canvasDir, "project"), { recursive: true });
@@ -427,13 +461,37 @@ export default function (kit) {
             const rec = recorder(steps);
             const short = id8(ctx.runId);
             const sha7 = SHA.slice(0, SHA_CHARS);
-            const merged = `Built and merged into main at ${sha7}`;
+            const landedLine = `Built and landed on main at ${sha7}`;
 
-            let s = await runUntil(h, (x) => x.state === "merged" && x.closeOff !== "");
+            await holdRunUnfinished(h, await waveService(h, "object", "GetObject", [`run:${ctx.runId}`]));
+            let s = await runUntil(h, (x) => x.state === "wrapping-up");
+            const wrapTree = await treeStep(h, `lead wrapping up · run ${short}`, "lead wrapping up");
+            await h.shot("cdp-shots/brainstorm-run-landed-0-wrapping-up.png");
             rec(
-                "1. with the final unverified and the land landed: the merged card, no Close, the closeOff line",
+                "0. the final passed and the lead has not completed the run: the card and the tree line say it is wrapping up, and nothing says it landed",
                 s.ok &&
-                    s.card.includes(merged) &&
+                    s.card.includes("The run passed its final check; its lead is wrapping up") &&
+                    !/landing|landed/.test(s.card) &&
+                    s.close == null &&
+                    wrapTree.ok,
+                { card: s.card, state: s.state, tree: wrapTree.detail }
+            );
+
+            try {
+                await releaseRun(h, ctx.runId);
+                await seedSettled(h, ctx, "done", UNVERIFIED_FINAL);
+                // a run seeded done refuses a cancel
+                ctx.runDone = true;
+                await fstWriteRun(h, ctx.runId, (run) => ({ ...run, status: "done", land: { state: "landed", commit: SHA } }));
+            } catch (e) {
+                rec("1. the run seeded as landed", false, String(e?.message ?? e));
+                return steps;
+            }
+            s = await runUntil(h, (x) => x.state === "landed" && x.closeOff !== "");
+            rec(
+                "1. with the final unverified and the land landed: the landed card, no Close, the closeOff line",
+                s.ok &&
+                    s.card.includes(landedLine) &&
                     s.close == null &&
                     s.closeOff.includes("could not verify everything") &&
                     s.open?.text === `Open run ${short}` &&
@@ -449,11 +507,11 @@ export default function (kit) {
                 return steps;
             }
             const deletes = `closing deletes .superpowers/brainstorm/${LANDED.topic} and the ${LANDED.topic} canvas.`;
-            s = await runUntil(h, (x) => x.close != null && (x.rail ?? "").includes("Done"));
+            s = await runUntil(h, (x) => x.close != null && (x.rail ?? "").includes("Landed"));
             rec(
-                "2. with the final passed: Built and merged into main at <sha7>, Close the brainstorm, RunSection finished, all three phases done",
+                "2. with the final passed: Built and landed on main at <sha7>, Close the brainstorm, RunSection finished, all three phases done",
                 s.ok &&
-                    s.card.includes(merged) &&
+                    s.card.includes(landedLine) &&
                     s.card.includes("The final check passed. The spec stays in docs/.") &&
                     s.card.includes(deletes) &&
                     s.close?.text === "Close the brainstorm" &&
@@ -467,8 +525,8 @@ export default function (kit) {
             );
             await h.shot("cdp-shots/brainstorm-run-landed-2-passed.png");
 
-            const tree = await treeStep(h, `merged · run ${short}`, "merged");
-            rec("3. the tree line reads merged · run <id8>, the state drawn inside it", tree.ok, tree.detail);
+            const tree = await treeStep(h, `landed · run ${short}`, "landed");
+            rec("3. the tree line reads landed · run <id8>, the state drawn inside it", tree.ok, tree.detail);
 
             await h.cdp("Emulation.setDeviceMetricsOverride", RUN_NARROW);
             try {

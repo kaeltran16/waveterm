@@ -40,6 +40,7 @@ const read = (r: Run, over: Partial<OverviewRunRead> = {}): OverviewRunRead => (
 const yours = (runId: string, over: Partial<RunWait> = {}): RunWait => ({
     runId,
     key: `k-${runId}`,
+    item: { kind: "ask", key: `k-${runId}` } as AttentionItem,
     short: "Plan to approve",
     label: "Plan review: keep it in the band?",
     owner: "you",
@@ -49,8 +50,6 @@ const yours = (runId: string, over: Partial<RunWait> = {}): RunWait => ({
     since: NOW - 3 * MIN,
     ...over,
 });
-const digest = (done: number, total: number): DagStatusDigest =>
-    ({ counts: { done, total } }) as unknown as DagStatusDigest;
 const dag = (...states: string[]): TaskGroup =>
     ({ tasks: states.map((state, i) => ({ id: `t-${i}`, state })) }) as unknown as TaskGroup;
 const agent = (id: string, state: AgentVM["state"], over: Partial<AgentVM> = {}): AgentVM => ({
@@ -65,6 +64,7 @@ const input = (e: Effort, over: Partial<OverviewInput> = {}): OverviewInput => (
     effort: e,
     runs: {},
     agents: [],
+    standings: {},
     now: NOW,
     ...over,
 });
@@ -161,7 +161,7 @@ describe("initiativeOverview: work lines", () => {
         const o = initiativeOverview(
             input(effort([c]), {
                 runs: {
-                    r1: read(run("r1"), { digest: digest(2, 5), dag: dag("running", "running", "running") }),
+                    r1: read(run("r1"), { dag: dag("done", "done", "running", "running", "running") }),
                     landed: read(run("landed", { status: "done", land: { state: "landed" } as RunLand })),
                 },
                 agents: [agent("w1", "working", { activeMs: 8 * MIN })],
@@ -172,7 +172,7 @@ describe("initiativeOverview: work lines", () => {
             {
                 ref: runRef("r1", NOW - 42 * MIN),
                 kind: "run",
-                text: "Task 3 of 5 · 3 workers",
+                text: "Running · 2/5 tasks · 3 workers",
                 since: NOW - 42 * MIN,
                 asks: false,
             },
@@ -199,7 +199,7 @@ describe("initiativeOverview: work lines", () => {
             "an asking agent",
             null,
             agent("r1", "asking", { blockedMs: 2 * MIN }),
-            { text: "Asks you", since: NOW - 2 * MIN, asks: true },
+            { text: "Asking", since: NOW - 2 * MIN, asks: true },
         ],
         [
             "an idle agent",
@@ -207,13 +207,20 @@ describe("initiativeOverview: work lines", () => {
             agent("r1", "idle", { idleSince: NOW - 5 * MIN }),
             { text: "Idle", since: NOW - 5 * MIN },
         ],
+        [
+            "an agent whose job will wake it, by its standing",
+            null,
+            agent("watched", "idle"),
+            { text: "Watching", since: null },
+        ],
         ["an agent with no age", null, agent("r1", "working"), { text: "Working", since: null }],
     ])("%s", (_, r, a, want) => {
-        const ref = r ? runRef("r1") : agentRef("r1");
+        const ref = r ? runRef("r1") : agentRef(a.id);
         const o = initiativeOverview(
             input(effort([chunk("A", "active", { workrefs: [ref] })]), {
                 runs: r ? { r1: r } : {},
                 agents: a ? [a] : [],
+                standings: { watched: "watching" },
             })
         );
         expect(o.groups[0].rows[0].work[0]).toMatchObject(want);
@@ -396,6 +403,14 @@ describe("initiativeOverview: header", () => {
 
     it.each<[string, Record<string, OverviewRunRead>, AgentVM[], string]>([
         ["one run", { r1: read(run("r1")) }, [], "1 run working"],
+        // Hub's live rule: a run quiet for a week leaves the count, unless it waits on you
+        ["a run quiet for eight days", { r1: read(run("r1", { createdts: NOW - 8 * 24 * 60 * MIN })) }, [], ""],
+        [
+            "a quiet run that waits on you",
+            { r1: read(run("r1", { createdts: NOW - 8 * 24 * 60 * MIN }), { wait: yours("r1") }) },
+            [],
+            "1 run working",
+        ],
         ["one agent", {}, [agent("w1", "working")], "1 agent working"],
         ["nothing", {}, [], ""],
     ])("live line: %s", (_, runs, agents, live) => {

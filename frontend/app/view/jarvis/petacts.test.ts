@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { FINAL_FAILED_HOLD } from "./landhold";
-import { actsForAttention, actsForEvent, workflowScanOref } from "./petacts";
+import { actsForAttention, actsForEvent } from "./petacts";
 
 function gate(): AttentionItem {
     return {
@@ -89,21 +89,25 @@ describe("actsForAttention", () => {
         ]);
     });
 
+    it.each<[string, Partial<AttentionItem>, string]>([
+        ["an agent's prompt in a run, at the agent", { kind: "agent-permission", oref: "tab:t9" }, "tab:t9"],
+        ["an agent's prompt outside any run", { kind: "agent-trust", runid: "", oref: "tab:t9" }, "tab:t9"],
+        ["a blocked chunk, at its initiative", { kind: "chunk-blocked", runid: "", effortoid: "e1" }, "effort:e1"],
+        ["a check-in, at its initiative", { kind: "initiative-checkin", runid: "", effortoid: "e1" }, "effort:e1"],
+        ["a run of an initiative, at the run", { kind: "dag-blocked", effortoid: "e1" }, "run:run1"],
+        ["a kickoff, at its form", { kind: "brainstorm", runid: "", oref: "brainstorm:lag" }, "brainstorm:lag"],
+    ])("opens %s", (_, over, ref) => {
+        expect(actsForAttention({ ...gate(), ...over } as AttentionItem)).toEqual([
+            { id: "gate:run1:open", verb: "open", label: "Open", target: { kind: "oref", ref } },
+        ]);
+    });
+
     it("falls back to the run for a workflow scan with no usable oref", () => {
         const scan = { ...gate(), kind: "workflow-scan", key: "workflow-scan:run1" } as AttentionItem;
         expect(actsForAttention(scan)[0]).toMatchObject({ target: { ref: "run:run1" } });
         expect(actsForAttention({ ...scan, oref: "nonsense" } as AttentionItem)[0]).toMatchObject({
             target: { ref: "run:run1" },
         });
-    });
-});
-
-describe("workflowScanOref", () => {
-    it("names the oref of a workflow scan only", () => {
-        expect(workflowScanOref({ kind: "workflow-scan", oref: "workflowscan:r1" })).toBe("workflowscan:r1");
-        expect(workflowScanOref({ kind: "gate", oref: "workflowscan:r1" })).toBeNull();
-        expect(workflowScanOref({ kind: "workflow-scan" })).toBeNull();
-        expect(workflowScanOref({ kind: "workflow-scan", oref: "bogus" })).toBeNull();
     });
 });
 

@@ -9,6 +9,7 @@ import {
     closeTabs,
     focusAgent,
     makeTab,
+    offIdleLine,
     pinDefaultView,
     quietUntil,
     restoreDefaultView,
@@ -133,6 +134,98 @@ const stoppedHeader = `(() => {
     };
 })()`;
 
+// the focused agent's standing as its header pill, Session line, header dot and tree dot or run mark show it, with each
+// color and whether it pulses; a lead's row has its run's mark where another agent's has a dot
+const standingShown = (id) => `(() => {
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const probe = document.createElement("span");
+    document.body.appendChild(probe);
+    // the accent last: a theme may give working the same color
+    const tones = Object.fromEntries(["warning", "muted", "working", "accent"].map((t) => {
+        probe.style.color = "var(--color-" + t + ")";
+        return [getComputedStyle(probe).color, t];
+    }));
+    probe.remove();
+    const tone = (el, prop) => (el ? (tones[getComputedStyle(el)[prop]] ?? "other") : null);
+    const mark = (el, prop) => (el ? { tone: tone(el, prop), pulses: el.classList.contains("pulse-dot") } : null);
+    const pill = ${HEADER}?.querySelector("[data-agent-state-pill]");
+    const rail = document.querySelector("[data-rail-state]");
+    const row = document.querySelector('[data-agent-tree] [data-tree-agent="${id}"]');
+    const treeDot = row?.querySelector("[data-status-dot]");
+    return {
+        pill: flat(pill),
+        pillTone: tone(pill, "color"),
+        rail: flat(rail),
+        dot: mark(${HEADER}?.querySelector("[data-status-dot]"), "backgroundColor"),
+        tree: treeDot ? mark(treeDot, "backgroundColor") : mark(row?.querySelector("[data-tree-mark]"), "color"),
+    };
+})()`;
+const reads = (s, word, pillTone, markTone) =>
+    s?.pill === word &&
+    s.rail === word &&
+    s.pillTone === pillTone &&
+    [s.dot, s.tree].every((m) => m?.tone === markTone && m.pulses === false);
+// the page reads the standing until its colors finish their fade onto the tones, so a read mid-fade is not taken
+const settledOn = (id, word, pillTone, markTone) =>
+    `(${reads.toString()})(${standingShown(id)}, ${JSON.stringify(word)}, ${JSON.stringify(pillTone)}, ${JSON.stringify(markTone)})`;
+
+// the same standing in the Diff surface's source picker and in the agent's peek
+async function pickedStanding(h, id) {
+    await h.goto("files");
+    await polishWaitFor(h, `document.querySelector("[data-files-source-picker]:not(:disabled)") != null`, HEADER_WAIT_MS);
+    const picker = await agentPage(
+        h,
+        `document.querySelector("[data-files-source-picker]")?.click();
+        const row = () => document.querySelector('[data-files-source-agent="${id}"]');
+        await until(() => row() != null, ${HEADER_WAIT_MS});
+        const out = { word: flat(row()?.querySelector("[data-source-state]")), dot: row()?.querySelector("[data-status-dot]")?.dataset.statusDot ?? null };
+        document.querySelector("[data-files-source-picker]")?.click();
+        return out;`
+    );
+    await h.shot("cdp-shots/agent-header-9-picker.png");
+    await h.goto("agent");
+    const peek = await agentPage(
+        h,
+        `const { peekTarget } = await mod("app/view/jarvis/openref.ts");
+        const { closePeek } = await mod("app/view/jarvis/peekstore.ts");
+        const chip = () => document.querySelector("[data-peek-agent-state]");
+        await peekTarget(agentsModel(), { kind: "agent", tabId: ${JSON.stringify(id)} });
+        await until(() => chip() != null, ${HEADER_WAIT_MS});
+        const out = { word: flat(chip()).split(" · ")[0], dot: chip()?.querySelector("[data-status-dot]")?.dataset.statusDot ?? null };
+        closePeek();
+        return out;`
+    );
+    return { picker, peek };
+}
+
+async function yourTurnStep(h, ctx, rec) {
+    const id = ctx.idleId;
+    await focusAgent(h, id);
+    await offIdleLine(h, [id]);
+    await polishWaitFor(h, settledOn(id, "your turn", "warning", "warning"), HEADER_WAIT_MS);
+    const turn = await h.ev(standingShown(id));
+    await h.shot("cdp-shots/agent-header-9-your-turn.png");
+    const picked = await pickedStanding(h, id);
+    await agentPage(
+        h,
+        `const { dismissSession } = await mod("app/view/agents/cockpitsessionstore.ts");
+        dismissSession(${JSON.stringify(id)});
+        return true;`
+    );
+    await polishWaitFor(h, settledOn(id, "idle", "muted", "muted"), HEADER_WAIT_MS);
+    const dismissed = await h.ev(standingShown(id));
+    await h.shot("cdp-shots/agent-header-9-dismissed.png");
+    const told = (p) => p?.word === "your turn" && p.dot === "your-turn";
+    rec(
+        "9. standing: an agent at its prompt reads your turn in the pill, the Session line, the Diff's source picker and its peek, its header and tree dots amber and still; dismissed to the Cockpit's Idle line it reads idle, muted",
+        reads(turn, "your turn", "warning", "warning") &&
+            told(picked.picker) &&
+            told(picked.peek) &&
+            reads(dismissed, "idle", "muted", "muted"),
+        JSON.stringify({ turn, picked, dismissed })
+    );
+}
+
 async function stoppedLeadStep(h, ctx, rec) {
     const title = "Move the retry loop out of the fetcher";
     const run = await arrangeHeldRun(h, ctx, { key: "header-stopped", title, tasks: [{ id: "t-1", label: "port the loop" }] });
@@ -151,8 +244,11 @@ async function stoppedLeadStep(h, ctx, rec) {
         return true;`
     );
     await focusAgent(h, lead.tabId);
-    await polishWaitFor(h, `(${stoppedHeader}).pill === "idle" && (${stoppedHeader}).rail === "idle"`, HEADER_WAIT_MS);
+    await polishWaitFor(h, `(${stoppedHeader}).pill === "watching" && (${stoppedHeader}).rail === "watching"`, HEADER_WAIT_MS);
+    await agentPage(h, `await nap(${PILL_FADE_MS}); return true;`);
     const before = await h.ev(stoppedHeader);
+    const watching = await h.ev(standingShown(lead.tabId));
+    await h.shot("cdp-shots/agent-header-8-watching-lead.png");
     await leadDown({ ts: Date.now() - 60_000, state: "exited", reason: "its process is not running" });
     await polishWaitFor(h, `(${stoppedHeader}).wayBack.length === 2`, HEADER_WAIT_MS);
     await agentPage(h, `await nap(${PILL_FADE_MS}); return true;`);
@@ -170,14 +266,23 @@ async function stoppedLeadStep(h, ctx, rec) {
     const narrow = await h.ev(headerFit);
     await h.shot("cdp-shots/agent-header-10-stopped-narrow.png");
     await h.cdp("Emulation.setDeviceMetricsOverride", WIDE);
+    // the list as a poll leaves it while the lead is down, which only the next poll would clear: the lead's return must
+    // read past the server's stop, not race the poll
+    const listed = await agentPage(
+        h,
+        `const { attentionAtom, loadAttention } = await mod("app/view/agents/attentionstore.ts");
+        await loadAttention();
+        return globalStore.get(attentionAtom).some((i) => i.key === ${JSON.stringify(`run-stopped:${run.runId}`)});`
+    );
     await leadDown(null);
-    await polishWaitFor(h, `(${stoppedHeader}).pill === "idle" && (${stoppedHeader}).wayBack.length === 0`, HEADER_WAIT_MS);
+    await polishWaitFor(h, `(${stoppedHeader}).pill === "watching" && (${stoppedHeader}).wayBack.length === 0`, HEADER_WAIT_MS);
     const after = await h.ev(stoppedHeader);
     const fits = (f) => f != null && f.titleWidth >= TITLE_FLOOR_PX && f.underButtons.length === 0;
-    const isIdle = (s) => s.pill === "idle" && s.rail === "idle" && s.wayBack.length === 0;
+    const isWatching = (s) => s.pill === "watching" && s.rail === "watching" && s.wayBack.length === 0;
     rec(
-        "8. stopped lead: the pill and the rail's Session line say lead exited in the warning tone, the actions hold Relaunch lead and Cancel run and show why a relaunch was refused, the title keeps its room at either width, and all of it goes when the lead is back",
-        isIdle(before) &&
+        "8. stopped lead: at its prompt with its run under way the lead reads watching, its dot and its run's mark accent and still; stopped, the pill and the rail's Session line say lead exited in the warning tone, the actions hold Relaunch lead and Cancel run and show why a relaunch was refused, the title keeps its room at either width, and all of it goes when the lead is back",
+        isWatching(before) &&
+            reads(watching, "watching", "muted", "accent") &&
             down.pill === "lead exited" &&
             down.pillWarns &&
             down.rail === "lead exited" &&
@@ -187,8 +292,9 @@ async function stoppedLeadStep(h, ctx, rec) {
             sent.join() === "relaunch-lead" &&
             fits(wide) &&
             fits(narrow) &&
-            isIdle(after),
-        JSON.stringify({ before, down, refused, sent, wide, narrow, after })
+            listed &&
+            isWatching(after),
+        JSON.stringify({ before, watching, down, refused, sent, wide, narrow, listed, after })
     );
 }
 
@@ -346,6 +452,7 @@ export default function (_kit) {
                         buttons.some((b) => /fullscreen/i.test(b)) && !buttons.some((b) => /phone/i.test(b)),
                         JSON.stringify(buttons)
                     );
+                    await yourTurnStep(h, ctx, rec);
                     await stoppedLeadStep(h, ctx, rec);
                 } catch (e) {
                     rec("the header at a set width", false, String(e?.message ?? e));

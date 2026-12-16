@@ -8,14 +8,7 @@
 import { paneReveal } from "@/app/element/motiontokens";
 import { globalStore } from "@/app/store/jotaiStore";
 import { openOrPeek } from "@/app/view/jarvis/openref";
-import {
-    cleanupOnly,
-    digestStale,
-    formatElapsed,
-    healthView,
-    nextStepView,
-    taskBriefs,
-} from "@/app/view/orchestrate/dagdigest";
+import { cleanupOnly, digestStale, formatElapsed, nextStepView, taskBriefs } from "@/app/view/orchestrate/dagdigest";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { ArrowRight, ArrowUp, ArrowUpRight, Check } from "lucide-react";
@@ -25,7 +18,7 @@ import type { AgentsViewModel } from "./agents";
 import { formatTokens } from "./agentsviewmodel";
 import { ASK_OWNER_USER, childAskKey } from "./childaskmodel";
 import { bindChildAsks, childAskErrorAtom, childAsksAtom, takeOverChildAsk } from "./childaskstore";
-import { finalStageHold } from "./finalstage";
+import { runWaitAtom } from "./cockpitsessionstore";
 import { useFinalStageView } from "./finalstageviews";
 import { useRunEvents } from "./runeventstore";
 import {
@@ -37,16 +30,14 @@ import {
     taskAgentOf,
     type RunInfo,
 } from "./runlineage";
-import { runStatusView } from "./runmodel";
 import {
     laneRows,
     questionOrder,
     runElapsedMs,
+    runHeadline,
     runLog,
     runSegments,
     taskFacts,
-    thenTask,
-    verifyingHeadline,
     type LaneState,
 } from "./runrail";
 import { SEG_FILL } from "./runstrip";
@@ -54,6 +45,7 @@ import { useRunUsage } from "./runtokenstore";
 import { estimateText, summarizeUsage, tokensText, type UsageSummary } from "./runusage";
 import { SectionLabel, SubLabel } from "./sectionlabel";
 import { datedChars, eventTime } from "./sessionstime";
+import { runInfoFacts, runWord, type WordTone } from "./statuswords";
 import type { RunView } from "./workspacemodel";
 import { openBeside } from "./workspacestore";
 
@@ -77,15 +69,21 @@ export const LANE_TEXT: Record<LaneState, string> = {
     muted: "text-muted",
 };
 
-// what the Run section's status line says for each digest health; one the UI does not know falls back to
-// healthView's wording
-const RUN_STATUS: Record<string, { text: string; tone: string }> = {
-    "needs-you": { text: "Waiting on you", tone: "text-warning" },
-    stalled: { text: "Stalled", tone: "text-error" },
-    healthy: { text: "On track", tone: "text-accent" },
-    done: { text: "Done", tone: "text-success" },
-    cancelled: { text: "Cancelled", tone: "text-muted" },
+const HEADLINE_INK: Record<WordTone, string> = {
+    working: "text-working",
+    warning: "text-warning",
+    error: "text-error",
+    success: "text-success",
+    muted: "text-muted",
 };
+
+// what is wrong with a run beside its word, from a digest current enough to say
+function healthNote(digest: DagStatusDigest | undefined, stale: boolean): string | undefined {
+    if (stale) {
+        return undefined;
+    }
+    return cleanupOnly(digest) ? "cleanup failed" : digest?.health === "stalled" ? "a task stalled" : undefined;
+}
 
 // how many timeline rows the expanded Activity list shows
 const ACTIVITY_MAX = 8;
@@ -496,22 +494,14 @@ function Activity({ model, run, now }: { model: AgentsViewModel; run: RunInfo; n
 // RunStatus is the Run section's headline: the run's title, a slot per task, and where the run stands.
 function RunStatus({ run, waitingOnYou, finalNext }: { run: RunInfo; waitingOnYou: boolean; finalNext: string }) {
     const digest = run.digest;
-    const state = { digest, loading: digest == null, stale: digestStale(digest, run.dag?.version) };
-    const known = digest != null && !state.stale ? RUN_STATUS[digest.health] : undefined;
-    const final = run.dag?.final;
-    const verifying = verifyingHeadline(run.dag?.status, waitingOnYou, finalNext, final?.state, finalStageHold(final));
-    const status =
-        verifying ??
-        (waitingOnYou
-            ? RUN_STATUS["needs-you"]
-            : !state.stale && cleanupOnly(digest)
-              ? { text: "Cleanup failed", tone: "text-warning" }
-              : (known ?? healthView(state)));
-    const finished = !state.stale && digest?.health === "done";
-    // waiting on you, the engine's next step only repeats that; what the run moves on to afterwards is news
-    const then = waitingOnYou ? thenTask(run.dag) : undefined;
-    const next = finished || waitingOnYou || verifying ? null : nextStepView(state, taskBriefs(run.dag));
-    const tail = verifying ? verifying.tail : then ? `· then ${then}` : next ? `· next ${next}` : "";
+    const stale = digestStale(digest, run.dag?.version);
+    const wait = useAtomValue(runWaitAtom(run.runId));
+    const { text, tone, tail } = runHeadline(run, {
+        owner: waitingOnYou ? "you" : (wait?.owner ?? null),
+        note: healthNote(digest, stale),
+        finalNext,
+        next: nextStepView({ digest, loading: digest == null, stale }, taskBriefs(run.dag)),
+    });
     return (
         <div className="flex flex-col gap-[8px]">
             <div className="truncate text-[13px] font-semibold text-primary">{run.title}</div>
@@ -520,16 +510,12 @@ function RunStatus({ run, waitingOnYou, finalNext }: { run: RunInfo; waitingOnYo
                     <span key={i} className={cn("flex-1 rounded-[2px]", SEG_FILL[st])} />
                 ))}
             </div>
-            <div className="flex min-w-0 items-baseline gap-[6px] text-[12px]">
-                {status === RUN_STATUS.done ? (
-                    <span className={cn("inline-flex flex-none items-center gap-[4px] font-semibold", status.tone)}>
-                        <Check size={12} aria-hidden />
-                        {status.text}
-                    </span>
-                ) : (
-                    <span className={cn("flex-none font-semibold", status.tone)}>{status.text}</span>
-                )}
-                {tail ? <span className="min-w-0 truncate text-muted">{tail}</span> : null}
+            <div data-run-headline className="flex min-w-0 items-baseline gap-[6px] text-[12px]">
+                <span className={cn("inline-flex flex-none items-center gap-[4px] font-semibold", HEADLINE_INK[tone])}>
+                    {tone === "success" ? <Check size={12} aria-hidden /> : null}
+                    {text}
+                </span>
+                {tail ? <span className="min-w-0 truncate text-muted">· {tail}</span> : null}
             </div>
         </div>
     );
@@ -562,9 +548,8 @@ export function RunSection({ model, run, asks }: { model: AgentsViewModel; run: 
                 ) : null}
             </div>
             {run.dag == null ? (
-                // an absent dag is not "planning": a bounded run never submits one, so the run says where it is
-                <div className="font-mono text-[11px] text-muted">
-                    {runStatusView(run.status ?? "planning").label} · no plan submitted
+                <div data-run-headline className="font-mono text-[11px] text-muted">
+                    {runWord(runInfoFacts(run)).text} · no plan submitted
                 </div>
             ) : (
                 <RunStatus
@@ -577,7 +562,7 @@ export function RunSection({ model, run, asks }: { model: AgentsViewModel; run: 
                 <div>
                     {finished && report ? (
                         <>
-                            <FactRow label="Landed">
+                            <FactRow label="Merged">
                                 {report.commits?.length ?? 0} {report.commits?.length === 1 ? "commit" : "commits"}
                             </FactRow>
                             {elapsed ? <FactRow label="Elapsed">{formatElapsed(elapsed)}</FactRow> : null}
@@ -661,7 +646,7 @@ export function TaskSection({
                 {facts ? <FactRow label="Depends on">{facts.depends}</FactRow> : null}
                 {facts ? (
                     <FactRow label={facts.resultLabel}>
-                        <span className={facts.landed ? "text-success" : undefined}>{facts.result}</span>
+                        <span className={facts.merged ? "text-success" : undefined}>{facts.result}</span>
                     </FactRow>
                 ) : null}
                 {spent ? <UsageRows spent={spent} sealed={usage.sealed} /> : null}

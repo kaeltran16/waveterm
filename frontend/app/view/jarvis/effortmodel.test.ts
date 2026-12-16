@@ -299,7 +299,16 @@ describe("effortFacts", () => {
 
     it("lists the children still in play with their progress, a paused one parked", () => {
         const all = [
-            { oref: "effort:k1", title: "Scoring", status: "active", parentoid: "e1", done: 5, total: 8, updatedts: 0 },
+            {
+                oref: "effort:k1",
+                title: "Scoring",
+                status: "active",
+                parentoid: "e1",
+                done: 5,
+                total: 9,
+                updatedts: 0,
+                chunks: [{ label: "dropped", status: "skipped" }],
+            },
             { oref: "effort:k2", title: "Old", status: "archived", parentoid: "e1", done: 1, total: 1, updatedts: 0 },
             { oref: "effort:k3", title: "Cards", status: "paused", parentoid: "e1", done: 7, total: 8, updatedts: 0 },
             { oref: "effort:x", title: "Other", status: "active", parentoid: "e9", done: 0, total: 1, updatedts: 0 },

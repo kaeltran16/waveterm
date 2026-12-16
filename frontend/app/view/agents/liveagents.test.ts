@@ -1,8 +1,16 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getControllerStatusAtom } from "./agentcontrollerstore";
 import type { AgentVM } from "./agentsviewmodel";
-import { ensurePreviousInfo, overlayPreviousInfo, previousInfoByIdAtom, prunePreviousInfo } from "./liveagents";
+import {
+    ensurePreviousInfo,
+    openPermissionAtom,
+    overlayPreviousInfo,
+    previousInfoByIdAtom,
+    prunePreviousInfo,
+} from "./liveagents";
+import { getAgentPermissionsAtom } from "./permissionstore";
 
 vi.mock("@/app/store/wshclientapi", () => ({
     RpcApi: { GetAgentTranscriptCommand: vi.fn() },
@@ -10,6 +18,26 @@ vi.mock("@/app/store/wshclientapi", () => ({
 
 const titled = (title: string) => ({ lines: [JSON.stringify({ type: "ai-title", aiTitle: title })] });
 const read = vi.mocked(RpcApi.GetAgentTranscriptCommand);
+
+describe("openPermissionAtom", () => {
+    const request = (toolname: string, ts: number) =>
+        ({ permid: `${toolname}${ts}`, toolname, ts }) as AgentPermissionData;
+    const proc = (shellprocstatus: string, shellprocstartts?: number) =>
+        ({ blockid: "b", version: 1, shellprocstatus, shellprocstartts }) as BlockControllerRuntimeStatus;
+
+    it.each<[string, AgentPermissionData[], BlockControllerRuntimeStatus | undefined, number | null]>([
+        ["no request", [], undefined, null],
+        ["the oldest of two", [request("Bash", 5), request("Edit", 9)], undefined, 5],
+        ["a question's own request aside", [request("AskUserQuestion", 5)], undefined, null],
+        ["one the running process raised", [request("Bash", 5)], proc("running", 4), 5],
+        ["one left by a killed process, run again since", [request("Bash", 5)], proc("running", 6), null],
+        ["one left by a process that ended", [request("Bash", 5)], proc("done", 4), null],
+    ])("%s", (_, requests, status, want) => {
+        globalStore.set(getAgentPermissionsAtom("block:b"), requests);
+        globalStore.set(getControllerStatusAtom("b"), status);
+        expect(globalStore.get(openPermissionAtom("block:b"))).toBe(want);
+    });
+});
 
 describe("ensurePreviousInfo", () => {
     beforeEach(() => {

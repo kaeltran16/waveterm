@@ -1,25 +1,24 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Pure: the one line a run lead's Cockpit footer draws under its bar (cockpitleadfooter.tsx): the running tasks and
-// where the run stands, what waits on you, that the lead (or a quick run's worker) stopped, or the task a pointer is on.
+// Pure: the one line a run lead's Cockpit footer draws under its bar (cockpitleadfooter.tsx): what its run waits for and
+// whose that is, else the running tasks, else the run's word; that the lead (or a quick run's worker) stopped; or the
+// task a pointer is on.
 
 import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
-import { runLineFace, runStage, runWorkers, stoppedTitle, type RunWait } from "./cockpitsessionmodel";
+import { runLineFace, runStage, runWorkers, stoppedTitle, type RunRead } from "./cockpitsessionmodel";
 import { plural } from "./cockpitsurfacemodel";
+import { runProgress } from "./runlineage";
 import { runStopped } from "./runstopped";
+import { ownedWord, runFacts, runWord, sentence } from "./statuswords";
 import { taskRows, taskRunMs } from "./workspaceruntabmodel";
 
-export interface LeadLineInput {
+export interface LeadLineInput extends RunRead {
     run: Run;
-    dag: TaskGroup | undefined;
-    digest: DagStatusDigest | undefined;
-    wait: RunWait | null;
 }
 
-// "Task 4 of 12 · 7 workers": n is the part that rolls as tasks merge
+// "3/12 tasks · 7 workers": n is the part that rolls as tasks merge
 export interface LeadCount {
-    before: string;
     n: number;
     after: string;
 }
@@ -38,24 +37,16 @@ export interface LeadLine {
 const NAMED = { wide: 2, narrow: 1 };
 
 function leadCount(dag: TaskGroup, narrow: boolean): LeadCount {
-    const total = dag.tasks.length;
-    const merged = dag.tasks.filter((t) => t.merged).length;
-    if (merged === total) {
-        return { before: "", n: total, after: narrow ? `/${total}` : ` of ${total} tasks` };
-    }
-    const workers = plural(runWorkers(dag), "worker");
-    return narrow
-        ? { before: "", n: merged + 1, after: `/${total} · ${workers}` }
-        : { before: "Task ", n: merged + 1, after: ` of ${total} · ${workers}` };
+    const { done, total } = runProgress(dag);
+    const workers = runWorkers(dag);
+    const of = narrow ? `/${total}` : `/${plural(total, "task")}`;
+    return { n: done, after: workers > 0 ? `${of} · ${plural(workers, "worker")}` : of };
 }
 
-// with no task running, the final stage's own words while it works, else whether anything is left
-function idleText(lead: LeadLineInput, dag: TaskGroup, now: number): string {
-    const final = lead.digest?.final;
-    if (final != null && final.state !== "passed" && final.state !== "unverified") {
-        return runStage(lead.run, lead.digest, now);
-    }
-    return dag.tasks.every((t) => t.merged) ? "All tasks merged" : "No task running";
+// the run's word; of one at work, how far it is stands beside the line
+function stageText(lead: LeadLineInput, now: number): string {
+    const word = runWord(runFacts(lead.run, lead.dag, lead.digest));
+    return word.key === "running" ? sentence(word.text) : runStage(lead.run, lead, now);
 }
 
 function runningText(dag: TaskGroup, narrow: boolean): string | null {
@@ -95,18 +86,17 @@ export function leadLine(
     if (stopped != null) {
         const held = lead.wait?.owner === "conductor" && !stopped.returning;
         return {
-            text: stoppedTitle(stopped) + (held ? " · conductor has it" : ""),
+            text: ownedWord(stoppedTitle(stopped), held ? "conductor" : null),
             detail: "",
             yours: lead.wait?.owner === "you" && !stopped.returning,
             // the way back sits beside the line, so the count takes its short form there, and none in a narrow tile
             count: stopped.returning || dag == null ? count : narrow ? null : leadCount(dag, true),
         };
     }
-    if (lead.wait?.owner === "you") {
-        return { text: runLineFace(lead.run, "", lead.wait).text, detail: "", yours: true, count };
+    if (lead.wait != null) {
+        const { text, tone } = runLineFace(lead.run, lead, now);
+        return { text, detail: "", yours: tone === "yours", count };
     }
-    if (dag == null) {
-        return { text: "Writing the plan", detail: "", yours: false, count };
-    }
-    return { text: runningText(dag, narrow) ?? idleText(lead, dag, now), detail: "", yours: false, count };
+    const running = dag != null ? runningText(dag, narrow) : null;
+    return { text: running ?? stageText(lead, now), detail: "", yours: false, count };
 }

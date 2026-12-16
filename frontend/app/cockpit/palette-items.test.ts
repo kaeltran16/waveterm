@@ -20,7 +20,9 @@ import { answerAgentAsk } from "@/app/view/agents/askanswer";
 import { docReviewAtom } from "@/app/view/agents/docreview";
 import { harnessesAtom } from "@/app/view/agents/harnessstore";
 import { naFlagsAtom } from "@/app/view/agents/naflagsstore";
+import { runInfoOf } from "@/app/view/agents/runlineage";
 import { openSessionHit } from "@/app/view/agents/sessionsfind";
+import type { AgentStanding } from "@/app/view/agents/statuswords";
 import { THEMES } from "@/app/view/agents/themes";
 import { themeOverridesAtom, themePresetAtom } from "@/app/view/agents/themestore";
 import { startWorkflowScan } from "@/app/view/agents/workflowscanstart";
@@ -245,6 +247,7 @@ describe("agentRows", () => {
                 agent({ id: "a1", task: "fix the build", project: "waveterm" }),
                 agent({ id: "a2", name: "vela", state: "asking", ask: { questions: [{ question: "Which?" }] } as any }),
             ],
+            { a1: "idle", a2: "asking" },
             deps
         );
         expect(idle).toMatchObject({
@@ -269,15 +272,19 @@ describe("agentRows", () => {
         expect(deps.close).toHaveBeenCalled();
     });
 
-    it("shows a working agent in the working tone", () => {
-        expect(agentRows([agent({ state: "working" })], deps)[0].status).toEqual({ label: "working", tone: "working" });
+    it.each<[AgentStanding, string, string]>([
+        ["working", "working", "working"],
+        ["your-turn", "your turn", "asking"],
+        ["watching", "watching", "muted"],
+    ])("reads an agent's standing, not its raw state: %s", (standing, label, tone) => {
+        expect(agentRows([agent({ state: "idle" })], { a1: standing }, deps)[0].status).toEqual({ label, tone });
     });
 });
 
 describe("runRows", () => {
     const run = (over: Partial<Run>) => ({ id: "r1", goal: "ship it", status: "done", ...over }) as Run;
 
-    it("names each run's project, and shows an executing run's phase count", () => {
+    it("names each run's project and reads its word", () => {
         const rows = runRows(
             [
                 {
@@ -291,13 +298,14 @@ describe("runRows", () => {
             ],
             [channel("c1", "C:/src/waveterm")],
             projects,
+            {},
             deps
         );
         expect(rows[0]).toMatchObject({
             key: "run:r1",
             kind: "run",
             title: "ship it",
-            status: { label: "1/2", tone: "working" },
+            status: { label: "running", tone: "working" },
             meta: "#waveterm",
             verb: "Open",
             echo: "Opens the run in Hub",
@@ -307,6 +315,26 @@ describe("runRows", () => {
         rows[0].run();
         expect(vi.mocked(openTarget).mock.calls[0][1]).toEqual({ kind: "run", runId: "r1" });
         expect(deps.close).toHaveBeenCalled();
+    });
+
+    const held = { state: "held", reason: "x" } as RunLand;
+    const failed = { status: "blocked", tasks: [], final: { state: "failed" } } as unknown as TaskGroup;
+    const executing = { status: "executing", mode: "orchestrator", dagoref: "d1" };
+    it.each<[string, Partial<Run>, TaskGroup | undefined, { label: string; tone: string }]>([
+        ["a finished run", {}, undefined, { label: "done", tone: "muted" }],
+        ["a run whose land is held", { land: held }, undefined, { label: "land held", tone: "asking" }],
+        ["a lead with no plan in", { ...executing, dagoref: "" }, undefined, { label: "planning", tone: "working" }],
+        ["a failed final stage, once its dag has loaded", executing, failed, { label: "final failed", tone: "asking" }],
+        ["the same before its dag has loaded", executing, undefined, { label: "running", tone: "working" }],
+    ])("reads the word of %s", (_, over, dag, status) => {
+        const r = run(over);
+        const infos = dag != null ? { r1: runInfoOf("r1", r, dag, undefined, "") } : {};
+        expect(runRows([{ channelId: "c1", run: r }], [], {}, infos, deps)[0].status).toEqual(status);
+    });
+
+    it("names a run by its plan's title, and still finds it by its goal", () => {
+        const [r] = runRows([{ channelId: "c1", run: run({ title: "Plan the port" }) }], [], {}, {}, deps);
+        expect(r).toMatchObject({ title: "Plan the port", search: "Plan the port ship it" });
     });
 
     // local-time stamps, so the expected clock does not depend on the machine's zone
@@ -338,16 +366,12 @@ describe("runRows", () => {
                 [{ channelId, run: run({ createdts }) }],
                 [channel("c1", "C:/src/waveterm")],
                 projects,
+                {},
                 deps
             );
             expect(row.meta).toBe(want);
             expect(row.search).toBe("ship it");
         });
-    });
-
-    it("shows a finished run's lifecycle word, muted", () => {
-        const [r] = runRows([{ channelId: "c1", run: run({}) }], [], {}, deps);
-        expect(r.status).toEqual({ label: "done", tone: "muted" });
     });
 });
 
@@ -460,6 +484,21 @@ describe("needsPaletteRows", () => {
         });
         row.run();
         expect(vi.mocked(openTarget).mock.calls[0][1]).toEqual({ kind: "workflowscan", runId: "r9" });
+        expect(deps.close).toHaveBeenCalled();
+    });
+
+    it.each<[Partial<AttentionItem>, string, string]>([
+        [{ kind: "agent-permission", oref: "tab:a1" }, "asking", "Opens juno’s terminal at its prompt"],
+        [{ kind: "agent-trust", oref: "tab:new" }, "asking", "Opens its agent"],
+        [{ kind: "brainstorm", oref: "brainstorm:lag" }, "asking", "Opens its brainstorm"],
+        [{ kind: "chunk-blocked", effortoid: "e1", chunklabel: "Tray" }, "blocked", "Opens the initiative"],
+    ])("words a wait that names no run: %o", (over, label, echo) => {
+        const it_ = item({ key: "k", text: "what waits", source: "whose", ...over });
+        const [row] = needsPaletteRows(needsGroups(needsRows([it_], [agent({ state: "asking" })])), deps).inScope;
+        expect(row).toMatchObject({ status: { label, tone: "asking" }, echo, verb: "Open" });
+        // whose it is and what waits, whichever comes first
+        expect(row.search).toContain("what waits");
+        row.run();
         expect(deps.close).toHaveBeenCalled();
     });
 

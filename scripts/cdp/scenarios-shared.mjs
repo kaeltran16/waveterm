@@ -250,6 +250,9 @@ export function treeRailRoster(runId, now, leadName = TREE_RAIL_LEAD, leadExtra 
     ];
 }
 
+// a create reads the channel and the checkout first, which outlasts the default 5s on a busy machine
+export const CREATE_TIMEOUT_MS = 60_000;
+
 // a real orchestrator run held in planning, and the fixture roster whose lead carries its id
 export async function arrangeFixtureRun(h, ctx, label, leadName, leadExtra, runExtra) {
     const wslist = await h.rpc("workspacelist", null);
@@ -263,7 +266,7 @@ export async function arrangeFixtureRun(h, ctx, label, leadName, leadExtra, runE
         mode: "orchestrator",
         deferstart: true,
         ...runExtra,
-    });
+    }, { timeout: CREATE_TIMEOUT_MS });
     ctx.runId = created.run.id;
     ctx.landPath = created.run.landpath;
     mkdirSync(new URL(".", TREE_RAIL_FIXTURE), { recursive: true });
@@ -770,6 +773,18 @@ export async function polishWaitFor(h, expr, ms) {
         await polishNap(250);
     }
     return false;
+}
+
+// The endless drawing loops (the avatar, the pulse driver) stop while the window is out of sight (windowsight.ts): a
+// Final's window minimized, or a session locked, while the run goes on leaves the last frame up. So a step that reads
+// one brings the window back, as a user's return does: restored, and an input.
+const SIGHT_WAIT_MS = 10_000;
+const OUT_OF_SIGHT = `document.documentElement.hasAttribute("data-out-of-sight")`;
+export async function inSight(h) {
+    if (!(await h.ev(OUT_OF_SIGHT))) return "in sight";
+    await h.ev(`window.__TAURI_INTERNALS__.invoke("plugin:window|unminimize", { label: "main" })`);
+    await h.ev(`window.dispatchEvent(new PointerEvent("pointermove"))`);
+    return (await polishWaitFor(h, `!${OUT_OF_SIGHT}`, SIGHT_WAIT_MS)) ? "brought back" : "out of sight";
 }
 
 // createproject only writes projects.json; the server's config watcher picks it up a moment later, and a reload

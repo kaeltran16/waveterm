@@ -65,6 +65,7 @@ import {
     sendRoutedLine,
     type BrainstormRoute,
 } from "./renderedmode";
+import { agentTitle } from "./runlineage";
 import { ContextLine, SessionLine, useSessionLoaders, useSessionView } from "./sessionfacts";
 import { sessionSection } from "./sessiontabmodel";
 import { useSlashPanel } from "./slashpanel";
@@ -309,7 +310,14 @@ export const RenderedComposer = forwardRef<
     const blockId = agent.blockId;
     const [bash, setBash] = useAtom(useMemo(() => (blockId != null ? blockBashAtom(blockId) : atom(false)), [blockId]));
     const askQi = useAtomValue(model.answerTabAtom)[agent.id] ?? 0;
-    const box = composerBox(agent, hasTranscript, bash, useBrainstormRoute(agent), askQi);
+    const box = composerBox(
+        agent,
+        hasTranscript,
+        bash,
+        useBrainstormRoute(agent),
+        askQi,
+        agentTitle(useAtomValue(model.lineageAtom), agent)
+    );
     const route = box.route;
     const { attachments, addPaths, remove, retry, onPaste, clear } = useComposerAttachments(blockId);
     const staged = useStagedJudge(agent.id);

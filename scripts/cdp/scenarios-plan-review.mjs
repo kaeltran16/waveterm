@@ -353,7 +353,7 @@ const planReviewTreeRows = (want) => `(async () => {
     const flat = (el) => (el?.textContent ?? '').replace(/\\s+/g, ' ').trim();
     const tree = () => document.querySelector('[data-agent-tree]');
     const folds = () => [...(tree()?.querySelectorAll('div.cursor-pointer') ?? [])].filter(
-        (d) => /\\d+ (plan )?reviews?$/.test(flat(d)) && d.querySelector('.lucide-chevron-right')
+        (d) => /\\d+ (plan )?reviews?(, \\d+ failed)?$/.test(flat(d)) && d.querySelector('.lucide-chevron-right')
     );
     const titles = () => [...(tree()?.querySelectorAll('div') ?? [])].filter(
         (d) => d.children.length === 0 && flat(d).startsWith(${JSON.stringify(PLAN_REVIEW_TITLE)})
@@ -789,11 +789,11 @@ async function planReviewEnded(h, ctx, rec) {
     })()`);
     await h.shot("cdp-shots/plan-review-rounds-f10-cancelled.png");
     rec(
-        "9. F10, F11, F12: cancelled with every task skipped and no Final stage: the header reads 0/n done · n skipped, the Final node did not run · run cancelled, and every card's fact is run cancelled with no by you",
+        "9. F10, F11, F12: cancelled with every task skipped and no Final stage: the header reads n/n tasks · n skipped, the Final node did not run · run cancelled, and every card's fact is run cancelled with no by you",
         seeded === "ok" &&
             graph.ok &&
             n > 0 &&
-            ended.progress.includes(`0/${n} done · ${n} skipped`) &&
+            ended.progress.includes(`${n}/${n} tasks · ${n} skipped`) &&
             ended.final.includes("did not run · run cancelled") &&
             ended.byYou.length === 0 &&
             ended.facts.length === n &&

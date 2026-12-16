@@ -24,10 +24,7 @@ import { formatAge, formatAgeShort, formatTokens } from "./agentsviewmodel";
 import { docTextOf, rangeOf } from "./docreviewnotesview";
 import { NarrationTimeline } from "./narrationtimeline";
 import { runtimeMeta } from "./runtimemeta";
-import { ShowEarlier } from "./showearlier";
-import { transcriptContextFor } from "./transcriptcontext";
-import { layoutTranscript } from "./transcriptlayout";
-import type { LiveSession } from "./sessionsarchivestore";
+import { sessionTitle, type LiveSession } from "./sessionsarchivestore";
 import {
     findEnded,
     findRanges,
@@ -50,24 +47,29 @@ import {
 } from "./sessionsruns";
 import { eventTime, startedLabel } from "./sessionstime";
 import { LIVE_REFRESH_MS, mayHaveEarlier, shouldStick, transcriptMaxLines } from "./sessionstranscript";
+import { ShowEarlier } from "./showearlier";
+import { transcriptContextFor } from "./transcriptcontext";
+import { layoutTranscript } from "./transcriptlayout";
 import { projectorFor } from "./transcriptregistry";
 import { TranscriptSkeleton } from "./transcriptskeleton";
 
 const STATUS_STYLE: Record<StatusKey, { color: string; mark: "pulse" | "dot" | "check" | "ring" | "none" }> = {
     running: { color: "var(--color-working)", mark: "pulse" },
-    asking: { color: "var(--color-asking)", mark: "pulse" },
+    asking: { color: "var(--color-asking)", mark: "dot" },
+    turn: { color: "var(--color-asking)", mark: "dot" },
     review: { color: "var(--color-accent)", mark: "dot" },
     idle: { color: "var(--color-ink-mid)", mark: "dot" },
     pending: { color: "var(--color-muted)", mark: "ring" },
-    done: { color: "var(--color-muted)", mark: "check" },
+    done: { color: "var(--color-success)", mark: "check" },
     failed: { color: "var(--color-error)", mark: "dot" },
     muted: { color: "var(--color-muted)", mark: "none" },
 };
 
-// landed recedes to grey so a running task never reads as finished
+// a merged task recedes to grey so a running task never reads as finished
 export const SEG_COLOR: Record<StatusKey, string> = {
     running: "var(--color-working)",
     asking: "var(--color-asking)",
+    turn: "var(--color-asking)",
     review: "var(--color-accent)",
     idle: "var(--color-ink-mid)",
     pending: "var(--color-edge-strong)",
@@ -77,11 +79,11 @@ export const SEG_COLOR: Record<StatusKey, string> = {
 };
 
 const EVENT_COLOR: Record<string, string> = {
-    started: "var(--color-success)",
+    started: "var(--color-working)",
     asked: "var(--color-asking)",
     committed: "var(--color-accent)",
     errored: "var(--color-error)",
-    finished: "var(--color-muted)",
+    finished: "var(--color-success)",
 };
 export function eventColor(t: string): string {
     return EVENT_COLOR[t] ?? "var(--color-muted)";
@@ -97,7 +99,7 @@ export function StatusMark({ status, className }: { status: Status; className?: 
         >
             {st.mark === "pulse" || st.mark === "dot" ? (
                 <span
-                    className={cn("h-1.5 w-1.5 rounded-full", st.mark === "pulse" && "pulse-dot")}
+                    className={cn("h-1.5 w-1.5 rounded-full", st.mark === "pulse" && !status.still && "pulse-dot")}
                     style={{ backgroundColor: st.color }}
                 />
             ) : null}
@@ -544,7 +546,13 @@ function SessionBody({
         body = (
             <>
                 <ShowEarlier show={earlier} marker="data-sessions-earlier" onClick={showEarlier} />
-                <NarrationTimeline entries={entries} active={session.live} renderAll={renderAll} unfold={unfold} ctx={ctx} />
+                <NarrationTimeline
+                    entries={entries}
+                    active={session.live}
+                    renderAll={renderAll}
+                    unfold={unfold}
+                    ctx={ctx}
+                />
             </>
         );
     }
@@ -622,7 +630,7 @@ export function SoloDetail({ model, session }: { model: AgentsViewModel; session
                     <div className="min-w-0 flex-1">
                         <div className="mb-[7px] flex items-center gap-3">
                             <h2 className="truncate text-[19px] font-bold tracking-[-0.01em] text-primary">
-                                {session.task || "(untitled session)"}
+                                {sessionTitle(session)}
                             </h2>
                             <StatusMark status={status} />
                         </div>
@@ -643,7 +651,7 @@ export function SoloDetail({ model, session }: { model: AgentsViewModel; session
 
 function memberEmpty(m: RunMember): string {
     if (m.status.key === "pending") {
-        return m.waitsOn?.length ? `Starts when task ${m.waitsOn.join(", ")} lands.` : "Not started yet.";
+        return m.waitsOn?.length ? `Starts when task ${m.waitsOn.join(", ")} merges.` : "Not started yet.";
     }
     return m.key === LEAD_MEMBER ? "No lead session recorded." : "No session recorded for this task.";
 }
@@ -716,10 +724,9 @@ export function RunDetail({
     const now = useAtomValue(model.nowAtom);
     useEndFindElsewhere(model);
     const lead = view.members[0].session;
-    const head: Status =
-        view.live || view.head.key !== "done"
-            ? view.head
-            : { key: "done", text: `done · ${formatAge(now - view.lastactivets)} ago` };
+    const head: Status = view.live
+        ? view.head
+        : { ...view.head, text: `${view.head.text} · ${formatAge(now - view.lastactivets)} ago` };
     const elapsed = (view.live ? now : view.lastactivets) - view.startedts;
     const meta = [
         { k: "lead", v: `${runtimeMeta(view.runtime).glyph} ${view.runtime}` },
@@ -794,7 +801,7 @@ export function RunDetail({
                         <h3 className={cn(REGION_LABEL, "text-muted")}>In this run</h3>
                         <div className="h-px flex-1 bg-edge-faint" />
                         <span className="font-mono text-[10.5px] text-muted">
-                            {view.total > 0 ? `${view.landed}/${view.total} landed` : "planning"}
+                            {view.total > 0 ? `${view.done}/${view.total} tasks` : null}
                         </span>
                     </div>
                     <div className="flex max-h-[186px] flex-col gap-px overflow-y-auto">

@@ -2,25 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The workspace pane's Run tab: a run's head (title, state, the Tasks | Activity | Graph | Settings control, the facts
-// and spend lines, the task strip), then the chosen view, the choice kept on the tab. Each view is its own file
-// (workspaceruntasks, workspacerunactivity, workspacerungraph, workspacerunsettings); workspaceruntabmodel.ts derives
-// what the head says.
+// and spend lines, Cancel run while there is one to cancel, the task strip), then the chosen view, the choice kept on
+// the tab. Each view is its own file (workspaceruntasks, workspacerunactivity, workspacerungraph,
+// workspacerunsettings); workspaceruntabmodel.ts derives what the head says.
 
-import { morphTransition } from "@/app/element/motiontokens";
+import { CrossFade } from "@/app/element/crossfade";
+import { useLastShown } from "@/app/element/motionhooks";
+import { composerReveal, errorNudge, microFade, morphTransition } from "@/app/element/motiontokens";
+import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
 import { ViewSwap } from "@/app/element/viewswap";
 import { openTarget } from "@/app/view/jarvis/openref";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { ArrowUpRight } from "lucide-react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
+import { runAtom } from "./channelsstore";
 import { useChildAskRefresh } from "./childaskcard";
+import { cancellingRunIdsAtom, confirmCancelRun } from "./runactions";
 import type { RunInfo } from "./runlineage";
 import { useRunInfo } from "./runlineagestore";
+import { runLiveWorkers } from "./runmodel";
 import { useRunAsks } from "./runrailsections";
 import { useRunUsage } from "./runtokenstore";
+import type { WordTone } from "./statuswords";
 import { tabKey, type RunView, type WorkspaceTab } from "./workspacemodel";
 import { ActivityView } from "./workspacerunactivity";
 import { GraphView } from "./workspacerungraph";
@@ -35,7 +43,7 @@ import {
     type RunHeadView,
     type RunTabCounts,
 } from "./workspaceruntabmodel";
-import { TasksView } from "./workspaceruntasks";
+import { DOT_MORPH, TasksView } from "./workspaceruntasks";
 import { updateWorkspaceTab } from "./workspacestore";
 
 // agent: the agent whose pane holds the tab, null in Hub's, where nothing opens that agent's Changes tab
@@ -56,9 +64,11 @@ const VIEWS: { view: RunView; label: string; count?: keyof RunTabCounts }[] = [
     { view: "settings", label: "Settings" },
 ];
 
-const HEAD_DOT: Record<RunHeadView["state"]["tone"], string> = {
-    live: "bg-success",
-    done: "bg-success",
+const HEAD_DOT: Record<WordTone, string> = {
+    working: "bg-working",
+    warning: "bg-warning",
+    error: "bg-error",
+    success: "bg-success",
     muted: "bg-muted",
 };
 
@@ -96,6 +106,8 @@ function RunTabBody({ model, paneKey, agent, tab, run }: RunTabProps & { run: Ru
     return (
         <div data-workspace-run={run.runId} className="flex min-h-0 flex-1 flex-col">
             <RunHead
+                key={run.runId}
+                model={model}
                 run={run}
                 head={runHead(run, now)}
                 counts={counts}
@@ -118,7 +130,29 @@ function RunTabBody({ model, paneKey, agent, tab, run }: RunTabProps & { run: Ru
     );
 }
 
+// Cancel run as the head offers it: whether one is under way, why the last was refused, and the press
+function useCancelRun(model: AgentsViewModel, run: RunInfo, offered: boolean) {
+    const agents = useAtomValue(model.agentsAtom);
+    const lineage = useAtomValue(model.lineageAtom);
+    const runObj = useAtomValue(runAtom(run.runId));
+    const cancelling = useAtomValue(cancellingRunIdsAtom).has(run.runId);
+    const [refusal, setRefusal] = useState<string | null>(null);
+    // a run that ended anyway leaves the refusal behind
+    useEffect(() => {
+        if (!offered) {
+            setRefusal(null);
+        }
+    }, [offered]);
+    const cancel = () => {
+        setRefusal(null);
+        const live = runObj != null ? runLiveWorkers(runObj, agents, lineage).length : 0;
+        confirmCancelRun(run.channelId, run.runId, live, setRefusal);
+    };
+    return { cancelling, refusal, cancel };
+}
+
 function RunHead({
+    model,
     run,
     head,
     counts,
@@ -126,6 +160,7 @@ function RunHead({
     onPick,
     onOpenDag,
 }: {
+    model: AgentsViewModel;
     run: RunInfo;
     head: RunHeadView;
     counts: RunTabCounts;
@@ -136,16 +171,24 @@ function RunHead({
     const usage = useRunUsage(run.channelId, run.runId);
     const spend = spendLine(usage?.rows, run.digest?.report?.workerms);
     const strip = headStrip(run.dag, run.digest);
+    const { cancelling, refusal, cancel } = useCancelRun(model, run, head.cancel);
+    const shownRefusal = useLastShown(refusal);
     return (
         <div data-workspace-run-head className="flex flex-none flex-col gap-[8px] px-[18px] pb-[12px] pt-[16px]">
             <div className="flex items-center gap-[10px]">
                 <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-primary">{head.title}</span>
                 <span
                     data-workspace-run-state={head.state.tone}
-                    className="inline-flex flex-none items-center gap-[5px] text-[12px] text-secondary"
+                    className="relative inline-flex flex-none items-center gap-[5px] text-[12px] text-secondary"
                 >
-                    <span className={cn("h-[6px] w-[6px] rounded-full", HEAD_DOT[head.state.tone])} />
-                    {head.state.text}
+                    <span
+                        style={DOT_MORPH}
+                        className={cn(
+                            "h-[6px] w-[6px] rounded-full transition-colors motion-reduce:transition-none",
+                            HEAD_DOT[head.state.tone]
+                        )}
+                    />
+                    <CrossFade swapKey={head.state.text}>{head.state.text}</CrossFade>
                 </span>
                 <div
                     role="tablist"
@@ -167,7 +210,7 @@ function RunHead({
             <div data-workspace-run-line className={FACT_LINE}>
                 {head.line}
             </div>
-            {spend || onOpenDag ? (
+            {spend || onOpenDag || head.cancel ? (
                 <div className="flex items-center gap-[10px]">
                     {spend ? (
                         <div data-workspace-run-spend className={cn(FACT_LINE, "min-w-0 flex-1")}>
@@ -176,6 +219,26 @@ function RunHead({
                     ) : (
                         <span className="flex-1" />
                     )}
+                    <AnimatePresence initial={false}>
+                        {head.cancel ? (
+                            <motion.button
+                                key="cancel"
+                                type="button"
+                                data-workspace-run-cancel
+                                title="End this run; its finished work, transcripts and changes are kept"
+                                disabled={cancelling}
+                                aria-busy={cancelling}
+                                variants={microFade}
+                                initial="initial"
+                                animate="animate"
+                                exit="exit"
+                                onClick={cancel}
+                                className="flex-none cursor-pointer rounded-[6px] border border-edge-mid px-[10px] py-[4px] text-[12px] text-secondary enabled:hover:border-error/50 enabled:hover:text-error disabled:cursor-default disabled:opacity-60"
+                            >
+                                {cancelling ? "Cancelling…" : "Cancel run"}
+                            </motion.button>
+                        ) : null}
+                    </AnimatePresence>
                     {onOpenDag ? (
                         <button
                             type="button"
@@ -190,6 +253,16 @@ function RunHead({
                     ) : null}
                 </div>
             ) : null}
+            <PaneReveal open={refusal != null} variants={composerReveal}>
+                <motion.div
+                    role="alert"
+                    data-workspace-run-cancel-error
+                    variants={errorNudge}
+                    className="text-[12px] leading-[1.45] break-words text-error"
+                >
+                    {shownRefusal}
+                </motion.div>
+            </PaneReveal>
             {strip ? (
                 <div data-workspace-run-strip className="flex h-[4px] gap-[3px]">
                     {strip.kind === "segments" ? (

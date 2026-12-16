@@ -30,6 +30,9 @@ export interface RunInfo {
     project: string;
     // whether the run has ever had a lead session, so a run with none in the roster can say which it is
     leadStarted?: boolean;
+    mode?: string;
+    // whether the run names a dag, loaded yet or not: an orchestrator run with none has no plan in
+    planIn?: boolean;
     // the run's own status, the only truth for a run that has no dag to measure progress against
     status?: string;
     // the run's own wave/<runId> tree, when its lanes land there instead of the checkout
@@ -61,6 +64,8 @@ export interface Lineage {
     judges?: Record<string, JudgeLink>; // by the judge's run id
     // by agent id: the initiative, by bare oid, whose conductor started the quick run a plain agent works
     conducted?: Record<string, string>;
+    // the ids of `runs` still merging back, or held from it: each keeps a row with none of its tabs in the roster
+    landing?: string[];
 }
 
 // a /judge's session and the agent it judges, which its run names by that agent's Claude session
@@ -89,6 +94,8 @@ export function runInfoOf(
         title: runTitle(leadRun, dag),
         project,
         leadStarted: (leadRun?.phases ?? []).some((p) => (p.workerorefs ?? []).length > 0),
+        mode: leadRun?.mode,
+        planIn: leadRun?.dagoref ? true : undefined,
         status: leadRun?.status,
         landPath: leadRun?.landpath,
         base: leadRun?.basebranch || undefined,
@@ -142,6 +149,7 @@ export interface LineageReads {
     digests: Record<string, DagStatusDigest>;
     channelPath(id: string): string | undefined; // the project path of a channel
     projects: Record<string, { path?: string }>;
+    landing?: string[]; // the ids of the orchestrator runs whose land is pending or held
 }
 
 // dagTaskRoleOf places a run from a dag already in view: a lead's dag names each task's current run and reviewer.
@@ -197,11 +205,19 @@ export function lineageOf(
             conducted[a.id] = a.run.conductoreffort;
         }
     }
+    const landing = (reads.landing ?? []).filter((id) => reads.run(id) != null);
+    for (const id of landing) {
+        const run = reads.run(id);
+        const project = runProject(run, reads.channelPath(run.channeloid), reads.projects);
+        const dag = run.dagoref ? reads.dag(run.dagoref) : undefined;
+        runs[id] ??= runInfoOf(id, run, dag, reads.digests[id], project);
+    }
     return {
         roles: { ...roles, ...endedRoles(runs), ...finalStageRoles(runs) },
         runs,
         judges: judgesOf(agents, reads),
         conducted,
+        landing,
     };
 }
 
@@ -359,7 +375,7 @@ export function workerEnded(task: TaskNode): boolean {
 
 // failed states whose worker has stopped: its tab is reaped with its tree, and its session's transcript is what
 // says why it failed. A stalled worker's process is still alive.
-const FAILED_ENDED = new Set(["failed", "review-failed", "verify-failed", "blocked-merge"]);
+export const FAILED_ENDED = new Set(["failed", "review-failed", "verify-failed", "blocked-merge"]);
 
 // failedWithTranscript reports a failed task whose ended worker can be read back: it ran a child run.
 export function failedWithTranscript(task: TaskNode): boolean {
@@ -536,18 +552,25 @@ export function stripEffortRefs(text: string): string {
 
 // runPlanTitle is the plan's title: the dag's, else the copy the run took at submit, which names it before the dag
 // loads.
-function runPlanTitle(run: Run | undefined, dag: TaskGroup | undefined): string {
+function runPlanTitle(run: Pick<Run, "title"> | undefined, dag: Pick<TaskGroup, "title"> | undefined): string {
     return stripEffortRefs(dag?.title ?? "") || stripEffortRefs(run?.title ?? "");
+}
+
+const HEADING_MARK = /^#{1,6}(\s+|$)/;
+
+// a goal's first line with any text in it, a heading's without its mark
+function goalLine(goal: string): string {
+    const lines = goal.split("\n").map((l) => l.trim().replace(HEADING_MARK, ""));
+    return lines.find((l) => l !== "") ?? "";
 }
 
 // runTitle names a run by its plan's title, else the lead sentence of its goal's first line: a conductor writes a
 // whole brief on one line, and a dialog quoting the title has no truncation to hide it.
-export function runTitle(run: Run | undefined, dag: TaskGroup | undefined): string {
-    return (
-        runPlanTitle(run, dag) ||
-        headline(stripEffortRefs(run?.goal?.trim().split("\n")[0] ?? "")) ||
-        "Orchestrator run"
-    );
+export function runTitle(
+    run: Pick<Run, "goal" | "title"> | undefined,
+    dag: Pick<TaskGroup, "title"> | undefined
+): string {
+    return runPlanTitle(run, dag) || headline(stripEffortRefs(goalLine(run?.goal ?? ""))) || "Orchestrator run";
 }
 
 // leadDisplayName is what a run's lead is called wherever it stands for its run: the plan's title once the run has
@@ -557,6 +580,12 @@ export function leadDisplayName(
     run: Pick<RunInfo, "title" | "dag" | "planTitled"> | undefined
 ): string {
     return run?.planTitled || run?.dag != null ? run.title : agent.name;
+}
+
+// agentTitle is what an agent is called where it stands alone, as in the message box: a lead by its run.
+export function agentTitle(lineage: Lineage, agent: Pick<AgentVM, "id" | "name">): string {
+    const role = lineage.roles[agent.id];
+    return role?.kind === "lead" ? leadDisplayName(agent, lineage.runs[role.runId]) : agent.name;
 }
 
 const MERGE_HOLD_REASON: Record<string, string> = {
@@ -613,7 +642,7 @@ export interface WorkerLine {
     taskId: string;
     age: string;
     ask?: WorkerAsk;
-    // a finished task's outcome ("landed" / "done")
+    // a finished task's outcome ("merged" / "done")
     outcome?: string;
     // a task that has not started: the dependencies it still waits on (empty = just queued)
     waits?: string[];
@@ -721,34 +750,25 @@ export function unmetDeps(dag: TaskGroup | undefined, task: TaskNode): string[] 
     return (task.deps ?? []).filter((d) => byId.get(d)?.state !== "done");
 }
 
-// runProgress counts a run's finished tasks: done or skipped, out of every task in the plan.
 /** Pure: the run has ended, by its dag's status or, before a dag exists, its own. */
 export function runFinished(run: Pick<RunInfo, "dag" | "status">): boolean {
     const status = run.dag?.status ?? run.status;
     return status === "done" || status === "cancelled";
 }
 
-export function runProgress(dag: TaskGroup | undefined): { done: number; skipped: number; total: number } {
-    const tasks = dag?.tasks ?? [];
-    const skipped = tasks.filter((t) => t.state === "skipped").length;
-    return { done: tasks.filter((t) => t.state === "done").length + skipped, skipped, total: tasks.length };
+// planMerges reports a plan whose tasks merge, so a done one is settled only once it has.
+export function planMerges(dag: TaskGroup | undefined): boolean {
+    return dag?.mergerequired === true || (dag?.tasks ?? []).some((t) => t.merged);
 }
 
-// leadStandingBy reports a lead sitting at its prompt while its run's plan executes: between wakes it only waits
-// for the engine, and the roster's folding of waiting into working would read that as busy. An asking lead waits
-// on you, not the engine.
-export function leadStandingBy(
-    agent: Pick<AgentVM, "atPrompt"> & Partial<Pick<AgentVM, "state">>,
-    run: RunInfo
-): boolean {
-    const status = run.dag?.status;
-    return (
-        agent.atPrompt === true &&
-        agent.state !== "asking" &&
-        run.dag != null &&
-        status !== "done" &&
-        status !== "cancelled"
-    );
+// runProgress counts a run's settled tasks out of every task in the plan: merged ones, or done ones where the plan
+// merges nothing, and those the user skipped.
+export function runProgress(dag: TaskGroup | undefined): { done: number; skipped: number; total: number } {
+    const tasks = dag?.tasks ?? [];
+    const merges = planMerges(dag);
+    const skipped = tasks.filter((t) => t.state === "skipped").length;
+    const built = tasks.filter((t) => t.state !== "skipped" && (merges ? t.merged : t.state === "done")).length;
+    return { done: built + skipped, skipped, total: tasks.length };
 }
 
 // states in which the engine has a session or command at work: tasks.state, planreview.state, final.state

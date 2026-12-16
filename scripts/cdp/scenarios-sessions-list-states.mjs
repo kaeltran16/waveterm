@@ -113,7 +113,14 @@ function fixtures() {
     cancelled.dag.title = "Fixture cancelled run";
     const complete = fixtureRun({ status: "done", dagStatus: "done", tasks: [{ id: "t-1", state: "done", merged: true }] });
     complete.dag.title = "Fixture complete run";
-    const solo = fixtureSession({ task: "Fixture solo session" });
+    const now = Date.now();
+    const solo = fixtureSession({
+        task: "Fixture solo session",
+        events: [
+            { type: "started", ts: now - 600_000, text: "Fixture solo session" },
+            { type: "finished", ts: now - 60_000, text: "Finished" },
+        ],
+    });
     const nine = fixtureRun({
         status: "done",
         dagStatus: "done",
@@ -249,7 +256,7 @@ export default function (kit) {
                 await h.shot(`cdp-shots/${NAME}-2-needs.png`);
                 rec(
                     "a cancelled run with a failed task reads cancelled, has no needs-you row and is not counted in Needs you",
-                    cancelledCard?.head === "cancelled" &&
+                    /^cancelled · /.test(cancelledCard?.head ?? "") &&
                         cancelledCard.needsRows === 0 &&
                         needsButton === "Needs you" &&
                         !underNeeds.includes(cancelledKey),
@@ -345,31 +352,31 @@ export default function (kit) {
                 );
                 const nineKey = `run:${fx.nine.run.oid}`;
                 await until(h, `!!${card(nineKey)} && !!document.querySelector('[data-sessions-feed-row]')`);
-                // the landed span, the segment strip and the trailing text of the nine-task card
+                // the count, the segment strip and the trailing text of the nine-task card
                 const readCard = () =>
                     h.ev(`(() => {
                         const c = ${card(nineKey)};
                         const row = c?.querySelector('button > span:nth-child(2)');
                         if (!row) return null;
-                        const landed = [...row.children].find((s) => s.textContent.includes('9/9 landed'));
+                        const count = [...row.children].find((s) => s.textContent.includes('9/9 tasks'));
                         const strip = row.firstElementChild;
                         const trail = row.querySelector('span.truncate');
-                        const lr = landed?.getBoundingClientRect();
+                        const cr = count?.getBoundingClientRect();
                         const sr = strip?.getBoundingClientRect();
                         return {
-                            landed: landed?.textContent.trim() ?? null,
-                            landedHeight: lr?.height ?? null,
-                            fontSize: landed ? parseFloat(getComputedStyle(landed).fontSize) : null,
+                            count: count?.textContent.trim() ?? null,
+                            countHeight: cr?.height ?? null,
+                            fontSize: count ? parseFloat(getComputedStyle(count).fontSize) : null,
                             stripRight: sr?.right ?? null,
-                            landedLeft: lr?.left ?? null,
+                            countLeft: cr?.left ?? null,
                             trail: trail?.textContent.replace(/^\\S+\\s/, '').trim() ?? null,
                         };
                     })()`);
                 const cardOk = (c) =>
                     c != null &&
-                    c.landed === "9/9 landed" &&
-                    c.landedHeight < c.fontSize * 2 &&
-                    c.stripRight <= c.landedLeft &&
+                    c.count === "9/9 tasks" &&
+                    c.countHeight < c.fontSize * 2 &&
+                    c.stripRight <= c.countLeft &&
                     /^ran \d+[a-z]+/.test(c.trail ?? "");
                 for (const [label, vp] of [
                     ["1000x700", NARROW_VIEWPORT],
@@ -380,7 +387,7 @@ export default function (kit) {
                     const run = await readCard();
                     await h.shot(`cdp-shots/${NAME}-9-run-card-${label}.png`);
                     rec(
-                        `at ${label} a 9/9 run card keeps landed on one line and its trailing text leads with the elapsed time`,
+                        `at ${label} a 9/9 run card keeps its count on one line and its trailing text leads with the elapsed time`,
                         cardOk(run),
                         run
                     );
@@ -439,12 +446,12 @@ export default function (kit) {
                 await h.shot(`cdp-shots/${NAME}-10-lead-judging.png`);
                 rec(
                     "a live lead's failed tasks are not flagged as needing you; with its lead gone they are (F18)",
-                    lead.needsRows === 0 && !/need/.test(lead.head ?? "") && gone.needsRows === 2 && gone.head === "2 need you",
+                    lead.needsRows === 0 && !/need/.test(lead.head ?? "") && gone.needsRows === 2 && (gone.head ?? "").startsWith("running · 2 need you"),
                     { lead, gone }
                 );
 
-                // 11. the phase-2 review's P19 and P14: a finished run whose lead is live at its prompt reads
-                // "lead idle", not "working"; a plan review the human accepted reads "accepted by you" even where
+                // 11. the phase-2 review's P19 and P14: a finished run whose lead is live at its prompt reads done, its
+                // lead idle, not "working"; a plan review the human accepted reads "accepted by you" even where
                 // the reviewer's own verdict is failed
                 const finished = fixtureRun({
                     status: "done",
@@ -498,8 +505,8 @@ export default function (kit) {
                 const idleLead = await memberText("lead");
                 await h.shot(`cdp-shots/${NAME}-11-lead-idle.png`);
                 rec(
-                    "a finished run with a live lead at its prompt reads lead idle and never working",
-                    idleHead === "lead idle" && /idle/.test(idleLead ?? "") && !/working/.test(`${idleHead} ${idleLead}`),
+                    "a finished run with a live lead at its prompt reads done, its lead idle, and never working",
+                    idleHead === "done" && /idle/.test(idleLead ?? "") && !/working/.test(`${idleHead} ${idleLead}`),
                     { idleHead, idleLead }
                 );
                 await selectRun(acceptedKey);
@@ -510,6 +517,65 @@ export default function (kit) {
                     "an accepted plan review reads accepted by you, not the reviewer's failed",
                     /accepted by you/.test(stage ?? "") && !/failed/.test(stage ?? ""),
                     { stage }
+                );
+
+                // 12. a live session reads its agent's standing under its agent's name; only one at work pulses
+                const idleSolo = fixtureSession({ task: "Fixture idle prompt" });
+                const askingSolo = fixtureSession({ task: "Fixture asking prompt" });
+                await installSessions(h, [idleSolo, askingSolo, fx.solo]);
+                const liveAgent = (s, name, state) => ({ id: `fx-sessions-${state}`, name, task: "", state, transcriptPath: s.transcriptpath, blockId: `fx-blk-sessions-${state}` });
+                const roster = [liveAgent(idleSolo, "Land: Tally", "idle"), liveAgent(askingSolo, "Tally rows", "asking")];
+                await withModel(h, `
+                    const D = await mod("app/view/agents/devmock.ts");
+                    globalStore.set(D.devMockAgentsAtom, ${JSON.stringify(roster)});
+                    globalStore.set(model.sessionsSelAtom, "all");
+                    return true;
+                `);
+                const idleCard = card(`claude:${idleSolo.id}`);
+                const askingCard = card(`claude:${askingSolo.id}`);
+                await until(h, `(${idleCard}?.textContent ?? "").includes("Land: Tally") && (${askingCard}?.textContent ?? "").includes("Tally rows")`);
+                const soloHead = (sel) => h.ev(`(() => {
+                    const head = ${sel}?.querySelector('button > span:first-child');
+                    return head ? { title: head.firstElementChild.textContent.trim(), word: head.lastElementChild.textContent.trim(), pulse: head.querySelector('.pulse-dot') != null } : null;
+                })()`);
+                const soloHeads = { idle: await soloHead(idleCard), asking: await soloHead(askingCard) };
+                await h.shot(`cdp-shots/${NAME}-12-standings.png`);
+                rec(
+                    "a live idle session reads idle and a live asking one asking, each under its agent's name, and neither pulses",
+                    JSON.stringify(soloHeads) ===
+                        JSON.stringify({
+                            idle: { title: "Land: Tally", word: "idle", pulse: false },
+                            asking: { title: "Tally rows", word: "asking", pulse: false },
+                        }),
+                    soloHeads
+                );
+
+                // 13. the activity: started in the working color, finished in the done color
+                await withModel(h, `
+                    globalStore.set(model.sessionsViewAtom, "activity");
+                    globalStore.set(model.sessionsSelAtom, ${JSON.stringify(`claude:${fx.solo.id}`)});
+                    return true;
+                `);
+                await until(h, `document.querySelectorAll('[data-sessions-event]').length === 2`);
+                const colors = await h.ev(`(() => {
+                    const probe = document.body.appendChild(document.createElement('span'));
+                    const token = (name) => {
+                        probe.style.color = 'var(' + name + ')';
+                        return getComputedStyle(probe).color;
+                    };
+                    const want = { started: token('--color-working'), finished: token('--color-success') };
+                    probe.remove();
+                    const got = Object.fromEntries([...document.querySelectorAll('[data-sessions-event]')].map((e) => [
+                        e.lastElementChild.lastElementChild.textContent.trim(),
+                        getComputedStyle(e.children[1]).backgroundColor,
+                    ]));
+                    return { want, got };
+                })()`);
+                await h.shot(`cdp-shots/${NAME}-13-activity.png`);
+                rec(
+                    "a session's activity draws started in the working color and finished in the done color",
+                    colors.got.started === colors.want.started && colors.got.finished === colors.want.finished && colors.want.started !== colors.want.finished,
+                    colors
                 );
                 return steps;
             },

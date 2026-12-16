@@ -12,9 +12,9 @@ import {
     teardownFixtureRun,
     timeText,
 } from "./scenarios-shared.mjs";
-import { closeTabs, makeTab, pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
+import { closeTabs, makeTab, offIdleLine, pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
 
-// --- shell-tasks: an idle agent with a background shell task still running reads standing by -----------
+// --- shell-tasks: an idle agent with a background shell task still running reads watching -----------
 // docs/superpowers/plans/2026-10-12-shell-task-standing-by.md. A plain fixture agent, idle past the 5-minute grace
 // window, whose transcript starts five Bash background tasks in the record shapes claude writes: four running (output
 // with lines, an empty output, an output path that does not exist, output redirected to a /tmp log) and one failed,
@@ -233,6 +233,7 @@ export const shellTasksScenario = {
             await pinDefaultView(h, "terminal");
             await h.cdp("Emulation.setDeviceMetricsOverride", { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false });
             await h.goto("agent");
+            await offIdleLine(h, [SHELL_AGENT.id]);
             ctx.loaded = await h.ev(`(async () => {
                 ${SHELL_LIB}
                 const name = ${JSON.stringify(SHELL_AGENT.name)};
@@ -249,7 +250,7 @@ export const shellTasksScenario = {
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         const mainName = JSON.stringify(SHELL_AGENT.name);
         rec(
-            "0. the fixture agent idle past the grace window is standing by in the Agent tree, with its shell tasks chip",
+            "0. the fixture agent idle past the grace window has the watching dot in the Agent tree, with its shell tasks chip",
             ctx.arrangeError == null && ctx.loaded?.ok === true,
             ctx.arrangeError ?? JSON.stringify(ctx.loaded)
         );
@@ -302,11 +303,11 @@ export const shellTasksScenario = {
             JSON.stringify(folded.failedOnly ?? folded)
         );
         rec(
-            "2b. the Agent surface header of the standing-by agent: an accent, still dot and a standing by pill",
+            "2b. the Agent surface header of the agent with its tasks running: an accent, still dot and a watching pill",
             folded.header?.name === true &&
                 folded.header.dot?.bg === "var(--color-accent)" &&
                 folded.header.dot?.pulse === false &&
-                folded.header.pill === "standing by",
+                folded.header.pill === "watching",
             JSON.stringify(folded.header)
         );
 
@@ -586,11 +587,11 @@ export const shellTasksScenario = {
             JSON.stringify(after)
         );
         rec(
-            "6c. after the finish the Agent surface header dot is no longer accent and its pill reads idle",
+            "6c. after the finish the Agent surface header dot is no longer accent and its pill reads your turn",
             after.header?.name === true &&
                 after.header.dot != null &&
                 after.header.dot.bg !== "var(--color-accent)" &&
-                after.header.pill === "idle",
+                after.header.pill === "your turn",
             JSON.stringify(after.header)
         );
 
@@ -616,7 +617,7 @@ export const shellTasksScenario = {
             return { ok: true, standing, finished: finishedRows(${stopName}).length };
         })()`);
         rec(
-            "7. a Stop right behind a background start goes straight to standing by and records no finished event",
+            "7. a Stop right behind a background start goes straight to watching and records no finished event",
             stopped.ok === true && stopped.standing === true && stopped.finished === 0,
             JSON.stringify(stopped)
         );
@@ -676,12 +677,12 @@ export const shellTasksScenario = {
             : working;
         await h.shot("cdp-shots/shell-tasks-stop-tree.png");
         rec(
-            "9. on the Agent surface the same Stop settles neither the tree row nor the header pill, which reads standing by",
+            "9. on the Agent surface the same Stop settles neither the tree row nor the header pill, which reads watching",
             treeStop.ok === true &&
                 treeStop.standing === true &&
                 treeStop.rowSettled === false &&
                 treeStop.pillSettled === false &&
-                treeStop.pill === "standing by",
+                treeStop.pill === "watching",
             JSON.stringify(treeStop)
         );
         return steps;
@@ -1000,6 +1001,7 @@ export const monitorTasksScenario = {
             })()`);
             await h.cdp("Emulation.setDeviceMetricsOverride", { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false });
             await h.goto("agent");
+            await offIdleLine(h, [MONITOR_AGENT.id, MONITOR_PERSIST_AGENT.id]);
             ctx.loaded = await h.ev(`(async () => {
                 ${SHELL_LIB}
                 const names = ${JSON.stringify([MONITOR_AGENT.name, MONITOR_PERSIST_AGENT.name])};
@@ -1018,7 +1020,7 @@ export const monitorTasksScenario = {
         const persistName = JSON.stringify(MONITOR_PERSIST_AGENT.name);
         const liveIds = [MONITOR_SHELL.id, ...MONITOR_LIVE.map((m) => m.id)];
         rec(
-            "0. both fixture agents idle past the grace window are standing by in the Agent tree",
+            "0. both fixture agents idle past the grace window have the watching dot in the Agent tree",
             ctx.arrangeError == null && ctx.loaded?.ok === true,
             ctx.arrangeError ?? JSON.stringify(ctx.loaded)
         );

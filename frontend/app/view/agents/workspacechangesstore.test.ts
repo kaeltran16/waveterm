@@ -24,6 +24,8 @@ vi.mock("@/app/store/jotaiStore", () => ({
 }));
 // its channel list subscribes to globalStore as it loads, before a test has made one
 vi.mock("./projectsstore", () => ({ projectsAtom: {} }));
+// and the run index runlineagestore reads, whose palette data pulls the channel list in by another way
+vi.mock("./cockpitsessionstore", () => ({ runIndexAtom: {} }));
 beforeEach(() => {
     jotai.store = createStore();
 });

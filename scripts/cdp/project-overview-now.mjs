@@ -196,6 +196,28 @@ export async function steps(h, ctx) {
             detail: JSON.stringify(landedRow),
         });
 
+        // a project whose only agent asks: it is live, so the region lists it instead of saying nothing runs
+        const asker = agent(ctx, "fx-now-asker", {
+            state: "asking",
+            blockedMs: 4 * 60_000,
+            ask: { questions: [{ header: "Rail", question: "Keep the rail?", options: [{ label: "Keep" }, { label: "Drop" }] }] },
+        });
+        const asking = await nowEval(h, `
+            model.terminalsAtom = fixedAtom([]);
+            await setRoster(${JSON.stringify([asker])});
+            await until(() => rows("Running").length === 1, 6000);
+            await nap(300);
+            return { rows: rows("Running"), nothing: flat(region()).includes("Nothing runs") };
+        `);
+        await shot(h, "now-asking");
+        out.push({
+            step: "project-overview: Main board, now: a project whose only agent asks lists it, saying so, and never 'Nothing runs'",
+            ok:
+                JSON.stringify(asking?.rows) ===
+                    JSON.stringify([{ kind: "agent", name: asker.name, line: "asking · Keep the rail?", age: "4m" }]) && asking.nothing === false,
+            detail: JSON.stringify(asking),
+        });
+
         // Quiet board: nothing runs and nothing finished unread collapses into one Now
         const quiet = await nowEval(h, `
             model.terminalsAtom = fixedAtom([]);

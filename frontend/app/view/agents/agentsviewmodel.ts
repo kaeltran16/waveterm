@@ -169,7 +169,8 @@ export interface AgentVM {
     brainstormFile?: string; // session:brainstorm on the tab: the attached brainstorm.json's absolute path
     builderCheck?: BuilderCheckRecord; // brainstorm:check* on the tab: Arc's record of the brainstorm's builder check
     brainstormJudge?: BuilderCheckRecord; // brainstorm:judge* on the tab: Arc's record of the brainstorm's judge
-    atPrompt?: boolean; // the raw status was waiting or idle, whatever state it folds to: a lead between wakes
+    atPrompt?: boolean; // the raw status was waiting or idle, whatever state it reads as: a lead between wakes
+    midTurn?: boolean; // asking at a permission prompt or dialog inside its turn, which goes on once it is answered
     runDone?: boolean; // its own quick run is done, so at its prompt it is finished rather than idle
     pinned?: boolean; // session:pinned on the tab: the Agent tree lists it first in its project
     booting?: boolean; // a pending launch with no roster row yet: live, but not working
@@ -490,15 +491,15 @@ export interface LiveAgentInput {
     stopped?: boolean; // a worker whose terminal block is disarmed
 }
 
-/** Pure: one live row -> an AgentVM. `asking` (a pending AskUserQuestion) maps straight to asking so
- *  the badge is amber even when the ask fell back to the terminal (no structured agent:ask). `waiting`
- *  (a generic Notification nudge) still folds to working. withAsk later overlays the answer UI when a
- *  live agent:ask arrives; working age -> activeMs. task/ask filled later (async). */
+/** Pure: one live row -> an AgentVM. `asking` (a pending AskUserQuestion) and `waiting` (a permission prompt or a
+ *  dialog in its terminal) both map to asking: only an answer moves the agent on, also with no structured agent:ask.
+ *  withAsk later overlays the answer UI when a live agent:ask arrives; working age -> activeMs. task/ask filled
+ *  later (async). */
 export function agentVMFromInput(input: LiveAgentInput, now: number): AgentVM {
     const state: AgentState =
-        input.status === "asking"
+        input.status === "asking" || input.status === "waiting"
             ? "asking"
-            : input.status === "working" || input.status === "waiting"
+            : input.status === "working"
               ? "working"
               : "idle";
     const age = input.ts != null ? Math.max(0, now - input.ts) : undefined;
@@ -546,6 +547,9 @@ export function agentVMFromInput(input: LiveAgentInput, now: number): AgentVM {
     if (input.status === "waiting" || input.status === "idle") {
         vm.atPrompt = true;
     }
+    if (input.status === "waiting") {
+        vm.midTurn = true;
+    }
     if (state === "working") {
         vm.activeMs = age;
     } else if (state === "asking") {
@@ -555,6 +559,27 @@ export function agentVMFromInput(input: LiveAgentInput, now: number): AgentVM {
         vm.idleSince = input.ts;
     }
     return vm;
+}
+
+/** Pure: an agent stopped at a prompt of its own since `since` (null: none open) reads asking before it reports so. A
+ *  question outranks the prompt. */
+export function withPrompt(agent: AgentVM, since: number | null, now: number): AgentVM {
+    if (since == null || agent.state === "asking") {
+        return agent;
+    }
+    return {
+        ...agent,
+        state: "asking",
+        activeMs: undefined,
+        idleSince: undefined,
+        blockedMs: Math.max(0, now - since),
+        ...(agent.state === "working" ? { midTurn: true } : {}),
+    };
+}
+
+/** Pure: the agent's turn is open: it works, or stopped in the middle at a permission prompt or a dialog. */
+export function turnOpen(agent: Pick<AgentVM, "state" | "midTurn">): boolean {
+    return agent.state === "working" || agent.midTurn === true;
 }
 
 /** Pure: mark an agent whose own quick run is done. Its worker stays at its prompt once it completes the run, and
@@ -569,11 +594,6 @@ export function withRunDone(agent: AgentVM, run: Pick<Run, "mode" | "status"> | 
  *  makes it working, which reads as working whatever its run says. */
 export function agentRunDone(agent: Pick<AgentVM, "state" | "runDone">, standingBy = false): boolean {
     return agent.state === "idle" && !standingBy && agent.runDone === true;
-}
-
-/** Pure: the state word an agent is listed under, "done" for one whose quick run is done. */
-export function agentStateLabel(agent: Pick<AgentVM, "state" | "runDone">): string {
-    return agentRunDone(agent) ? "done" : agent.state;
 }
 
 /** A session-sidebar row, narrowed to the fields terminal-derivation needs. */
@@ -927,6 +947,7 @@ export function withAsk(vm: AgentVM, ask: AgentAskData | null, now: number): Age
         ...vm,
         state: "asking",
         activeMs: undefined,
+        midTurn: undefined,
         blockedMs: ask.ts != null ? Math.max(0, now - ask.ts) : vm.blockedMs,
         ask: {
             questions: toAskQuestions(ask.questions),

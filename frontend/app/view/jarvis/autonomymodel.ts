@@ -120,7 +120,7 @@ export function autonomyFace(
     const gate = gateWaitText(a);
     if (gate != null) {
         return {
-            state: "waiting",
+            state: "queued",
             tone: "muted",
             mark: null,
             who: "conductor",
@@ -130,7 +130,7 @@ export function autonomyFace(
     }
     if (waiting(a)) {
         return {
-            state: "waiting",
+            state: "asleep",
             tone: "muted",
             mark: null,
             who: "tab closed",

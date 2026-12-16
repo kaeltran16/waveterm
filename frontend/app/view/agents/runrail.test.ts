@@ -2,65 +2,106 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { finalStageHold } from "./finalstage";
+import type { RunInfo } from "./runlineage";
 import {
     endedLine,
     landingBranch,
     laneRows,
     questionOrder,
     runElapsedMs,
+    runHeadline,
     runLog,
     runSegments,
     taskFacts,
     thenTask,
-    verifyingHeadline,
 } from "./runrail";
 
-describe("verifyingHeadline", () => {
-    it("reads Verifying in the accent tone while finalizing, with the model's next as its tail", () => {
-        expect(verifyingHeadline("finalizing", false, "next Final, then the verifier")).toEqual({
-            text: "Verifying",
-            tone: "text-accent",
-            tail: "· next Final, then the verifier",
-        });
-        expect(verifyingHeadline("finalizing", false, "")?.tail).toBe("");
+describe("runHeadline", () => {
+    const tasks = [{ id: "t-1", label: "do t-1", state: "pending" }] as TaskNode[];
+    const run = (dag: Partial<TaskGroup> = {}, over: Partial<RunInfo> = {}): RunInfo => ({
+        runId: "R",
+        channelId: "c",
+        title: "",
+        project: "",
+        status: "executing",
+        dag: { status: "running", tasks, ...dag } as TaskGroup,
+        ...over,
     });
+    const stage = (final: Partial<FinalStage>) =>
+        run({ status: "finalizing", final: { round: 1, ...final } as FinalStage });
+    const moves = { owner: null, finalNext: "next Final", next: "dispatching t-1" };
 
-    // nothing runs after a failed stage: the run waits on the lead's fix round, whatever the dag's status
-    it("reads Final failed while the stage's failure waits on a fix round", () => {
-        expect(verifyingHeadline("finalizing", false, "next Final", "failed")).toEqual({
-            text: "Final failed",
-            tone: "text-error",
-            tail: "· waiting on the lead's fix round",
-        });
-        expect(verifyingHeadline("running", false, "", "failed")?.text).toBe("Final failed");
-        expect(verifyingHeadline("finalizing", true, "", "failed")).toBeUndefined();
-    });
-
-    const MUTED_HOLD = { text: "Waiting for CPU", tone: "text-muted", tail: "· next Final" };
-    const VERIFYING = { text: "Verifying", tone: "text-accent", tail: "· next Final" };
-    it.each<[string, FinalStage, boolean, ReturnType<typeof verifyingHeadline>]>([
-        ["held: names the hold", { state: "verifying", round: 1, held: "cpu" }, false, MUTED_HOLD],
-        ["at work", { state: "verifying", round: 1, verifierrunid: "v-run" }, false, VERIFYING],
+    it.each<[string, RunInfo, Partial<Parameters<typeof runHeadline>[1]>, ReturnType<typeof runHeadline>]>([
         [
-            "failed with a hold left on it",
-            { state: "failed", round: 1, held: "cpu" },
-            false,
-            { text: "Final failed", tone: "text-error", tail: "· waiting on the lead's fix round" },
+            "at work says what the engine does next",
+            run(),
+            {},
+            { text: "Running", tone: "working", tail: "next dispatching t-1" },
         ],
-        ["held and waiting on you", { state: "verifying", round: 1, held: "cpu" }, true, undefined],
-    ])("a stage %s", (_, final, onYou, want) => {
-        expect(verifyingHeadline("finalizing", onYou, "next Final", final.state, finalStageHold(final))).toEqual(want);
-    });
-
-    it("leaves every other status to the line it had", () => {
-        for (const status of ["running", "done", "failed", "", undefined]) {
-            expect(verifyingHeadline(status, false, "next Final")).toBeUndefined();
-        }
-    });
-
-    it("yields to a question waiting on the human", () => {
-        expect(verifyingHeadline("finalizing", true, "next Final")).toBeUndefined();
+        [
+            "with a question you hold says what comes after it",
+            run(),
+            { owner: "you" },
+            { text: "Running · waits on you", tone: "warning", tail: "then t-1 · do t-1" },
+        ],
+        [
+            "with a stalled task keeps its word and says so",
+            run(),
+            { note: "stalled" },
+            { text: "Running", tone: "working", tail: "stalled · next dispatching t-1" },
+        ],
+        [
+            "blocked, its lead's",
+            run({ status: "blocked" }),
+            { owner: "lead", next: null },
+            { text: "Blocked · lead has it", tone: "muted", tail: "" },
+        ],
+        [
+            "in its final stage says the stage's next",
+            stage({ state: "verifying" }),
+            {},
+            { text: "Verifying", tone: "working", tail: "next Final" },
+        ],
+        [
+            "held at the gate names the hold",
+            stage({ state: "verifying", held: "cpu" }),
+            {},
+            { text: "Waiting for CPU", tone: "working", tail: "next Final" },
+        ],
+        // nothing runs after a failed stage, whatever hold is left on it
+        [
+            "whose final stage failed waits on the lead's fix round",
+            stage({ state: "failed", held: "cpu" }),
+            {},
+            { text: "Final failed", tone: "error", tail: "waiting on the lead's fix round" },
+        ],
+        [
+            "whose failed final stage is yours names no fix round",
+            stage({ state: "failed" }),
+            { owner: "you" },
+            { text: "Final failed · waits on you", tone: "error", tail: "" },
+        ],
+        [
+            "whose plan is done is its lead's to wrap up",
+            run({ status: "done" }),
+            {},
+            { text: "Lead wrapping up", tone: "working", tail: "" },
+        ],
+        [
+            "that landed",
+            run({ status: "done" }, { status: "done", land: { state: "landed" } as RunLand }),
+            { note: "cleanup failed" },
+            { text: "Landed", tone: "success", tail: "cleanup failed" },
+        ],
+        // the wait list is polled, so a wait can outlive the run it was of
+        [
+            "that landed under a wait not dropped yet",
+            run({ status: "done" }, { status: "done", land: { state: "landed" } as RunLand }),
+            { owner: "you" },
+            { text: "Landed", tone: "success", tail: "" },
+        ],
+    ])("a run %s", (_name, r, over, want) => {
+        expect(runHeadline(r, { ...moves, ...over })).toEqual(want);
     });
 });
 
@@ -91,8 +132,8 @@ const digest = {
 describe("laneRows", () => {
     it("names each lane's task in play and where it stands", () => {
         expect(laneRows(dag, digest, 0)).toEqual([
-            { key: "t-1", taskId: "t-3", name: "t-3 · do t-3", hist: "t-1 landed", state: "working", text: "working" },
-            { key: "t-2", taskId: "t-4", name: "t-4 · do t-4", hist: "t-2 landed", state: "lead", text: "lead" },
+            { key: "t-1", taskId: "t-3", name: "t-3 · do t-3", hist: "t-1 merged", state: "working", text: "working" },
+            { key: "t-2", taskId: "t-4", name: "t-4 · do t-4", hist: "t-2 merged", state: "lead", text: "lead" },
             {
                 key: "t-5",
                 taskId: "t-5",
@@ -109,13 +150,13 @@ describe("laneRows", () => {
         expect(laneRows(dag, held, 0)[1]).toMatchObject({ state: "asking", text: "asks you" });
     });
 
-    it("shows a finished lane's tip with its landed commit", () => {
+    it("shows a finished lane's tip with its merged commit", () => {
         const finished = {
             tasks: [task("t-1", "done", { merged: true }), task("t-2", "done", { merged: true, deps: ["t-1"] })],
         } as TaskGroup;
         const d = { lanes: [["t-1", "t-2"]], report: { commits: [{ taskid: "t-2", commit: "9e04f1aa77" }] } };
         expect(laneRows(finished, d as DagStatusDigest, 0)).toEqual([
-            { key: "t-1", taskId: "t-2", name: "t-2 · do t-2", hist: "9e04f1a", state: "done", text: "landed" },
+            { key: "t-1", taskId: "t-2", name: "t-2 · do t-2", hist: "9e04f1a", state: "done", text: "merged" },
         ]);
     });
 
@@ -125,7 +166,7 @@ describe("laneRows", () => {
         } as TaskGroup;
         const d = { lanes: [["t-1", "t-2", "t-3"]] } as DagStatusDigest;
         expect(laneRows(g, d, 0)).toEqual([
-            { key: "t-1", taskId: "t-2", name: "t-2 · do t-2", hist: "t-1 landed", state: "working", text: "working" },
+            { key: "t-1", taskId: "t-2", name: "t-2 · do t-2", hist: "t-1 merged", state: "working", text: "working" },
         ]);
     });
 
@@ -163,7 +204,7 @@ describe("laneRows", () => {
         const d = { lanes: [["t-1", "t-2"]] } as DagStatusDigest;
         expect(laneRows(g, d, 0)[0]).toMatchObject({
             taskId: "t-2",
-            hist: "t-1 landed",
+            hist: "t-1 merged",
             state: "pending",
             text: "queued",
         });
@@ -177,7 +218,7 @@ describe("laneRows", () => {
                 key: "t-1",
                 taskId: "t-2",
                 name: "t-2 · do t-2",
-                hist: "t-1 landed",
+                hist: "t-1 merged",
                 state: "failed",
                 text: "verify failed",
             },
@@ -205,7 +246,7 @@ describe("laneRows", () => {
                 key: "t-1",
                 taskId: "t-2",
                 name: "t-2 · do t-2",
-                hist: "t-1 landed",
+                hist: "t-1 merged",
                 state: "pending",
                 text: "merge ready · waits on t-3's Verify",
             });
@@ -236,16 +277,22 @@ describe("runSegments", () => {
         const held = { ...digest, tasks: [{ taskid: "t-4", waitreason: "ask" }] } as DagStatusDigest;
         expect(runSegments(dag, held)).toEqual(["done", "done", "working", "asking", "pending"]);
     });
+    // W1-50: the strip filled a task the count beside it left out
+    it("fills a done task only once it has merged, where the plan merges", () => {
+        const done = [task("t-1", "done", { merged: true }), task("t-2", "done")];
+        expect(runSegments({ tasks: done } as TaskGroup, undefined)).toEqual(["done", "pending"]);
+        expect(runSegments({ tasks: [task("t-1", "done")] } as TaskGroup, undefined)).toEqual(["done"]);
+    });
 });
 
 describe("taskFacts", () => {
     it("says a running task's lane, what it depends on and how long this attempt has run", () => {
         expect(taskFacts(dag, digest, "t-3", NOW)).toEqual({
             laneText: "t-1 → t-3",
-            depends: "t-1 · landed",
+            depends: "t-1 · merged",
             resultLabel: "Attempt",
             result: "1 · 4m",
-            landed: false,
+            merged: false,
         });
     });
 
@@ -258,12 +305,12 @@ describe("taskFacts", () => {
         expect(taskFacts(retried, undefined, "t-1", NOW)?.result).toBe("3 · running");
     });
 
-    it("reads a finished task's result as landed with its commit", () => {
+    it("reads a finished task's result as merged with its commit", () => {
         expect(taskFacts(dag, digest, "t-1", NOW)).toMatchObject({
             depends: "none",
             resultLabel: "Result",
-            result: "landed a1b2c3d",
-            landed: true,
+            result: "merged a1b2c3d",
+            merged: true,
         });
     });
 
@@ -318,16 +365,16 @@ describe("endedLine", () => {
         const digest = { report: { commits: [{ taskid: "t-1", commit: "a1b2c3d4e5f6" }] } } as DagStatusDigest;
         const run = { runId: "b85abade-fc46-491e-89bf-533150cb7a47", landPath: "/wt/b85abade", digest };
         expect(endedLine(task("t-1", "done", { merged: true }), run)).toBe(
-            "t-1 · do t-1 landed on wave/b85abade-fc46-491e-89bf-533150cb7a47 as a1b2c3d · session ended"
+            "t-1 · do t-1 merged into wave/b85abade-fc46-491e-89bf-533150cb7a47 as a1b2c3d · session ended"
         );
-        expect(endedLine(task("t-2", "done", { merged: true }), undefined)).toBe("t-2 · do t-2 landed · session ended");
+        expect(endedLine(task("t-2", "done", { merged: true }), undefined)).toBe("t-2 · do t-2 merged · session ended");
         expect(endedLine(task("t-3", "done"), run)).toBe("t-3 · do t-3 done · session ended");
     });
     // a run with no tree of its own lands straight into its base, which need not be main
     it("names the base a run lands straight into, and a failed task's state in words", () => {
         const run = { runId: "R", base: "release/2.6", digest: undefined };
         expect(endedLine(task("t-1", "done", { merged: true }), run)).toBe(
-            "t-1 · do t-1 landed on release/2.6 · session ended"
+            "t-1 · do t-1 merged into release/2.6 · session ended"
         );
         expect(endedLine(task("t-2", "verify-failed"), run)).toBe("t-2 · do t-2 verify failed · session ended");
     });

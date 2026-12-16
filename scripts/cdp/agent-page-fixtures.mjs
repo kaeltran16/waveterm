@@ -89,6 +89,16 @@ export const focusAgent = (h, id) =>
         return true;`
     );
 
+// A fixture session idle when it is first seen starts on the Cockpit's Idle line, where it reads idle; off it, it reads
+// your turn, or watching while its own work runs.
+export const offIdleLine = (h, ids) =>
+    agentPage(
+        h,
+        `const { undismissSession } = await mod("app/view/agents/cockpitsessionstore.ts");
+        for (const id of ${JSON.stringify(ids)}) undismissSession(id);
+        return true;`
+    );
+
 // the Settings default view for claude agents (Rendered unless set). A scenario built on the terminal pins it to
 // "terminal" in arrange and calls restoreDefaultView in teardown; the first pin keeps the user's stored value. It is
 // kept in sessionStorage, which outlives a reload between pin and restore: a value kept on window did not, and the
@@ -198,6 +208,29 @@ export async function makeTab(h, ctx, { label, blockMeta = { view: "term" }, tab
         return true;`
     );
     return { tabId, blockId };
+}
+
+// an agent:status as a hook publishes it: retained, so the live roster lists the agent, with a ts later than every
+// earlier one, or the server drops it as stale
+export async function publishStatus(h, ctx, blockId, fields) {
+    const ts = Math.max(Date.now(), (ctx.lastTs ?? 0) + 1);
+    ctx.lastTs = ts;
+    const oref = `block:${blockId}`;
+    await h.rpc("eventpublish", {
+        event: "agent:status",
+        scopes: [oref],
+        persist: 1,
+        data: { oref, agent: "claude", ts, ...fields },
+    });
+    return ts;
+}
+
+// A claude agent the live roster lists, working: a real tab whose block has no controller, so nothing runs in it and
+// the server's own list says nothing of it. The live roster takes a terminal only with a cwd.
+export async function makeLiveAgent(h, ctx, label, tabMeta = {}) {
+    const agent = await makeTab(h, ctx, { label, blockMeta: { view: "term", controller: null, "cmd:cwd": "~" }, tabMeta });
+    await publishStatus(h, ctx, agent.blockId, { state: "working", hook: "UserPromptSubmit" });
+    return agent;
 }
 
 // best-effort, so one failed close does not strand the rest

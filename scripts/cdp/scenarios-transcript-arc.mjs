@@ -29,10 +29,10 @@ const RUN_SEED = {
         planSkill: "arc:plan",
         autonomous: true,
         tasks: [
-            { id: "t-1", label: "add module", state: "done" },
-            { id: "t-2", label: "subtract module", state: "done" },
-            { id: "t-3", label: "multiply module", state: "done" },
-            { id: "t-4", label: "truncate", state: "done" },
+            { id: "t-1", label: "add module", state: "done", merged: true },
+            { id: "t-2", label: "subtract module", state: "done", merged: true },
+            { id: "t-3", label: "multiply module", state: "done", merged: true },
+            { id: "t-4", label: "truncate", state: "done", merged: true },
         ],
     },
 };
@@ -548,11 +548,11 @@ export const transcriptArc = {
         const waited = ((await h.ev(MESSAGES)) ?? [])[1];
         await h.shot("cdp-shots/transcript-arc-waited.png");
         steps.push({
-            step: "Waited 38m opened to its events: the gap's landed tasks and Final run, listed when opened",
+            step: "Waited 38m opened to its events: the gap's merged tasks and Final run, listed when opened",
             ok:
                 finals[0].waited == null &&
                 finals[1].waited != null &&
-                hasAll(finals[1].waited, ["Waited 38m", "2 tasks landed", "Final ran"]) &&
+                hasAll(finals[1].waited, ["Waited 38m", "2 tasks merged", "Final ran"]) &&
                 waitedClicked === true &&
                 waited?.waitedEvents === 3,
             detail: JSON.stringify({ before: finals[1]?.waited, after: waited }),
@@ -578,8 +578,8 @@ export const transcriptArc = {
         const finished = (await show(h, "runFinished"))[0];
         await h.shot("cdp-shots/transcript-arc-run-finished.png");
         steps.push({
-            step: "Run finished with Final passed: all tasks landed and the Final verdict card under it",
-            ok: finished?.kind === "wake" && hasAll(finished.text, ["Run finished", "all 4 tasks landed", "Final passed"]),
+            step: "Run finished with Final passed: all tasks merged and the Final verdict card under it",
+            ok: finished?.kind === "wake" && hasAll(finished.text, ["Run finished", "all 4 tasks merged", "Final passed"]),
             detail: JSON.stringify(finished),
         });
 

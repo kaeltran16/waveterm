@@ -33,27 +33,13 @@ const evidence = (over: Partial<RunEvidence>): RunEvidence =>
         ...over,
     }) as unknown as RunEvidence;
 
-describe("runRow", () => {
-    it("prefers the run's own evidence summary over its goal", () => {
-        const r = run({ evidence: evidence({ summary: "Moved the scope into an atom." }) });
-        expect(runRow(r, "the goal", NOW, harnesses).headline).toBe("Moved the scope into an atom.");
-    });
-
-    // a worker's report opens with a heading and code ticks; the row shows its first line of prose, plain
-    it("headlines the summary's first prose line, markdown stripped", () => {
-        const summary = "# SIEM-1739 run F…\n\n## Done\nCommit `cf6e2462dc` landed the fix.";
-        const r = run({ evidence: evidence({ summary }) });
-        expect(runRow(r, "the goal", NOW, harnesses).headline).toBe("Commit cf6e2462dc landed the fix.");
-    });
-
-    it("falls back to the goal rule when the summary has no prose line", () => {
-        const summary = "# Report\n\n## Done\n```\nnpm test\n```\n";
-        expect(reportHeadline(summary)).toBeNull();
-        expect(runRow(run({ evidence: evidence({ summary }) }), "the goal", NOW, harnesses).headline).toBeNull();
-        expect(
-            runRow(run({ goal: "a different goal", evidence: evidence({ summary }) }), "the goal", NOW, harnesses)
-                .headline
-        ).toBe("a different goal");
+describe("reportHeadline", () => {
+    // a worker's report opens with a heading and code ticks; this is its first line of prose, plain
+    it("is the first prose line, markdown stripped, and null with none", () => {
+        expect(reportHeadline("# SIEM-1739 run F…\n\n## Done\nCommit `cf6e2462dc` landed the fix.")).toBe(
+            "Commit cf6e2462dc landed the fix."
+        );
+        expect(reportHeadline("# Report\n\n## Done\n```\nnpm test\n```\n")).toBeNull();
     });
 
     it("strips list, quote and emphasis markers and bounds the line to its first sentence", () => {
@@ -64,21 +50,11 @@ describe("runRow", () => {
         expect(reportHeadline("1. Numbered item")).toBe("Numbered item");
         expect(reportHeadline("kept snake_case_name")).toBe("kept snake_case_name");
     });
+});
 
-    it("drops the goal when it is the record's objective repeated", () => {
-        expect(runRow(run({}), "the goal", NOW, harnesses).headline).toBeNull();
-    });
-
-    it("ignores incidental whitespace and case when comparing goal to objective", () => {
-        expect(runRow(run({ goal: "  The   Goal " }), "the goal", NOW, harnesses).headline).toBeNull();
-    });
-
-    it("keeps the goal when it genuinely differs from the objective", () => {
-        expect(runRow(run({ goal: "a different goal" }), "the goal", NOW, harnesses).headline).toBe("a different goal");
-    });
-
+describe("runRow", () => {
     it("shortens the id to eight characters", () => {
-        expect(runRow(run({}), "the goal", NOW, harnesses).shortId).toBe("a7c7c6cd");
+        expect(runRow(run({}), NOW, harnesses).shortId).toBe("a7c7c6cd");
     });
 
     it("reports age, duration and the change stat for a sealed run", () => {
@@ -91,7 +67,12 @@ describe("runRow", () => {
                 files: [{ path: "a", stat: "M", add: 1, del: 1 }] as unknown as RunEvidence["files"],
             }),
         });
-        expect(runRow(r, "o", NOW, harnesses).meta).toEqual(["Claude · legacy", "2h ago", "4m 12s", "+212/−48 across 1 file"]);
+        expect(runRow(r, NOW, harnesses).meta).toEqual([
+            "Claude · legacy",
+            "2h ago",
+            "4m 12s",
+            "+212/−48 across 1 file",
+        ]);
     });
 
     it("pluralizes the file count", () => {
@@ -103,11 +84,11 @@ describe("runRow", () => {
                 files: [{ path: "a" }, { path: "b" }] as unknown as RunEvidence["files"],
             }),
         });
-        expect(runRow(r, "o", NOW, harnesses).meta).toContain("+1/−0 across 2 files");
+        expect(runRow(r, NOW, harnesses).meta).toContain("+1/−0 across 2 files");
     });
 
     it("omits every part it has no source for rather than defaulting it", () => {
-        expect(runRow(run({ status: "running", evidence: undefined }), "o", NOW, harnesses).meta).toEqual([
+        expect(runRow(run({ status: "running", evidence: undefined }), NOW, harnesses).meta).toEqual([
             "Claude · legacy",
             "2h ago",
         ]);
@@ -115,13 +96,13 @@ describe("runRow", () => {
 
     it("omits the change stat when a sealed run touched no files", () => {
         const r = run({ evidence: evidence({ summary: "s", durationms: 1000 }) });
-        expect(runRow(r, "o", NOW, harnesses).meta).toEqual(["Claude · legacy", "2h ago", "1s"]);
+        expect(runRow(r, NOW, harnesses).meta).toEqual(["Claude · legacy", "2h ago", "1s"]);
     });
 
     it("labels an explicit runtime and an unknown runtime from the catalog", () => {
         const explicit = run({ runtime: "pi" });
-        expect(runRow(explicit, "o", NOW, harnesses).meta[0]).toBe("Pi");
+        expect(runRow(explicit, NOW, harnesses).meta[0]).toBe("Pi");
         const unknown = run({ runtime: "mystery" });
-        expect(runRow(unknown, "o", NOW, harnesses).meta[0]).toBe("Unknown: mystery");
+        expect(runRow(unknown, NOW, harnesses).meta[0]).toBe("Unknown: mystery");
     });
 });

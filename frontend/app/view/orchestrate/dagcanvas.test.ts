@@ -39,6 +39,9 @@ describe("kindOf / wordOf / glyphKind", () => {
         expect(wordOf(t)).toBe("done");
         expect(glyphKind(t)).toBe("done");
     });
+    it("reads a done task as merged once its work is in the run's branch", () => {
+        expect(wordOf(task("t-1", "done", { merged: true }))).toBe("merged");
+    });
     it("names the compound states in words", () => {
         expect(wordOf(task("t", "blocked-merge"))).toBe("merge blocked");
         expect(wordOf(task("t", "verify-failed"))).toBe("verify failed");
@@ -64,12 +67,12 @@ describe("factOf", () => {
         const t = task("t-1", "running");
         expect(factOf(t, ctx([t]))).toBe("starting");
     });
-    it("tells merged, merge-ready and awaiting-merge apart", () => {
+    it("tells merge-ready and awaiting-merge apart, and adds nothing to the word merged", () => {
         const a = task("a", "done", { merged: true });
         const b = task("b", "done");
         const c = task("c", "done");
         const c2 = ctx([a, b, c], { mergeReady: new Set(["b"]) });
-        expect([factOf(a, c2), factOf(b, c2), factOf(c, c2)]).toEqual(["merged", "merge ready", "awaiting merge"]);
+        expect([factOf(a, c2), factOf(b, c2), factOf(c, c2)]).toEqual(["", "merge ready", "awaiting merge"]);
     });
     it("names what a waiting task waits on, counting a skipped dependency as finished", () => {
         const deps = ["t-1", "t-2", "t-3"].map((id) => task(id, "running"));
@@ -242,6 +245,11 @@ describe("chipGroups / pickNext", () => {
         expect(chipGroups(failed, true)[0].label).toBe("failed");
         expect(chipGroups([task("b", "running")], true)[0].label).toBe("working");
     });
+    it("labels the finished group merged once every task in it is", () => {
+        const merged = task("a", "done", { merged: true });
+        expect(chipGroups([merged], false)[0].label).toBe("merged");
+        expect(chipGroups([merged, task("b", "done")], false)[0].label).toBe("done");
+    });
     it("cycles through a group", () => {
         expect(pickNext(tasks, ["attention"], null)).toBe("a");
         expect(pickNext(tasks, ["attention"], "a")).toBe("c");
@@ -251,11 +259,12 @@ describe("chipGroups / pickNext", () => {
 });
 
 describe("progressText", () => {
-    it("counts done only, and names the skipped", () => {
-        const skipped = Array.from({ length: 7 }, (_, i) => task(`t-${i}`, "skipped"));
-        expect(progressText(skipped)).toBe("0/7 done · 7 skipped");
-        const mixed = [task("a", "done"), task("b", "done"), task("c", "done"), task("d", "pending")];
-        expect(progressText(mixed)).toBe("3/4 done");
+    const group = (tasks: TaskNode[]) => ({ tasks, mergerequired: true }) as TaskGroup;
+    it("counts merged tasks, with the skipped settled and named", () => {
+        const merged = { merged: true };
+        const mixed = [task("a", "done", merged), task("b", "done"), task("c", "skipped"), task("d", "pending")];
+        expect(progressText(group(mixed))).toBe("2/4 tasks · 1 skipped");
+        expect(progressText(group([task("a", "done", merged), task("b", "done")]))).toBe("1/2 tasks");
     });
 });
 

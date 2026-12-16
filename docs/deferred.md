@@ -14,6 +14,19 @@ where it would plug in, and how to pick it back up. Append new entries at the to
 > with no trigger moved to "Declined 2026-10-16" below, and history paragraphs were cut to their recovery
 > lines. The full pre-prune text of every entry: `git show db067efe:docs/deferred.md`.
 
+## Needs-you list and status words: what the run left (2026-12-16)
+
+From `docs/superpowers/specs/2026-12-16-needs-you-list-and-status-words-design.md`:
+
+- **"Live means Hub's rule everywhere" (W4-5) covers counts only.** Hub's link, the conductor footer and the initiative
+  overview's "N runs working" count with `runLive` (seven quiet days drop a run unless it needs you). The lists that
+  pick which runs to draw still take every unfinished run (`isLiveRun`, which is `runUnfinished`): the initiative
+  overview's chunk lines and asks, the workspace overview, the conductor tile's pause line and Hub's feed. A
+  week-quiet run therefore still has its line there. Moving them needs a `now` and the needs-you set in each, and a
+  decision on whether a quiet run's chunk line should vanish. **Revive when** a quiet run's line is reported as noise.
+- **Hub's Runs lists an agent only while it works or asks** (`briefingmodel.ts`, direct agents), so an agent on your
+  turn has a tile and a tree row but no Hub row. The spec names no Hub row for it; left as built.
+
 ## Jarvis volunteer voice: retired (2026-12-14)
 
 The creature no longer speaks unprompted. Removed: the `pkg/jarvisvolunteer` package (gate, judge, ledger and

@@ -27,6 +27,7 @@ import {
 } from "./commentsend";
 import { activeCommentSourceAtom, batchSummary, commentStoreAtom, discardBatch, sentNoteAtom } from "./diffcomments";
 import { projectListAtom } from "./projectsstore";
+import { useStanding } from "./sessionfacts";
 import { AgentStateMark } from "./statusdot";
 
 const NO_RUN: Atom<Run | undefined> = atom(undefined as Run | undefined);
@@ -86,6 +87,7 @@ export function CommentSendBar({ model }: { model: AgentsViewModel }) {
     const batch = key != null ? store[key] : undefined;
     const stored = batch?.source;
     const agent = stored?.kind === "agent" ? agents.find((a) => a.id === stored.agentId) : undefined;
+    const standing = useStanding(model, agent?.id);
     const runId = stored?.kind === "run" ? stored.runId : (agent?.runId ?? stored?.runId);
     const run = useAtomValue(runId ? WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", runId)) : NO_RUN);
 
@@ -181,7 +183,11 @@ export function CommentSendBar({ model }: { model: AgentsViewModel }) {
                                 {recipient.kind === "live" ? (
                                     <>
                                         {agent != null ? (
-                                            <AgentStateMark agent={agent} className="!h-[7px] !w-[7px]" />
+                                            <AgentStateMark
+                                                agent={agent}
+                                                standing={standing}
+                                                className="!h-[7px] !w-[7px]"
+                                            />
                                         ) : null}
                                         {recipient.name}
                                     </>

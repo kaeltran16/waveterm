@@ -35,11 +35,12 @@ const run = (over: Partial<Run> = {}): Run =>
         ...over,
     }) as Run;
 
-const task = (id: string, label: string): TaskNode => ({ id, label, state: "done" }) as TaskNode;
+const task = (id: string, label: string): TaskNode => ({ id, label, state: "done", merged: true }) as TaskNode;
 
 const group = (n: number, over: Partial<TaskGroup> = {}): TaskGroup =>
     ({
         title: "Slim it",
+        status: "done",
         tasks: Array.from({ length: n }, (_, i) => task(`t-${i + 1}`, `Task ${i + 1}`)),
         planreview: { state: "passed", round: 2 },
         final: { state: "passed", round: 1 },
@@ -119,7 +120,9 @@ describe("runShowModel", () => {
             { run: run({ status: "executing", completedts: undefined }), group: group(3), digest: digest(1, 3) },
             now
         );
-        expect(m.pill.text).toBe("executing");
+        expect(m.pill).toEqual({ text: "lead wrapping up", tone: "working" });
+        // the group says how many merged, whatever an older digest counted
+        expect(m.tiles.find((t) => t.label === "Tasks")?.value).toBe("3 of 3");
         expect(m.pill.sha).toBeUndefined();
         expect(m.moreTasks).toBe(0);
         expect(m.tasks).toHaveLength(3);
@@ -136,7 +139,7 @@ describe("runShowModel", () => {
             },
             now
         );
-        expect(m.pill.tone).toBe("warn");
+        expect(m.pill).toMatchObject({ text: "land held", tone: "warn" });
         expect(m.tiles.find((t) => t.label === "Final")?.tone).toBe("bad");
     });
 
@@ -268,6 +271,16 @@ describe("runStartedModel", () => {
         expect(m.status).toMatchObject({ text: "planning" });
         expect(m.chunks).toEqual(["2", "3"]);
         expect(m.initiative).toBe("Rendered view");
+    });
+
+    it("reads the run by its word, with its dag once that has loaded", () => {
+        const at = (over: Partial<Run>, dag?: TaskGroup) =>
+            runStartedModel({ call: call(["runs", "start"], ["x"]), run: run(over), dag }).status;
+        const going = { status: "executing", dagoref: "d" };
+        expect(at({ status: "executing" })).toEqual({ text: "planning", tone: "working" });
+        expect(at(going)).toEqual({ text: "running", tone: "working" });
+        expect(at(going, group(2))).toEqual({ text: "lead wrapping up", tone: "working" });
+        expect(at({ status: "cancelled" })).toEqual({ text: "cancelled", tone: "muted" });
     });
 
     it("has no chunk line for an unlinked run", () => {

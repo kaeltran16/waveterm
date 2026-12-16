@@ -34,7 +34,6 @@ import {
     pagedRuns,
     runCardId,
     sessionLine,
-    sessionTitle,
     type HistoryChild,
     type HistoryEntry,
     type HistoryRunItem,
@@ -46,21 +45,28 @@ import {
     overlayLive,
     sessionsArchiveAtom,
     sessionsErrorAtom,
+    sessionTitle,
     type LiveSession,
 } from "./sessionsarchivestore";
 import { sessionKey } from "./sessionsruns";
 import { usePaging } from "./sessionssurface";
+import type { WordTone } from "./statuswords";
 
 const MINUTE_MS = 60_000;
 const WINDOW_LABEL = `last ${HISTORY_WINDOW_DAYS} days`;
 // a dag changes a run row's line, never which entries there are or their order, so paging counts entries without them
 const NO_DAGS: Record<string, TaskGroup | undefined> = {};
 
-const DIAMOND: Record<HistoryRunItem["tone"], string> = {
-    ok: "bg-success",
-    warn: "bg-warning",
+const DIAMOND: Record<WordTone, string> = {
+    working: "bg-working",
+    warning: "bg-warning",
+    error: "bg-error",
+    success: "bg-success",
     muted: "bg-muted",
 };
+
+// a run that needs a look colors its word; the rest leave the color to the diamond
+const WORD_TEXT: Partial<Record<WordTone, string>> = { warning: "text-warning", error: "text-error" };
 
 type RunsRead = { runs: Run[] | null; error: string | null };
 
@@ -567,8 +573,12 @@ function RunRow({
                 <span className="truncate text-[12.5px] text-secondary">{run.title}</span>
                 <span className={MONO_META}>
                     <span className="text-accent-soft">run</span>
-                    {run.line ? ` · ${run.line}` : null}
-                    <span className="text-warning">{run.warn}</span>
+                    {" · "}
+                    <span data-history-run-word className={run.warn ? undefined : WORD_TEXT[run.tone]}>
+                        {run.word}
+                    </span>
+                    {run.count ? ` · ${run.count}` : null}
+                    {run.warn ? <span className="text-error">{` · ${run.warn}`}</span> : null}
                 </span>
             </span>
             <span className={MONO_FAINT}>{formatAgeShort(now - run.ts)}</span>

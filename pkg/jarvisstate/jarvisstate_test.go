@@ -41,6 +41,47 @@ func TestActiveWorkSkipsTerminalRuns(t *testing.T) {
 	}
 }
 
+func TestActiveWorkDoneRunStaysUntilItsLandSettles(t *testing.T) {
+	cases := []struct {
+		name string
+		land *waveobj.RunLand
+		kept bool
+	}{
+		{"no land", nil, false},
+		{"pending", &waveobj.RunLand{State: "pending"}, true},
+		{"held", &waveobj.RunLand{State: "held", Reason: "dirty"}, true},
+		{"held and dismissed", &waveobj.RunLand{State: "held", Dismissed: true}, false},
+		{"landed", &waveobj.RunLand{State: "landed"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := trun("r1", "done", 100, 200, ev("x"))
+			r.Land = tc.land
+			items := ActiveWork([]*waveobj.Run{r}, nil, nil, nil)
+			if got := len(items) == 1 && items[0].Kind == "run" && items[0].NavTarget == "run:r1"; got != tc.kept {
+				t.Fatalf("items=%+v, kept=%v want %v", items, got, tc.kept)
+			}
+		})
+	}
+}
+
+func TestActiveWorkCancelledRunWithALandIsStillGone(t *testing.T) {
+	r := trun("r1", "cancelled", 100, 200, nil)
+	r.Land = &waveobj.RunLand{State: "pending"}
+	if items := ActiveWork([]*waveobj.Run{r}, nil, nil, nil); len(items) != 0 {
+		t.Fatalf("items=%+v want none", items)
+	}
+}
+
+func TestActiveWorkNamesARunByItsTitleElseItsGoal(t *testing.T) {
+	titled := trun("r1", "executing", 100, 0, nil)
+	titled.Title = "Needs-you list"
+	items := ActiveWork([]*waveobj.Run{titled, trun("r2", "executing", 100, 0, nil)}, nil, nil, nil)
+	if len(items) != 2 || items[0].Title != "Needs-you list" || items[1].Title != "goal-r2" {
+		t.Fatalf("items=%+v want the title, then the goal", items)
+	}
+}
+
 func TestActiveWorkRunCarriesStateTimeAndChannel(t *testing.T) {
 	stamped := trun("r1", "blocked", 100, 0, nil)
 	stamped.StatusTs, stamped.ChannelOID = 250, "ch-1"

@@ -140,7 +140,7 @@ export const pendingDeleteKeysAtom = atom<Set<string>>(new Set<string>()) as Pri
 export const briefToastAtom = atom<BriefToast | null>(null) as PrimitiveAtom<BriefToast | null>;
 
 // Waiting chunks Unblock or Done has acted on, each with when: the Brief hides them until a snapshot that
-// started after the act has read the write (withoutSettledChunks).
+// started after the act has read the write (withoutSettledChunks on the cards, withoutSettledRows on the list).
 export const settledChunksAtom = atom<Map<string, number>>(new Map<string, number>()) as PrimitiveAtom<
     Map<string, number>
 >;

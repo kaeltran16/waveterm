@@ -9,12 +9,13 @@ import { cardVariants, computeEntrances, initialEntranceState } from "@/app/elem
 import * as WOS from "@/app/store/wos";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { formatAgeShort } from "@/app/view/agents/agentsviewmodel";
-import type { RunWait } from "@/app/view/agents/cockpitsessionmodel";
-import { runIndexAtom, runWaitAtom } from "@/app/view/agents/cockpitsessionstore";
+import { isLiveRun, type RunRead } from "@/app/view/agents/cockpitsessionmodel";
+import { readRun, runIndexAtom, standingsAtomFor } from "@/app/view/agents/cockpitsessionstore";
 import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import type { RunInfo } from "@/app/view/agents/runlineage";
-import { runDigestsAtom, useRunDigests } from "@/app/view/agents/runlineagestore";
+import { useRunDigests } from "@/app/view/agents/runlineagestore";
 import { datedChars, eventTime } from "@/app/view/agents/sessionstime";
+import type { WordTone } from "@/app/view/agents/statuswords";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight, Bot, MessagesSquare, Pause, Play, Square, Workflow } from "lucide-react";
@@ -50,11 +51,8 @@ const STATE_TONE: Record<string, CardTone> = {
     resumed: "live",
     continued: "live",
     answered: "live",
-    landed: "ok",
-    held: "held",
     orphaned: "held",
     exited: "failed",
-    failed: "failed",
 };
 const STATE_INK: Record<CardTone, string> = {
     live: "text-accent-soft",
@@ -78,6 +76,14 @@ const CARD_FILL: Record<CardTone, string> = {
     quiet: "border-edge-mid bg-surface-raised",
 };
 
+// a run's card takes its word's tone
+const WORD_TONE: Record<WordTone, CardTone> = {
+    working: "live",
+    success: "ok",
+    warning: "held",
+    error: "failed",
+    muted: "quiet",
+};
 const toneOf = (state: string): CardTone => STATE_TONE[state] ?? "quiet";
 const shortId = (id: string) => id.slice(0, SHORT_ID);
 const ageOf = (since: number, now: number) => formatAgeShort(Math.max(0, now - since));
@@ -89,17 +95,17 @@ export type TimelineActions = {
 };
 
 // every run the app has loaded, not just those a chunk names: a conductor's run never attached to a chunk still has
-// its cards. Waits are read for the initiative's runs only, so the rest add no dependency
+// its cards. Only the initiative's unfinished runs are read further: the rest draw from their record alone
 function runsAtomFor(effortOid: string) {
     return atom((get) => {
         const runs = get(runIndexAtom).runs;
-        const runWaits: Record<string, RunWait | null> = {};
+        const reads: Record<string, RunRead> = {};
         for (const r of runs) {
-            if (ofInitiative(r, effortOid)) {
-                runWaits[r.id] = get(runWaitAtom(r.id));
+            if (ofInitiative(r, effortOid) && isLiveRun(r)) {
+                reads[r.id] = readRun(get, r);
             }
         }
-        return { runs, runWaits };
+        return { runs, reads };
     });
 }
 
@@ -118,15 +124,15 @@ function unnamedDigestReadsAtom(model: AgentsViewModel, effort: Effort) {
 }
 
 export function useHubTimeline(model: AgentsViewModel, effort: Effort): HubTimeline {
-    const { runs, runWaits } = useAtomValue(useMemo(() => runsAtomFor(effort.oid), [effort.oid]));
+    const { runs, reads } = useAtomValue(useMemo(() => runsAtomFor(effort.oid), [effort.oid]));
     useRunDigests(useAtomValue(useMemo(() => unnamedDigestReadsAtom(model, effort), [model, effort])));
-    const digests = useAtomValue(runDigestsAtom);
+    const standings = useAtomValue(standingsAtomFor(model));
     const workers = useAtomValue(model.agentsAtom);
     const seenTs = useAtomValue(briefingCursorAtom);
     const now = useAtomValue(model.structuralNowAtom);
     return useMemo(
-        () => hubTimeline({ effort, runs, workers, seenTs, now, runWaits, digests }),
-        [effort, runs, workers, seenTs, now, runWaits, digests]
+        () => hubTimeline({ effort, runs, workers, seenTs, now, standings, reads }),
+        [effort, runs, workers, seenTs, now, standings, reads]
     );
 }
 
@@ -316,6 +322,8 @@ type CardFace = {
     title: string;
     state: string;
     reason: string | null;
+    // set where the state's own word does not decide it
+    tone?: CardTone;
     // an ask's answer, drawn under the worker's question
     answer?: string;
     icon: ReactNode;
@@ -330,6 +338,7 @@ function cardOf(e: Entry, actions: TimelineActions, resumeHint: boolean): CardFa
                 id: shortId(e.runId),
                 title: e.title,
                 state: e.state,
+                tone: WORD_TONE[e.tone],
                 reason: e.reason,
                 icon: <Workflow size={10} aria-hidden />,
                 foot: (
@@ -412,7 +421,7 @@ function cardOf(e: Entry, actions: TimelineActions, resumeHint: boolean): CardFa
 }
 
 function CardEntry({ e, time, face }: { e: Entry; time: string; face: CardFace }) {
-    const tone = toneOf(face.state);
+    const tone = face.tone ?? toneOf(face.state);
     return (
         <Row
             time={time}

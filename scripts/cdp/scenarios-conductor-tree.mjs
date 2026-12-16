@@ -7,7 +7,7 @@
 //
 // Steps: main, main-acting, main-menu, main-close, main-close-pauses, main-close-changed,
 // main-close-unknown, main-landed, main-fold, main-focus-seeds, main-open-beside,
-// pane-no-run-tabs, pane-file-joins, main-open, states, waits, cases-asking, cases-long, cases-leadless, gone.
+// pane-no-run-tabs, pane-file-joins, main-open, states, skipped, waits, cases-asking, cases-long, cases-leadless, gone.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -36,7 +36,7 @@ const LONG = {
 function fixture(now) {
     const f = COCKPIT_FIXTURES.conductors(now);
     const effortOf = (id) => f.efforts.find((e) => e.autonomy.conductor === `tab:${id}`);
-    // a conductor's tab is named by the conductor (pkg/conductor), and cond-work starts standing by
+    // a conductor's tab is named by the conductor (pkg/conductor), and cond-work starts at its prompt
     const agents = f.agents.map((a) =>
         effortOf(a.id)
             ? { ...a, name: `Conductor: ${effortOf(a.id).title}`, ...(a.id === COND ? { state: "idle" } : {}) }
@@ -249,7 +249,7 @@ export const CONDUCTOR_TREE_SCENARIOS = [
             const startedAt = at((r) => r.id === STARTED);
             const landedAt = at((r) => r.kind === "landed");
             rec(
-                "main: cond-work standing by with its live run reads an accent, still compass, `Conductor: <title>`, chip `4 runs` open and `{done}/{total} chunks` whose tooltip names the active chunk; under it the live run (depth 1), its two workers (depth 2), the started agent (depth 1), `3 runs landed` (depth 1), in that order; the user's run and agent at depth 0",
+                "main: cond-work at its prompt with its live run and started agent at work reads an accent, still compass, `Conductor: <title>`, chip `4 runs` open and `{done}/{total} chunks` whose tooltip names the active chunk; under it the live run (depth 1), its two workers (depth 2), the started agent (depth 1), `3 runs landed` (depth 1), in that order; the user's run and agent at depth 0",
                 main.cond?.compass &&
                     main.cond.mark === "accent" &&
                     main.cond.pulse === false &&
@@ -383,8 +383,11 @@ export const CONDUCTOR_TREE_SCENARIOS = [
 
             // main-fold
             await clickRow(h, CHIP);
-            const foldOk = await waitFor(h, `(rows, cond) => cond?.chip?.aria === "Show runs"`);
-            await agentPage(h, `await nap(500); return true;`);
+            // the rows fade out before they leave the DOM, longer on a busy machine
+            const foldOk = await waitFor(
+                h,
+                `(rows, cond) => cond?.chip?.aria === "Show runs" && !rows.some((r) => r.id === ${JSON.stringify(LIVE_LEAD)} || r.id === ${JSON.stringify(STARTED)} || r.text === "3 runs landed")`
+            );
             const folded = { cond: await condRow(h), under: under(await rows(h), COND) };
             await h.shot(SHOT(4, "main-fold"));
             await clickRow(h, CHIP);
@@ -484,7 +487,8 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 await nap(300);
                 document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"]')?.click();
                 await until(() => globalStore.get(W.workspaceAtom(cond)).tabs[0]?.kind === "conductor", ${WAIT_MS});
-                await nap(400);
+                // the closed tabs slide out before they leave the DOM, longer on a busy machine
+                await until(() => ${PANE_TABS}.length === 2, ${WAIT_MS});
                 const before = ${PANE_TABS};
                 const shown = globalStore.get(W.workspaceAtom(cond)).active;
                 W.pushWorkspaceTab(cond, run);
@@ -605,11 +609,12 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 JSON.stringify(lean)
             );
 
-            // states: each autonomy state's mark, word, line and tint, cond-work standing by with its live run
+            // states: each autonomy state's mark, word, line and tint, cond-work at its prompt with its live run: a kickoff
+            // there is your turn, so its mark is amber and still
             const withState = (autonomy, over = {}) =>
                 f.efforts.map((x) => (x === e ? { ...x, ...over, autonomy: { ...x.autonomy, ...autonomy } } : x));
             const states = [
-                ["kickoff", {}, {}, { mark: "accent", word: null, line: "kickoff", lineTone: "muted" }],
+                ["kickoff", {}, {}, { mark: "warning", word: null, line: "kickoff", lineTone: "muted" }],
                 ["auto", {}, {}, { mark: "accent", word: null, line: chunks, lineTone: "muted" }],
                 [
                     "checkin",
@@ -658,9 +663,25 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 JSON.stringify(seen)
             );
 
-            // waits: cond-work's start was refused for CPU. At rest its line says so; at work it reads its chunks
+            // skipped: a skipped chunk is out of the count, so a plan finished by skipping reads whole
+            const chunkStates = ["done", "done", "done", "skipped"].map((status, i) => ({ id: `c-${i}`, label: `chunk ${i}`, status }));
+            await setEfforts(h, withState({ state: "auto" }, { chunks: chunkStates, done: 3, total: 4 }));
+            await waitFor(h, `(_rows, cond) => cond?.line?.text === "3/3 chunks"`);
+            const skipped = await condRow(h);
+            await h.shot(SHOT(6, "skipped"));
+            await setEfforts(h, f.efforts);
+            rec(
+                "skipped: with three chunks done and one skipped the line reads 3/3 chunks",
+                skipped?.line?.text === "3/3 chunks",
+                JSON.stringify(skipped)
+            );
+
+            // waits: cond-work's start was refused for CPU. With nothing of it at work its line says so; with its started
+            // agent or itself at work it reads its chunks
             const gatewait = { resource: "cpu", project: "c:\\\\arc", role: "worker", ts: Date.now() - 4 * 60_000 };
             await setEfforts(h, withState({ state: "auto", gatewait }));
+            const helped = await waitFor(h, `(_rows, cond) => cond?.line?.text === ${JSON.stringify(chunks)}`);
+            await roster(h, f, { [STARTED]: { state: "idle" } });
             const waitsOk = await waitFor(h, `(_rows, cond) => cond?.line?.text === "waiting for CPU"`);
             await agentPage(h, `await nap(300); return true;`);
             const waits = await condRow(h);
@@ -671,9 +692,10 @@ export const CONDUCTOR_TREE_SCENARIOS = [
             await roster(h, f);
             await setEfforts(h, f.efforts);
             rec(
-                "waits: with a start refused for CPU, cond-work standing by reads `waiting for CPU` with its chunk count in the tooltip, and its chunks again while it works",
-                waitsOk && waits?.line?.tone === "muted" && waits.line.title?.startsWith(chunks) && waits.word === null && waitsActing,
-                JSON.stringify({ waits, atWork })
+                "waits: with a start refused for CPU, cond-work reads its chunks while its started agent works, `waiting for CPU` with its chunk count in the tooltip once nothing does, and its chunks again while it works",
+                helped &&
+                    waitsOk && waits?.line?.tone === "muted" && waits.line.title?.startsWith(chunks) && waits.word === null && waitsActing,
+                JSON.stringify({ helped, waits, atWork })
             );
 
             // cases-asking: folded with a worker under it asking

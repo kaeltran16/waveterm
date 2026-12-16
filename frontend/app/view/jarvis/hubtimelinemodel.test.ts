@@ -66,8 +66,8 @@ const input = (over: Partial<TimelineInput>): TimelineInput => ({
     workers: [],
     seenTs: null,
     now: NOW,
-    runWaits: {},
-    digests: {},
+    standings: {},
+    reads: {},
     ...over,
 });
 
@@ -158,6 +158,7 @@ describe("hubTimeline: runs", () => {
         const wait: RunWait = {
             runId: "r1",
             key: "k",
+            item: { kind: "ask", key: "k" } as AttentionItem,
             short: "Plan review",
             label: "Plan review waits",
             owner: "you",
@@ -166,7 +167,7 @@ describe("hubTimeline: runs", () => {
             conductorName: null,
             since: at(3),
         };
-        const t = hubTimeline(input({ effort: e, runs: [r], runWaits: { r1: wait } }));
+        const t = hubTimeline(input({ effort: e, runs: [r], reads: { r1: { wait } } }));
         expect(t.pinned).toEqual([
             {
                 kind: "run",
@@ -178,19 +179,32 @@ describe("hubTimeline: runs", () => {
             },
         ]);
         expect(feed(input({ effort: e, runs: [r] }))).toEqual([
-            { kind: "run", ts: at(60), runId: "r1", title: "Fix the race", state: "started", reason: null, chunk: 2 },
+            {
+                kind: "run",
+                ts: at(60),
+                runId: "r1",
+                title: "Fix the race",
+                state: "started",
+                tone: "working",
+                reason: null,
+                chunk: 2,
+            },
         ]);
     });
 
-    it("words a pinned run from its digest, one no chunk names included, and as before without one", () => {
+    it("words a pinned run from its plan, one no chunk names included, and from its own record without one", () => {
         const named = effort([chunk("a", "active", { workrefs: [{ kind: "run", oref: "run:r1", ts: at(60) }] })]);
         const runs = [run("r1"), run("loose"), run("unloaded")];
-        const held = { final: { state: "verifying", round: 1, held: "cpu" } } as DagStatusDigest;
-        const counting = { counts: { done: 1, total: 3 } } as DagStatusDigest;
-        const t = hubTimeline(input({ effort: named, runs, digests: { r1: counting, loose: held } }));
+        const held = { status: "finalizing", tasks: [], final: { state: "verifying", round: 1, held: "cpu" } };
+        const building = { status: "running", tasks: [{ state: "done" }, { state: "running" }, { state: "pending" }] };
+        const reads = {
+            r1: { wait: null, dag: building as TaskGroup },
+            loose: { wait: null, dag: held as unknown as TaskGroup },
+        };
+        const t = hubTimeline(input({ effort: named, runs, reads }));
         expect(t.pinned.map((p) => [p.id, p.chunk, p.state])).toEqual([
-            ["r1", 1, "Task 2 of 3"],
-            ["loose", null, "Final · waiting for CPU"],
+            ["r1", 1, "Running · 1/3 tasks"],
+            ["loose", null, "Waiting for CPU"],
             ["unloaded", null, "Running"],
         ]);
     });
@@ -208,25 +222,41 @@ describe("hubTimeline: runs", () => {
     });
 
     it.each([
-        ["landed", { status: "done", land: { state: "landed" } }, "landed", null],
-        ["held", { status: "done", land: { state: "held", reason: "main moved" } }, "held", "main moved"],
-        ["failed", { status: "failed", report: "# Verify failed on pkg/x\n\nmore" }, "failed", "more"],
+        ["landed", { status: "done", land: { state: "landed" } }, "landed", "success", null],
+        [
+            "held",
+            { status: "done", land: { state: "held", reason: "main moved" } },
+            "land held",
+            "warning",
+            "main moved",
+        ],
+        ["failed", { status: "failed", report: "# Verify failed on pkg/x\n\nmore" }, "failed", "error", "more"],
         [
             "labelled",
             { status: "done", report: "Tasks:\n- t-1: per-host counters\n- t-2: stats page" },
-            "landed",
+            "done",
+            "success",
             "t-1: per-host counters",
         ],
-        ["label-only", { status: "done", report: "Tasks:" }, "landed", null],
-        ["cancelled", { status: "cancelled" }, "cancelled", null],
-        ["done without landing", { status: "done", land: { state: "skipped" } }, "done", null],
-    ])("ends a %s run with its state and reason, unpinned", (_, over, state, reason) => {
+        ["label-only", { status: "done", report: "Tasks:" }, "done", "success", null],
+        ["cancelled", { status: "cancelled" }, "cancelled", "muted", null],
+        ["done without landing", { status: "done", land: { state: "skipped" } }, "done", "success", null],
+    ])("ends a %s run with its word and reason, unpinned", (_, over, state, tone, reason) => {
         const r = run("r1", { ...(over as Partial<Run>), completedts: at(10) });
         const t = hubTimeline(input({ effort: e, runs: [r] }));
         expect(t.pinned).toEqual([]);
         expect(feed(input({ effort: e, runs: [r] }))).toEqual([
-            { kind: "run", ts: at(10), runId: "r1", title: "goal of r1", state, reason, chunk: null },
-            { kind: "run", ts: at(60), runId: "r1", title: "goal of r1", state: "started", reason: null, chunk: null },
+            { kind: "run", ts: at(10), runId: "r1", title: "goal of r1", state, tone, reason, chunk: null },
+            {
+                kind: "run",
+                ts: at(60),
+                runId: "r1",
+                title: "goal of r1",
+                state: "started",
+                tone: "working",
+                reason: null,
+                chunk: null,
+            },
         ]);
     });
 
@@ -266,8 +296,10 @@ describe("hubTimeline: workers", () => {
             agent("x", { parentTabId: "other" }),
         ];
         const t = hubTimeline(input({ effort: e(events), workers }));
+        const jobbed = { effort: e(events), workers, standings: { w2: "watching" as const } };
+        expect(hubTimeline(input(jobbed)).pinned.map((p) => p.state)).toEqual(["Watching"]);
         expect(t.pinned).toEqual([
-            { kind: "agent", id: "w2", work: "task of w2", chunk: 2, state: "Asks you", since: NOW - 2 * MIN },
+            { kind: "agent", id: "w2", work: "task of w2", chunk: 2, state: "Asking", since: NOW - 2 * MIN },
         ]);
         expect(feed(input({ effort: e(events), workers }))).toEqual([
             {

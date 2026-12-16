@@ -4,30 +4,41 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEntry, AgentVM } from "./agentsviewmodel";
 import {
+    agentStandings,
     askSummary,
     cockpitView,
     conductorRead,
     defaultRun,
+    escalationReason,
     fillEntries,
     isCockpitSession,
     keepUnchangedSessions,
+    leadRead,
     observeSessions,
     previewRuns,
+    promptOver,
+    runLineFace,
     runStage,
     runWaitOf,
+    sessionAsks,
     sessionState,
     stepWait,
     WAIT_TIMER_MS,
+    waitClock,
     waitNote,
     waitVerdict,
     type ConductorRead,
+    type RunLineTone,
     type RunWait,
+    type SessionAsks,
     type SessionRow,
     type SessionState,
+    type WaitRead,
     type WaitTrack,
 } from "./cockpitsessionmodel";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import type { ShellTask } from "./shelltasks";
+import type { AgentStanding } from "./statuswords";
 
 const MIN = 60_000;
 // one second, in the escalation walk's minutes
@@ -168,6 +179,20 @@ describe("cockpitView", () => {
     it.each<[string, SessionRow, Run[], Record<string, RunWait>, SessionState, Record<string, TaskGroup>?]>([
         ["auto, nothing at work", bound("auto", "watching"), [], {}, "watching"],
         ["auto with a live run", bound("auto", "watching"), [live], {}, "working"],
+        [
+            "auto, its run blocked and its lead on it",
+            bound("auto", "watching"),
+            [live],
+            waitOn("r1", "lead"),
+            "working",
+        ],
+        [
+            "auto, its run blocked and its lead idle",
+            bound("auto", "watching"),
+            [live],
+            { r1: { ...waitOn("r1", "lead").r1, minutesLeft: 4 } },
+            "watching",
+        ],
         ["auto, its run held on it", bound("auto", "watching"), [live], waitOn("r1", "conductor"), "watching"],
         [
             "auto, its run held on it with a task still running",
@@ -188,9 +213,11 @@ describe("cockpitView", () => {
         ["auto with an open question", bound("auto", "asks"), [live], waitOn("r1", "you"), "asks"],
         ["kickoff: the session's own state", bound("kickoff", "turn"), [], {}, "turn"],
         ["the check-in asks you", bound("checkin", "watching"), [], {}, "asks"],
+        ["paused, with its own question open", bound("paused", "asks"), [], {}, "asks"],
         ["paused, a run waiting on you", bound("paused", "watching"), [live], waitOn("r1", "you"), "watching"],
         ["a lead whose run goes on", led("watching"), [live], {}, "watching"],
         ["a lead whose run needs you", led("watching"), [live], waitOn("r1", "you"), "turn"],
+        ["a lead that has its run's block", led("watching"), [live], waitOn("r1", "lead"), "watching"],
         ["a lead in its own turn while its run needs you", led("working"), [live], waitOn("r1", "you"), "working"],
         ["a lead with an open question", led("asks"), [live], waitOn("r1", "you"), "asks"],
         ["a stopped lead whose run needs you", led("turn", leadDown(false)), [], waitOn("r1", "you"), "turn"],
@@ -207,6 +234,25 @@ describe("cockpitView", () => {
         const v = cockpitView({ sessions: [row], runs, waits, dags: taskGroups, sights: {}, loaded: true, now: NOW });
         expect(v.sessions.map((s) => s.state)).toEqual([want]);
         expect(v.turnCount).toBe(want === "turn" || want === "asks" ? 1 : 0);
+    });
+
+    const asks: SessionAsks = { worker: { agentId: "w", name: "Scout", text: "Round up?", more: 0 } };
+    it.each<[string, SessionRow]>([
+        ["a working conductor", bound("auto", "working")],
+        ["a conductor stopped by the usage limit", bound("usage", "watching")],
+        ["a paused conductor", bound("paused", "watching")],
+        ["a plain session at its prompt", { agent: agent({}), state: "turn" }],
+        ["a stopped lead", led("turn", leadDown(false))],
+    ])("reads asking, and says who asks, while a worker of %s waits on you", (_, row) => {
+        const v = cockpitView({
+            sessions: [row],
+            runs: [],
+            asks: { [row.agent.id]: asks },
+            sights: {},
+            loaded: true,
+            now: NOW,
+        });
+        expect(v.sessions).toMatchObject([{ state: "asks", asks }]);
     });
 
     it("lists the run a lead leads once, loaded or not", () => {
@@ -291,6 +337,34 @@ describe("previewRuns", () => {
     });
 });
 
+describe("sessionAsks", () => {
+    const at = (kind: string, askerId: string, text = kind) => ({ askerId, item: { kind, text } as AttentionItem });
+    const roster = [agent({ id: "w1", name: "Scout" }), agent({ id: "w2", name: "Fixer" })];
+
+    it.each<[string, ReturnType<typeof at>[], SessionAsks | null]>([
+        ["nothing with no waits", [], null],
+        ["its own question, which its box says already", [at("ask", "a")], null],
+        [
+            "its own prompt",
+            [at("agent-permission", "a", "Allow?")],
+            { prompt: { kind: "agent-permission", text: "Allow?" } },
+        ],
+        [
+            "a worker's question",
+            [at("ask", "w1", "Round up?")],
+            { worker: { agentId: "w1", name: "Scout", text: "Round up?", more: 0 } },
+        ],
+        [
+            "the first worker and how many more",
+            [at("agent-trust", "w2", "Trust?"), at("ask", "w1"), at("initiative-checkin", undefined)],
+            { worker: { agentId: "w2", name: "Fixer", text: "Trust?", more: 1 } },
+        ],
+        ["not a worker whose parent ended", [at("worker-orphan", "w1")], null],
+    ])("%s", (_, waits, want) => {
+        expect(sessionAsks("a", waits, roster)).toEqual(want);
+    });
+});
+
 describe("askSummary", () => {
     const q = (question: string, options: number) => ({
         question,
@@ -332,6 +406,15 @@ describe("askSummary", () => {
     ])("%s", (_, a, state, want) => {
         expect(askSummary({ agent: a, state, conductor: false, runs: [] })).toEqual(want);
     });
+
+    it.each([
+        ["agent-permission", "Allow this command? git commit -m x", "Space to answer"],
+        ["agent-trust", "Claude asks whether you trust this folder", "Answer in its terminal · Shift+Enter to open it"],
+        ["agent-dialog", "Waiting at a prompt in its terminal", "Answer in its terminal · Shift+Enter to open it"],
+    ])("what an agent at a prompt of its own waits for: %s", (kind, text, meta) => {
+        const session = { agent: agent({ state: "asking" }), state: "asks" as const, conductor: false, runs: [] };
+        expect(askSummary({ ...session, asks: { prompt: { kind, text } } })).toEqual({ question: text, meta });
+    });
 });
 
 describe("observeSessions", () => {
@@ -344,6 +427,7 @@ describe("observeSessions", () => {
         ["a conductor in its kickoff", { initiative: initiative("kickoff") }, false],
         ["a conductor whose initiative is done", { initiative: initiative("done") }, true],
         ["a run's lead", { lead: run({ id: "r" }) }, false],
+        ["an agent its own shell task or subagent will wake", { state: "watching" }, false],
     ])("idle at first sight, %s", (_, bound, want) => {
         const a = agent({ id: "a", state: "idle", idleSince: NOW - 10 * MIN });
         expect(inIdle(a, {}, bound)).toBe(want);
@@ -372,6 +456,36 @@ describe("observeSessions", () => {
         const asking = agent({ id: "a", state: "asking" });
         expect(inIdle(asking, observeSessions(seen, [asking], NOW + MIN))).toBe(false);
     });
+
+    it("brings a session back when a worker of it asks, at first sight and once dismissed, and lets it be dismissed", () => {
+        const a = agent({ id: "a", state: "idle", idleSince: NOW - 10 * MIN });
+        const asks = { a: { worker: { agentId: "w", name: "w", text: "?", more: 0 } } };
+        const listed = (sights: ReturnType<typeof observeSessions>) =>
+            cockpitView({ sessions: [{ agent: a, state: "turn" }], runs: [], asks, sights, loaded: true, now: NOW })
+                .sessions.length === 1;
+        const asking = new Set(["a"]);
+        expect(listed({})).toBe(true);
+        expect(listed(observeSessions({}, [a], NOW, asking))).toBe(true);
+        const quiet = observeSessions({}, [a], NOW);
+        const back = observeSessions({ a: { ...quiet.a, quiet: false } }, [a], NOW, asking);
+        expect(listed(back)).toBe(true);
+        const dismissed = { a: { ...back.a, dismissedAt: NOW, quiet: false } };
+        expect(listed(observeSessions(dismissed, [a], NOW + MIN, asking))).toBe(false);
+    });
+
+    const idle = agent({ id: "a", state: "idle", idleSince: NOW - 10 * MIN });
+    const busy = agent({ id: "a", state: "working" });
+    const askingInTurn = agent({ id: "a", state: "asking", midTurn: true });
+    it.each<[string, AgentVM, AgentVM, boolean]>([
+        ["a turn that starts brings it back", idle, busy, false],
+        ["a turn that stops at once at a permission prompt brings it back", idle, askingInTurn, false],
+        ["a turn that was running when it was dismissed leaves it there", busy, busy, true],
+        ["an answer inside the turn leaves it there", askingInTurn, busy, true],
+    ])("dismissed, %s", (_, before, after, want) => {
+        const seen = observeSessions({}, [before], NOW);
+        const dismissed = { a: { ...seen.a, dismissedAt: NOW, quiet: false } };
+        expect(inIdle(after, observeSessions(dismissed, [after], NOW + MIN))).toBe(want);
+    });
 });
 
 describe("conductorRead", () => {
@@ -395,19 +509,19 @@ describe("conductorRead", () => {
 
 describe("escalation", () => {
     const live = (state: SessionState): ConductorRead => ({ kind: "live", name: "det", state });
+    const leads = (state: "working" | "watching"): WaitRead => ({ kind: "lead", state });
+    const handed = (checkedAt: number | null): WaitRead => ({ kind: "handed", checkedAt });
     // steps one wait through (minute, read) pairs from minute 0 and returns the last track
-    const walk = (steps: [number, ConductorRead][]): WaitTrack => {
+    const walk = (steps: [number, WaitRead][]): WaitTrack => {
         let t: WaitTrack | undefined;
         for (const [min, read] of steps) {
             t = stepWait(t, read, NOW + min * MIN);
         }
         return t!;
     };
-    const verdictAfter = (steps: [number, ConductorRead][]) => waitVerdict(walk(steps), steps[steps.length - 1][1]);
+    const verdictAfter = (steps: [number, WaitRead][]) => waitVerdict(walk(steps), steps[steps.length - 1][1]);
 
-    it.each<
-        [string, [number, ConductorRead][], { owner: string; why: string | null; minutesLeft?: number | null } | null]
-    >([
+    it.each<[string, [number, WaitRead][], { owner: string; why: string | null; minutesLeft?: number | null } | null]>([
         [
             "conductor Working stays the conductor's however long",
             [
@@ -492,6 +606,41 @@ describe("escalation", () => {
             ],
             { owner: "you", why: "turn" },
         ],
+        [
+            "lead at work stays the lead's however long",
+            [
+                [0, leads("working")],
+                [600, leads("working")],
+            ],
+            { owner: "lead", why: null, minutesLeft: null },
+        ],
+        [
+            "lead idle 4 min stays the lead's with 1 min left",
+            [
+                [0, leads("watching")],
+                [4, leads("watching")],
+            ],
+            { owner: "lead", why: null, minutesLeft: 1 },
+        ],
+        [
+            "lead idle 5 min in total across a turn is yours",
+            [
+                [0, leads("watching")],
+                [3, leads("working")],
+                [10, leads("watching")],
+                [12, leads("watching")],
+            ],
+            { owner: "you", why: "lead" },
+        ],
+        ["handed over, its run not read since", [[0, handed(NOW)]], null],
+        [
+            "handed over, its run read since",
+            [
+                [0, handed(NOW)],
+                [SEC, handed(NOW + 500)],
+            ],
+            { owner: "you", why: "handed" },
+        ],
     ])("%s", (_, steps, want) => {
         const got = verdictAfter(steps);
         if (want == null) {
@@ -515,13 +664,33 @@ describe("escalation", () => {
     });
 });
 
+describe("leadRead", () => {
+    it.each<[string, AgentVM | undefined, ShellTask[], SubagentVM[], "working" | "watching"]>([
+        ["in a turn", agent({ state: "working" }), [], [], "working"],
+        ["with a shell task running", agent({}), [monitor], [], "working"],
+        ["with a subagent running", agent({}), [], [bgSub], "working"],
+        // its own item says so
+        ["asking", agent({ state: "asking" }), [], [], "working"],
+        ["at its prompt", agent({}), [], [], "watching"],
+        ["not in the roster", undefined, [], [], "watching"],
+    ])("%s", (_, lead, tasks, subs, state) => {
+        expect(leadRead(lead, tasks, subs)).toEqual({ kind: "lead", state });
+    });
+});
+
 describe("a run's wait", () => {
     const item = (over: Partial<AttentionItem>) =>
-        ({ kind: "dag-blocked", key: "k", text: "t", ...over }) as AttentionItem;
+        ({ kind: "run-land-held", key: "k", text: "t", ...over }) as AttentionItem;
     const none: ConductorRead = { kind: "none" };
     const watching: ConductorRead = { kind: "live", name: "det", state: "watching" };
-    const wait = (it_: AttentionItem, r: Run | undefined, read: ConductorRead) =>
-        runWaitOf(it_, "r1", r, stepWait(undefined, read, NOW), read)!;
+    const idleLead = { kind: "lead", state: "watching" } as const;
+    const busyLead = { kind: "lead", state: "working" } as const;
+    // its run was read again since the wait opened
+    const READ_SINCE = NOW + 1;
+    const wait = (it_: AttentionItem, r: Run | undefined, conductor: ConductorRead, lead: WaitRead = busyLead) => {
+        const { read } = waitClock(it_, r, conductor, () => lead as ReturnType<typeof leadRead>, READ_SINCE);
+        return runWaitOf(it_, "r1", r, stepWait(undefined, read, NOW), read)!;
+    };
 
     it.each<[string, Run | undefined, string]>([
         ["a stopped lead", leadDown(false), "Lead exited"],
@@ -535,14 +704,164 @@ describe("a run's wait", () => {
     it.each<[string, Partial<AttentionItem>, ConductorRead, string]>([
         ["with no conductor", {}, none, "Waits on you: this run has no conductor."],
         ["the lead has it", { leadhas: true }, none, "The lead has it. It comes to you if the lead asks or stops."],
+        ["its lead handed it over", { kind: "dag-blocked" }, watching, "Waits on you: its lead handed this to you."],
         [
-            "the lead has it, under a watching conductor",
-            { leadhas: true },
+            "only the checkout holds the land",
+            { checkout: true },
             watching,
-            "det has it: it is Watching. This comes to you in 5 min if it doesn't act.",
+            "Waits on you: only the checkout holds it, and only you can clear that.",
+        ],
+        [
+            "an agent's own prompt, under a watching conductor",
+            { kind: "agent-permission" },
+            watching,
+            "Waits on you: only you can answer this prompt.",
         ],
     ])("notes whose it is: %s", (_, over, read, want) => {
         expect(waitNote(wait(item(over), run({ id: "r1" }), read))).toBe(want);
+    });
+
+    it.each<[string, Partial<AttentionItem>, RunWait["owner"], string]>([
+        ["an ask", { kind: "ask" }, "conductor", "Asks · conductor has it"],
+        ["a held land", {}, "conductor", "Land held · conductor has it"],
+        ["a land only the checkout holds", { checkout: true }, "you", "Land held · waits on you"],
+        ["a permission prompt", { kind: "agent-permission" }, "you", "Asks · waits on you"],
+        ["a trust prompt", { kind: "agent-trust" }, "you", "Asks · waits on you"],
+        ["a dialog", { kind: "agent-dialog" }, "you", "Asks · waits on you"],
+        ["a block its lead has", { kind: "dag-blocked", leadhas: true }, "lead", "Blocked · lead has it"],
+        [
+            "a failed final stage its lead has",
+            { kind: "dag-blocked", leadhas: true, text: "The final stage failed" },
+            "lead",
+            "Final failed · lead has it",
+        ],
+        ["a block its lead handed over", { kind: "dag-blocked" }, "you", "Blocked · waits on you"],
+    ])("in a conducted run, whose it is and what the run's line says: %s", (_, over, owner, text) => {
+        const r = run({ id: "r1" });
+        const it_ = item(over);
+        const w = wait(it_, r, watching);
+        expect(w).toMatchObject({ owner, item: it_ });
+        expect(runLineFace(r, { wait: w }, NOW)).toEqual({ text, tone: owner === "you" ? "yours" : "conductor" });
+    });
+
+    it("says how long an idle lead has left, then that it sat idle, before the server's own reason", () => {
+        const block = item({ kind: "dag-blocked", leadhas: true, why: "3 of 5 tasks done. The lead was woken." });
+        const r = run({ id: "r1" });
+        expect(waitNote(wait(block, r, none, idleLead))).toBe(
+            "The lead has it. It is idle: this comes to you in 5 min if it doesn't act."
+        );
+        const track = { ...stepWait(undefined, idleLead, NOW), watchedMs: WAIT_TIMER_MS };
+        const yours = runWaitOf(block, "r1", r, track, idleLead)!;
+        expect(yours.owner).toBe("you");
+        expect(waitNote(yours)).toBe("Waits on you: its lead didn't pick it up within 5 min.");
+        expect(yours.item.why).toBe("The lead sat idle for 5 min. 3 of 5 tasks done. The lead was woken.");
+        expect(escalationReason(yours)).toBe("Its lead didn't pick it up within 5 min.");
+    });
+
+    const blocked = item({ kind: "dag-blocked", key: "dag-blocked:d" });
+    const unread: ConductorRead = { kind: "unknown", checkedAt: null };
+    it.each<[string, AttentionItem, Run | undefined, ConductorRead, { clock: string; read: WaitRead }]>([
+        ["a held land is the conductor's", item({}), run({ id: "r1" }), watching, { clock: "k", read: watching }],
+        [
+            "what the lead has",
+            { ...blocked, leadhas: true },
+            undefined,
+            unread,
+            { clock: "dag-blocked:d", read: idleLead },
+        ],
+        [
+            "a block whose lead is down runs on the stopped lead's clock",
+            blocked,
+            leadDown(false),
+            watching,
+            { clock: "run-stopped:r1", read: watching },
+        ],
+        [
+            "a block its lead handed over, until its run is read again",
+            blocked,
+            run({ id: "r1" }),
+            watching,
+            { clock: "dag-blocked:d:handed", read: { kind: "handed", checkedAt: READ_SINCE } },
+        ],
+        [
+            "a block in a run with no conductor",
+            blocked,
+            run({ id: "r1" }),
+            none,
+            { clock: "dag-blocked:d:handed", read: none },
+        ],
+        ["a block in a run not loaded", blocked, undefined, unread, { clock: "dag-blocked:d:handed", read: unread }],
+    ])("is timed by: %s", (_, it_, r, conductor, want) => {
+        expect(waitClock(it_, r, conductor, () => idleLead, READ_SINCE)).toEqual(want);
+    });
+
+    it("does not wait for its run to load when the item alone says whose it is", () => {
+        const prompt = item({ kind: "agent-permission" });
+        expect(runWaitOf(prompt, "r1", undefined, undefined, unread)).toMatchObject({ owner: "you" });
+    });
+});
+
+describe("promptOver", () => {
+    const prompt = { kind: "agent-dialog", key: "dialog:block:b", waitingsince: 100 } as AttentionItem;
+    it.each<[string, { state: string; ts: number } | null, boolean, boolean]>([
+        ["no report since the prompt opened", { state: "waiting", ts: 100 }, false, false],
+        ["no report at all", null, false, false],
+        ["back at work since", { state: "working", ts: 101 }, false, true],
+        ["its turn over since", { state: "idle", ts: 101 }, false, true],
+        ["still at a prompt since", { state: "waiting", ts: 101 }, false, false],
+        ["a tool beside it ended, its request still open", { state: "working", ts: 101 }, true, false],
+    ])("%s", (_, report, open, want) => {
+        expect(promptOver(prompt, report as AgentStatusData | null, open)).toBe(want);
+    });
+});
+
+describe("agentStandings", () => {
+    const quiet = { dismissedAt: NOW, prompted: true, state: "idle" as const };
+    const standing = (row: SessionRow, dismissed: boolean) =>
+        agentStandings(
+            cockpitView({
+                sessions: [row],
+                runs: [],
+                sights: { a: dismissed ? quiet : { ...quiet, dismissedAt: null } },
+                loaded: true,
+                now: NOW,
+            }),
+            []
+        ).a;
+
+    it.each<[string, SessionRow, boolean, AgentStanding]>([
+        ["asking", { agent: agent({ state: "asking" }), state: "asks" }, false, "asking"],
+        ["at its prompt", { agent: agent({}), state: "turn" }, false, "your-turn"],
+        ["at its prompt, dismissed", { agent: agent({}), state: "turn" }, true, "idle"],
+        ["with a job running", { agent: agent({}), state: "watching" }, false, "watching"],
+        ["with a job running, dismissed", { agent: agent({}), state: "watching" }, true, "idle"],
+        ["in a turn", { agent: agent({ state: "working" }), state: "working" }, false, "working"],
+        ["in a turn, dismissed", { agent: agent({ state: "working" }), state: "working" }, true, "working"],
+        ["asking, dismissed", { agent: agent({ state: "asking" }), state: "asks" }, true, "asking"],
+        [
+            "a conductor whose agents work",
+            { agent: agent({}), state: "watching", initiative: initiative("auto"), helpers: 1 },
+            false,
+            "working",
+        ],
+        [
+            "a conductor at its check-in",
+            { agent: agent({}), state: "watching", initiative: initiative("checkin") },
+            false,
+            "asking",
+        ],
+    ])("a session %s", (_, row, dismissed, want) => {
+        expect(standing(row, dismissed)).toBe(want);
+    });
+
+    it.each<[SessionState, AgentStanding]>([
+        ["asks", "asking"],
+        ["turn", "idle"],
+        ["watching", "watching"],
+        ["working", "working"],
+    ])("an agent with no tile, %s", (state, want) => {
+        const view = cockpitView({ sessions: [], runs: [], sights: {}, loaded: true, now: NOW });
+        expect(agentStandings(view, [{ agent: agent({ id: "w" }), state }])).toEqual({ w: want });
     });
 });
 
@@ -588,20 +907,68 @@ describe("fillEntries", () => {
     });
 });
 
+describe("runLineFace with nothing waiting", () => {
+    const ended = { completedts: new Date(2026, 10, 27, 9, 5).getTime() };
+    const dag = (status: string, tasks: Partial<TaskNode>[] = [], over: Partial<TaskGroup> = {}) =>
+        ({ status, tasks, ...over }) as TaskGroup;
+    const lead = { mode: "orchestrator", dagoref: "d" };
+    const merged = { state: "done", merged: true };
+
+    it.each<[string, Partial<Run>, TaskGroup | undefined, string, RunLineTone]>([
+        ["no plan in", { mode: "orchestrator" }, undefined, "Planning", "live"],
+        ["its plan not loaded", lead, undefined, "Running", "live"],
+        ["its plan under review", lead, dag("plan-review", [{ state: "pending" }]), "Reviewing plan", "live"],
+        [
+            "its plan's last review failed",
+            lead,
+            dag("plan-review", [], { planreview: { state: "failed" } as PlanReviewStage }),
+            "Plan review failed",
+            "failed",
+        ],
+        [
+            "tasks merged of all, one skipped and one built but not merged",
+            lead,
+            dag("running", [merged, { state: "skipped" }, { state: "done" }, { state: "running" }]),
+            "Running · 2/4 tasks",
+            "live",
+        ],
+        ["its lead wrapping up", lead, dag("done", [merged]), "Lead wrapping up", "live"],
+        ["landing", { status: "done", land: { state: "pending" } as RunLand }, undefined, "Landing", "live"],
+        [
+            "landed today",
+            { status: "done", land: { state: "landed" } as RunLand, ...ended },
+            undefined,
+            "Landed 09:05",
+            "done",
+        ],
+        ["nothing to merge", { status: "done", ...ended }, undefined, "Done 09:05", "done"],
+        ["failed", { status: "failed", ...ended }, undefined, "Failed 09:05", "failed"],
+        ["cancelled", { status: "cancelled", ...ended }, undefined, "Cancelled 09:05", "done"],
+        [
+            "its lead coming back",
+            { leaddown: { ts: NOW, state: "exited", returning: true } },
+            undefined,
+            "Lead exited · restarting",
+            "live",
+        ],
+    ])("%s", (_, over, taskGroup, text, tone) => {
+        expect(runLineFace(run({ id: "r1", ...over }), { wait: null, dag: taskGroup }, NOW)).toEqual({ text, tone });
+    });
+});
+
 describe("runStage, a dag run's final stage", () => {
     const at = (final: Partial<FinalStage>) =>
         runStage(
             { id: "r1", status: "executing" } as Run,
-            { final: { round: 1, ...final }, counts: { done: 2, total: 2 } } as DagStatusDigest,
+            { wait: null, digest: { final: { round: 1, ...final } } as DagStatusDigest },
             0
         );
 
     it.each<[string, Partial<FinalStage>]>([
-        ["Final · waiting for CPU", { state: "verifying", held: "cpu" }],
-        ["Final · waiting for memory", { state: "verifying", held: "memory" }],
-        ["Final", { state: "verifying", held: "cpu", verifierrunid: "v-run" }],
-        ["Final", { state: "verifying" }],
-        ["Final · verify", { state: "checking", step: "verify", held: "cpu" }],
+        ["Waiting for CPU", { state: "verifying", held: "cpu" }],
+        ["Waiting for memory", { state: "verifying", held: "memory" }],
+        ["Verifying · verifier reviewing", { state: "verifying", held: "cpu", verifierrunid: "v-run" }],
+        ["Verifying · running Verify", { state: "checking", step: "verify" }],
         ["Final failed", { state: "failed", held: "cpu" }],
     ])("reads %s", (want, final) => {
         expect(at(final)).toBe(want);

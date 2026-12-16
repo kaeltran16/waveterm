@@ -7,29 +7,20 @@
 import { canvasDir, join } from "./canvasmodel";
 import { runProgress, type RunInfo } from "./runlineage";
 import { landingBranch } from "./runrail";
+import { runInfoFacts, runWord, type RunWordKey, type WordTone } from "./statuswords";
 
-export type RunStepState =
-    | "missing"
-    | "loading"
-    | "planning"
-    | "building"
-    | "final"
-    | "final-failed"
-    | "unverified"
-    | "landing"
-    | "held"
-    | "merged"
-    | "cancelled";
+export type RunStepState = "missing" | "loading" | RunWordKey;
 
 export interface RunStepView {
     state: RunStepState;
+    tone: WordTone;
     headline: string;
     detail: string;
-    // the run's state in the Agent tree's brainstorm line, "" while loading
+    // the run's word in the Agent tree's brainstorm line, "" while loading
     tree: string;
-    merged: boolean;
+    landed: boolean;
     canClose: boolean;
-    // why a merged run cannot close the brainstorm, null otherwise
+    // why a landed run cannot close the brainstorm, null otherwise
     closeOff: string | null;
     sha?: string;
     done: number;
@@ -39,157 +30,181 @@ export interface RunStepView {
 
 const ID_CHARS = 8;
 const SHA_CHARS = 7;
-const FINAL_RUNNING = new Set(["checking", "final", "verifying"]);
-const PLANNING_STATUSES = new Set(["planning", "awaiting-review", "plan-review"]);
 
 export function shortRunId(runId: string): string {
     return runId.slice(0, ID_CHARS);
 }
 
-function plural(n: number, one: string, many: string): string {
-    return n === 1 ? one : many;
+type Text = Pick<RunStepView, "headline" | "detail">;
+
+interface StepFacts {
+    run: RunInfo;
+    final?: FinalStage;
+    done: number;
+    total: number;
+    // the branch the run lands on
+    into: string;
+    // "3 of 10 tasks merged into <branch>"
+    tasks: string;
 }
 
-function tasksLanded(done: number, total: number, where: string): string {
-    const count = done === total ? `All ${total} ${plural(total, "task", "tasks")}` : `${done} of ${total} tasks`;
-    return `${count} landed on ${where}`;
+function tasksMerged(done: number, total: number, where: string): string {
+    const all = total === 1 ? "Its one task" : `All ${total} tasks`;
+    return `${done === total ? all : `${done} of ${total} tasks`} merged into ${where}`;
 }
 
-type Base = Omit<RunStepView, "state" | "headline" | "detail" | "tree">;
+// where an ended run's tasks stood. One that ended while its lead was still planning had none to merge
+function endedDetail({ total, tasks }: StepFacts): string {
+    return total === 0
+        ? "It stopped before its plan had any tasks. Nothing builds or merges."
+        : `${tasks} before it stopped. Nothing more builds or merges.`;
+}
 
-// runStepView says where the run stands and what happens next, in the Run step's card and the tree line.
+function finalText(f: StepFacts): Text {
+    const notLanded = f.run.landPath ? `, so nothing has landed on ${f.into} yet` : "";
+    return {
+        headline:
+            f.done === f.total
+                ? "The run built every task, but its final check failed"
+                : "The run’s final check failed",
+        detail: `${f.tasks}. The final check failed in round ${f.final?.round}${notLanded}. The run shows what failed and reruns the check.`,
+    };
+}
+
+function wrappingText({ final, into, tasks }: StepFacts): Text {
+    const next = `The run lands on ${into} once its lead wraps up.`;
+    if (final?.state === "unverified") {
+        return {
+            headline: "The run’s final check could not verify everything",
+            detail: `${tasks}. Nothing failed, but the final check in round ${final.round} could not verify everything. The run shows what went unverified. ${next}`,
+        };
+    }
+    const passed = final?.state === "passed";
+    return {
+        headline: `The run ${passed ? "passed its final check" : "built every task"}; its lead is wrapping up`,
+        detail: `${tasks}. ${next}`,
+    };
+}
+
+function landedText({ run, final, into }: StepFacts): Text {
+    const sha = shortSha(run.land);
+    const checked: Record<string, string> = {
+        passed: "The final check passed.",
+        unverified: "The final check could not verify everything.",
+    };
+    return {
+        headline: sha ? `Built and landed on ${into} at ${sha}` : `Built and landed on ${into}`,
+        detail: checked[final?.state] ?? "The final check did not pass.",
+    };
+}
+
+// the sentence under each of the run's words
+const STEP_TEXT: Record<RunWordKey, (f: StepFacts) => Text> = {
+    planning: () => ({
+        headline: "The run is planning",
+        detail: "The run is turning the design into tasks. Building starts once its plan is ready.",
+    }),
+    "reviewing-plan": () => ({
+        headline: "The run’s plan is under review",
+        detail: "Building starts once its plan passes.",
+    }),
+    "plan-review-failed": () => ({
+        headline: "The run’s plan review failed",
+        detail: "The run shows what the review found. Building starts once its plan passes.",
+    }),
+    "plan-to-approve": () => ({
+        headline: "The run’s plan waits for approval",
+        detail: "Building starts once the plan is approved.",
+    }),
+    running: ({ done, total, into }) => ({
+        headline: total > 0 ? `The run is building: ${done} of ${total} tasks merged` : "The run is building",
+        detail: `Tasks merge as they pass. Then the final check verifies the whole, and the run lands on ${into}.`,
+    }),
+    blocked: ({ done, total }) => ({
+        headline: total > 0 ? `The run is blocked: ${done} of ${total} tasks merged` : "The run is blocked",
+        detail: "The run shows what holds it.",
+    }),
+    stopped: ({ run }) => ({
+        headline: `The run stopped: ${run.stopped?.word}`,
+        detail: run.stopped?.returning ? "Arc is bringing it back." : "The run shows the way back.",
+    }),
+    verifying: ({ final, into, tasks }) => ({
+        headline: "Every task merged; the final check is running",
+        detail: `${tasks}. The final check verifies the whole${final ? ` in round ${final.round}` : ""}; the run lands on ${into} once it passes.`,
+    }),
+    "final-failed": finalText,
+    "wrapping-up": wrappingText,
+    landing: ({ into, tasks }) => ({
+        headline: `The run is landing on ${into}`,
+        detail: `${tasks}. The branch merges next.`,
+    }),
+    "land-held": ({ run, into }) => ({
+        headline: `The run is built, but its land on ${into} is held`,
+        detail: `The land is held${run.land?.reason ? `: ${run.land.reason}` : ""}. The run shows what holds it and lands once it clears.`,
+    }),
+    landed: landedText,
+    done: ({ run, into }) => ({
+        headline: "The run is done",
+        detail: run.land?.dismissed ? `Its branch was left out of ${into}.` : "It had no branch to land.",
+    }),
+    failed: (f) => ({ headline: "The run failed", detail: endedDetail(f) }),
+    cancelled: (f) => ({ headline: "The run was cancelled", detail: endedDetail(f) }),
+};
+
+// the words that say nothing of how far the tasks are
+const COUNTED = new Set<RunWordKey>(["running", "blocked"]);
+
+function shortSha(land: RunLand | undefined): string | undefined {
+    return land?.commit ? land.commit.slice(0, SHA_CHARS) : undefined;
+}
+
+// why a landed run whose final stage did not pass keeps its brainstorm
+function closeOffOf(finalState: string | undefined): string | null {
+    if (finalState === "passed") {
+        return null;
+    }
+    return finalState === "unverified"
+        ? "The final check could not verify everything, so the brainstorm stays until you have seen what went unverified."
+        : "The final check did not pass, so the brainstorm stays.";
+}
+
+// runStepView says where the run stands and what happens next, in the Run step's card and the tree line. The state
+// and its word are runWord's; only the sentences are the brainstorm's own.
 export function runStepView(runId: string, run: RunInfo | undefined, loaded: boolean): RunStepView {
     const id8 = shortRunId(runId);
     if (run == null) {
-        const base: Base = { merged: false, canClose: false, closeOff: null, done: 0, total: 0 };
+        const base = { landed: false, canClose: false, closeOff: null as string | null, done: 0, total: 0 };
         return loaded
             ? {
                   ...base,
                   state: "missing",
+                  tone: "error",
                   headline: `Arc can’t find run ${id8}`,
                   detail: "The run may have been deleted. The design stays in the brainstorm file.",
                   tree: "not found",
               }
-            : { ...base, state: "loading", headline: `Reading run ${id8}`, detail: "", tree: "" };
+            : { ...base, state: "loading", tone: "muted", headline: `Reading run ${id8}`, detail: "", tree: "" };
     }
-    const final = run.dag?.final ?? run.digest?.final;
-    const finalState = final?.state ?? "";
+    const facts = runInfoFacts(run);
+    const { final } = facts;
+    const { key, text, tone } = runWord(facts);
     const { done, total } = runProgress(run.dag);
     const into = run.base ?? "its base";
-    // a run on its own branch lands its tasks there; one without lands them straight on its base
-    const where = landingBranch(run) ?? into;
-    const notMerged = run.landPath ? `, so nothing has merged into ${into} yet` : "";
-    const base: Base = { merged: false, canClose: false, closeOff: null, done, total, round: final?.round };
-
-    if (run.status === "cancelled" || run.dag?.status === "cancelled") {
-        return {
-            ...base,
-            state: "cancelled",
-            headline: "The run was cancelled",
-            // cancelled while its lead was still planning: there were no tasks to land
-            detail:
-                total === 0
-                    ? "It stopped before its plan had any tasks. Nothing builds or merges."
-                    : `${tasksLanded(done, total, where)} before it stopped. Nothing more builds or merges.`,
-            tree: "cancelled",
-        };
-    }
-    if (run.land?.state === "landed") {
-        const sha = run.land.commit ? run.land.commit.slice(0, SHA_CHARS) : undefined;
-        const passed = finalState === "passed";
-        return {
-            ...base,
-            state: "merged",
-            headline: sha ? `Built and merged into ${into} at ${sha}` : `Built and merged into ${into}`,
-            detail: passed
-                ? "The final check passed."
-                : finalState === "unverified"
-                  ? "The final check could not verify everything."
-                  : "The final check did not pass.",
-            tree: "merged",
-            merged: true,
-            canClose: passed,
-            closeOff: passed
-                ? null
-                : finalState === "unverified"
-                  ? "The final check could not verify everything, so the brainstorm stays until you have seen what went unverified."
-                  : "The final check did not pass, so the brainstorm stays.",
-            sha,
-        };
-    }
-    if (run.land?.state === "held") {
-        const reason = run.land.reason ? `: ${run.land.reason}` : "";
-        return {
-            ...base,
-            state: "held",
-            headline: `The run is built, but merging into ${into} is held`,
-            detail: `The merge is held${reason}. The run shows what holds it and lands once it clears.`,
-            tree: "land held",
-        };
-    }
-    if (run.land?.state === "pending") {
-        return {
-            ...base,
-            state: "landing",
-            headline: `The run is merging into ${into}`,
-            detail: `${tasksLanded(done, total, where)} and the final check passed. The branch merges next.`,
-            tree: "landing",
-        };
-    }
-    if (finalState === "failed") {
-        return {
-            ...base,
-            state: "final-failed",
-            headline:
-                done === total
-                    ? "The run built every task, but its final check failed"
-                    : "The run’s final check failed",
-            detail: `${tasksLanded(done, total, where)}. The final check failed in round ${final!.round}${notMerged}. The run shows what failed and reruns the check.`,
-            tree: "final failed",
-        };
-    }
-    if (finalState === "unverified") {
-        return {
-            ...base,
-            state: "unverified",
-            headline: "The run’s final check could not verify everything",
-            detail: `${tasksLanded(done, total, where)}. Nothing failed, but the final check in round ${final!.round} could not verify everything${notMerged}. The run shows what went unverified.`,
-            tree: "final unverified",
-        };
-    }
-    if (FINAL_RUNNING.has(finalState)) {
-        return {
-            ...base,
-            state: "final",
-            headline: "Every task landed; the final check is running",
-            detail: `${tasksLanded(done, total, where)}. The final check verifies the whole in round ${final!.round}; the run merges into ${into} once it passes.`,
-            tree: "final check",
-        };
-    }
-    if (finalState === "passed") {
-        return {
-            ...base,
-            state: "landing",
-            headline: `The run passed its final check and is merging into ${into}`,
-            detail: `${tasksLanded(done, total, where)}. The run merges once its lead wraps up.`,
-            tree: "landing",
-        };
-    }
-    if (run.dag == null || total === 0 || PLANNING_STATUSES.has(run.status ?? "")) {
-        return {
-            ...base,
-            state: "planning",
-            headline: "The run is planning",
-            detail: "The run is turning the design into tasks. Building starts once its plan is ready.",
-            tree: "planning",
-        };
-    }
+    // a run on its own branch merges its tasks there; one without merges them straight into its base
+    const tasks = tasksMerged(done, total, landingBranch(run) ?? into);
+    const landed = key === "landed";
     return {
-        ...base,
-        state: "building",
-        headline: `The run is building: ${done} of ${total} tasks landed`,
-        detail: `Tasks land on ${where} as they pass. Then the final check verifies the whole, and the run merges into ${into}.`,
-        tree: `building ${done}/${total}`,
+        ...STEP_TEXT[key]({ run, final, done, total, into, tasks }),
+        state: key,
+        tone,
+        tree: COUNTED.has(key) && total > 0 ? `${text} · ${done}/${total} tasks` : text,
+        landed,
+        canClose: landed && final?.state === "passed",
+        closeOff: landed ? closeOffOf(final?.state) : null,
+        sha: landed ? shortSha(run.land) : undefined,
+        done,
+        total,
+        round: final?.round,
     };
 }
 

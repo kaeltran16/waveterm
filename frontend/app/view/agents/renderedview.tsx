@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { AgentComposerHandle } from "./agentcomposer";
 import type { AgentsViewModel } from "./agents";
 import { sentPromptsAtom } from "./agentsend";
-import { askSentKey, type AgentEntry, type AgentVM } from "./agentsviewmodel";
+import { askSentKey, turnOpen, type AgentEntry, type AgentVM } from "./agentsviewmodel";
 import { AnswerBar } from "./answerbar";
 import { useAutoOpen } from "./autoopen";
 import { JudgeCard } from "./judgecard";
@@ -332,7 +332,7 @@ export function RenderedView({
     const canvasReveal = useMemo(() => lastCanvasReveal(entries) ?? undefined, [entries]);
     const timelineCtx = useMemo(() => ({ ...ctx, canvasReveal }), [ctx, canvasReveal]);
     const working = useWorkingTail(model.nowAtom, agent, entries);
-    const turnLive = useTurnLive(agent.blockId, agent.state === "working", entries);
+    const turnLive = useTurnLive(agent.blockId, turnOpen(agent), entries);
     const foot = useQueuedFoot(agent, entries);
     // one node per change of either, so the memoized timeline does not re-render on every view render; an idle feed
     // gets no foot element, so its list holds only the rows it draws

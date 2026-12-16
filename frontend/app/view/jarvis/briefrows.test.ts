@@ -1,9 +1,10 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { runWord, type RunFacts } from "@/app/view/agents/statuswords";
 import { describe, expect, it } from "vitest";
 import type { DeltaRow, QueueRow, RunRow, ShippedRow } from "./briefingmodel";
-import { buildAttentionQueue } from "./briefingmodel";
+import { buildAttentionQueue, chunkKey } from "./briefingmodel";
 import {
     ackKey,
     behindGroups,
@@ -29,7 +30,7 @@ import {
     runKindLegs,
     shortTitle,
     sinceLabel,
-    withoutAckedRuns,
+    withoutSettledRows,
     workProjectCount,
     type BriefLine,
     type EffortIndex,
@@ -424,31 +425,61 @@ describe("behindGroups", () => {
         });
     });
 
-    it("titles a shipped run by its report's H1, else by its goal's lead sentence", () => {
-        const row = (goal: string, summary: string): ShippedRow => ({
-            oref: "run:" + goal.length,
+    // the name the run's page and the tree give it: its report's H1 is no second one
+    it("names a run by its plan's title, else by its goal's first line", () => {
+        const ship = (oref: string, goal: string): ShippedRow => ({
+            oref,
             goal,
             project: "waveterm",
-            summary,
+            summary: "# Run report: Palette fixes\n\n## Landed\n- none",
             completedTs: NOW - MIN,
             fresh: false,
-            hasReport: summary !== "",
+            hasReport: true,
             effortOid: "",
             chunkLabel: "",
             mode: "orchestrator",
         });
-        const [group] = behindGroups(
-            [],
-            [
-                row("Fix all findings in C:\\a\\report.md (read it by that path; shots beside it). Land.", ""),
-                row("Fix the palette. Read first.", "# Run report: Palette fixes\n\n## Landed\n- none"),
-            ],
-            NOW
-        );
-        expect(group.lines.map((l) => l.title)).toEqual([
-            "Fix all findings in C:\\a\\report.md (read it by that path; shots beside it).",
-            "Palette fixes",
+        const start = delta({ kind: "run-created", title: "Port it. Then land.", detail: "", oref: "run:r3" });
+        const runs = new Map([
+            ["r1", { title: "The plan's title", word: runWord({ status: "done" }) }],
+            ["r3", { title: "Port the importer", word: runWord({ status: "planning" }) }],
         ]);
+        const [today, shipped] = behindGroups(
+            [{ label: "Today", rows: [start, { ...start, oref: "run:r4" }] }],
+            [
+                ship("run:r1", "Fix the palette. Read first."),
+                ship("run:r2", "Fix all findings in C:\\a\\report.md (read it; shots beside it). Land."),
+            ],
+            NOW,
+            { runs }
+        );
+        expect(shipped.lines.map((l) => l.title)).toEqual([
+            "The plan's title",
+            "Fix all findings in C:\\a\\report.md (read it; shots beside it).",
+        ]);
+        expect(today.lines.map((l) => l.title)).toEqual(["Port the importer", "Port it."]);
+    });
+
+    it("reads a run's start and its end by the run's own word, and says nothing of one that has not loaded", () => {
+        const start = (oref: string) =>
+            delta({ kind: "run-created", title: "g", wording: "Run started", detail: "status: executing", oref });
+        const word = (facts: RunFacts) => ({ title: "t", word: runWord(facts) });
+        const runs = new Map([
+            ["planning", word({ mode: "orchestrator", status: "executing" })],
+            ["held", word({ status: "done", land: { state: "held" } })],
+        ]);
+        const ship = { oref: "run:held", goal: "g", project: "", summary: "", completedTs: NOW } as ShippedRow;
+        const [today, shipped] = behindGroups(
+            [{ label: "Today", rows: [start("run:planning"), start("run:unloaded")] }],
+            [ship, { ...ship, oref: "run:unloaded" }],
+            NOW,
+            { runs }
+        );
+        expect(today.lines.map((l) => [l.kind, l.detail])).toEqual([
+            ["Run started", "planning"],
+            ["Run started", ""],
+        ]);
+        expect(shipped.lines.map((l) => historyText(l).outcome)).toEqual([{ text: "land held", tone: "asking" }, null]);
     });
 });
 
@@ -486,7 +517,12 @@ describe("historyText", () => {
             },
         ],
         NOW,
-        { efforts: new Map([["e1", { oref: "effort:e1", title: "SIEM", chunkStages: {}, ticket: "" }]]) }
+        {
+            efforts: new Map([["e1", { oref: "effort:e1", title: "SIEM", chunkStages: {}, ticket: "" }]]),
+            runs: new Map([
+                ["r9", { title: "Ship the hero", word: runWord({ status: "done", land: { state: "landed" } }) }],
+            ]),
+        }
     );
 
     it("reads an initiative's digest as its newest note over its project and counts", () => {
@@ -503,10 +539,22 @@ describe("historyText", () => {
             text: "Rebuilt the hero.",
             meta: "portfolio · SIEM › Hero · orchestrator · report",
             tip: "Ship the hero\nRebuilt the hero.\nportfolio · SIEM › Hero · orchestrator · report",
-            outcome: "landed",
+            outcome: { text: "landed", tone: "ok" },
             mark: "run",
         });
-        expect(historyText({ ...shipped.lines[0], state: "unverified" }).outcome).toBe("unverified");
+        expect(historyText({ ...shipped.lines[0], state: "unverified" }).outcome).toEqual({
+            text: "unverified",
+            tone: "asking",
+        });
+    });
+
+    it("keeps the tooltip under 200 characters for a long goal, with all three of its lines", () => {
+        const title = "Redesign the hero ".repeat(10).trim();
+        const { tip } = historyText({ ...shipped.lines[0], title });
+        expect(tip.length).toBeLessThan(200);
+        const [name, text, meta] = tip.split("\n");
+        expect(name).toMatch(/^Redesign the hero .*…$/);
+        expect([text, meta]).toEqual(["Rebuilt the hero.", "portfolio · SIEM › Hero · orchestrator · report"]);
     });
 });
 
@@ -553,7 +601,6 @@ describe("the Runs kind filter", () => {
         oid,
         goal: oid,
         project: "waveterm",
-        status: "executing",
         workerOrefs: [],
         mode,
         ts: NOW,
@@ -754,7 +801,7 @@ describe("Behind you's short, grouped rows", () => {
             projects: { waveterm: { path: "C:/Users/me/IdeaProjects/waveterm" } },
         });
         expect(group.lines.map((l) => [l.kind, l.title, l.meta, l.detail])).toEqual([
-            ["Run started", "Fix the gate.", "waveterm", "cancelled"],
+            ["Run started", "Fix the gate.", "waveterm", ""],
         ]);
     });
 
@@ -865,10 +912,10 @@ describe("filterCount", () => {
     });
 });
 
-describe("withoutAckedRuns", () => {
+describe("withoutSettledRows", () => {
     const item = (kind: string, runid: string, waitingsince: number): AttentionItem => ({
         kind,
-        key: `${kind}:${runid}`,
+        key: kind === "chunk-blocked" ? chunkKey("effort:e1", runid) : `${kind}:${runid}`,
         channelid: "c1",
         runid,
         source: "s",
@@ -877,14 +924,20 @@ describe("withoutAckedRuns", () => {
         phaseidx: 0,
         waitingsince,
     });
-    const acked = new Map([[ackKey("r1"), NOW]]);
+    const settled = new Map([
+        [ackKey("r1"), NOW],
+        [chunkKey("effort:e1", "soak"), NOW],
+    ]);
     it.each([
+        ["a chunk just unblocked goes", item("chunk-blocked", "soak", NOW - MIN), 0],
+        ["another chunk stays", item("chunk-blocked", "label", NOW - MIN), 1],
+        ["a chunk blocked again since stays", item("chunk-blocked", "soak", NOW + MIN), 1],
         ["the acknowledged run's unverified row goes", item("run-unverified", "r1", NOW - MIN), 0],
         ["another run's stays", item("run-unverified", "r2", NOW - MIN), 1],
         ["the run's other rows stay", item("run-land-held", "r1", NOW - MIN), 1],
         ["one raised after the acknowledgement stays", item("run-unverified", "r1", NOW + MIN), 1],
     ])("%s", (_name, a, kept) => {
-        expect(withoutAckedRuns(buildAttentionQueue({ attention: [a], efforts: [] }), acked)).toHaveLength(kept);
+        expect(withoutSettledRows(buildAttentionQueue({ attention: [a], efforts: [] }), settled)).toHaveLength(kept);
     });
 });
 

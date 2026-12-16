@@ -7,7 +7,7 @@
 // pkg/brainstormcheck), and the gap before a wake by the run's events in it. The row (arcmessagerow.tsx) words them.
 
 import type { BrainstormFile, JudgeRecord } from "./brainstormmodel";
-import type { RunRole } from "./runlineage";
+import { runProgress, type RunRole } from "./runlineage";
 import { detailOf } from "./runtimeline";
 
 // a lead's silence this long before a wake folds into "Waited <gap>" (decision 11)
@@ -376,7 +376,7 @@ export function eventsInGap(events: RunEvent[], from: number, to: number): RunEv
 
 export interface WaitedSummary {
     gapMs: number;
-    landed: number;
+    merged: number;
     failed: number;
     finalRuns: number;
     events: RunEvent[];
@@ -397,7 +397,7 @@ export function waitedSummary(
     const count = (kind: string) => inGap.filter((e) => e.kind === kind).length;
     return {
         gapMs: idleMs,
-        landed: count("task-merged"),
+        merged: count("task-merged"),
         failed: count("task-failed"),
         finalRuns: count("final-ended"),
         events: inGap,
@@ -442,7 +442,8 @@ export interface BriefRun {
     goal?: string;
     planSkill?: string;
     autonomous?: boolean;
-    tasks: { id: string; label?: string; state?: string }[];
+    mergerequired?: boolean;
+    tasks: { id: string; label?: string; state?: string; merged?: boolean }[];
 }
 
 export type BriefView =
@@ -476,10 +477,15 @@ export function briefView(role: RunRole, text: string, run?: BriefRun): BriefVie
     }
 }
 
-// a finished run's tasks: how many landed of how many
-export function landedCount(run: BriefRun | undefined): { landed: number; total: number } | null {
+// a finished run's tasks: how many settled of how many, and whether settled means merged or, in a run that merges
+// nothing, done
+export function settledTasks(
+    run: BriefRun | undefined
+): { settled: number; total: number; word: "merged" | "done" } | null {
     if (run == null || run.tasks.length === 0) return null;
-    return { landed: run.tasks.filter((t) => t.state === "done").length, total: run.tasks.length };
+    const { done, total } = runProgress(run as TaskGroup);
+    const merges = run.mergerequired || run.tasks.some((t) => t.merged);
+    return { settled: done, total, word: merges ? "merged" : "done" };
 }
 
 // --- brainstorm lines

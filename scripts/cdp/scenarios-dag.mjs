@@ -244,8 +244,9 @@ export const dagLifecycle = {
         const runClicked = await polishWaitFor(
             h,
             `(() => {
+                // a run is named by its plan's title once it has one
                 const row = [...document.querySelectorAll('[data-jarvis-brief-row="session"]')]
-                    .find((x) => (x.textContent || '').includes(${JSON.stringify(parentGoal)}));
+                    .find((x) => [...x.querySelectorAll("span")].some((s) => s.textContent.trim() === ${JSON.stringify(dagTitle)}));
                 if (row) { row.click(); return true; }
                 [...document.querySelectorAll('[data-jarvis-brief-more="more"]')]
                     .find((b) => b.closest('[data-jarvis-brief-region="sessions"]'))?.click();

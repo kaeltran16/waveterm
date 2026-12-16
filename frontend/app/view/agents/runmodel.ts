@@ -1,113 +1,31 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Pure derivations for run views: map a Run/RunPhase (backend types, mirrored via WOS) to status
-// pills, the current/gated phase, its workers, and the per-channel run selection.
+// Pure derivations for run views: map a Run/RunPhase (backend types, mirrored via WOS) to the
+// current/gated phase, its workers, and the per-channel run selection. A run's word is statuswords.ts's.
 // No React, no jotai — unit-tested in runmodel.test.ts.
 
 import type { AgentVM } from "./agentsviewmodel";
-import { finalStageHold } from "./finalstage";
-import { runFinished, runProgress, type Lineage, type RunInfo } from "./runlineage";
-
-export type RunStatusTone = "planning" | "review" | "running" | "blocked" | "done" | "failed" | "cancelled";
-
-// a done run on its own branch is not in its base until the branch lands
-function landView(land: RunLand): { label: string; tone: RunStatusTone } | undefined {
-    switch (land.state) {
-        case "pending":
-            return { label: "landing", tone: "running" };
-        case "held":
-            return { label: "land held", tone: "blocked" };
-        case "landed":
-            return { label: "landed", tone: "done" };
-    }
-    return undefined;
-}
-
-/** Pure: what a run whose plan finished is still doing. The dag finishing is not the run finishing: its lead
- *  wraps up and completes it, and only then does a run on its own branch land. */
-export function finishedRunLabel(run: Pick<RunInfo, "dag" | "status" | "land">): string {
-    // completing a run whose final stage failed cancels its dag and holds the land, which a forced land can
-    // still land later, so a done run's land outranks its dag's cancel
-    const landed = run.status === "done" && run.land ? landView(run.land) : undefined;
-    if (landed) {
-        return landed.label;
-    }
-    if (run.dag?.status === "cancelled" || run.status === "cancelled") {
-        return "run cancelled";
-    }
-    if (run.status != null && run.status !== "done") {
-        return "lead wrapping up";
-    }
-    return (run.land && landView(run.land)?.label) || "run complete";
-}
+import { runFinished, type Lineage, type RunInfo } from "./runlineage";
 
 export function finalFailedWait(leadFixes: boolean): string {
     return leadFixes ? "waiting on the lead's fix round" : "waiting on a fix round";
 }
 
-/** Pure: a dag run's progress line in the Agents tree. Every task done is not the run done: the final stage
- *  still verifies the merged result, and a bare "5/5 done" there read as finished. Which step runs is the
- *  Final verification row's to say; that nothing runs, because the gate holds the stage's session, is said here. */
-export function dagProgressLabel(
-    run: Pick<RunInfo, "dag" | "status" | "land" | "leadStarted" | "stopped">,
-    leadless: boolean
-): string {
-    const { done, total } = runProgress(run.dag);
-    if (run.dag?.status === "done") {
-        return finishedRunLabel(run);
-    }
-    // a failed stage runs nothing: the run waits on a fix round
-    if (run.dag?.final?.state === "failed") {
-        return `${done}/${total} · final failed`;
-    }
-    if (run.dag?.status === "finalizing") {
-        return `${done}/${total} · ${finalStageHold(run.dag.final) ?? "verifying"}`;
-    }
-    // the row already says who stopped
-    if (leadless && run.stopped == null) {
-        // a plan-path run gets its lead only at its first judgment event, so no lead yet is the normal case
-        return `${done}/${total} · ${run.leadStarted ? "lead closed" : "no lead yet"}`;
-    }
-    return `${done}/${total} done`;
-}
-
-const COMPLETE_LABELS = new Set(["landed", "run complete"]);
+const LAND_OPEN = new Set(["pending", "held"]);
 
 // runComplete is a run with nothing left to happen: its plan done (or, with no dag, its lead's own work) and the run
 // itself over and landed (or with nothing to land). a lead still wrapping up, a land in flight or held, and a
-// cancelled run are not complete.
+// cancelled run are not complete. completing a run past a failed final stage cancels its dag and holds the land,
+// which a forced land can still land later, so a landed run is complete whatever its dag says
 export function runComplete(run: Pick<RunInfo, "dag" | "status" | "land">): boolean {
-    return runFinished(run) && COMPLETE_LABELS.has(finishedRunLabel(run));
-}
-
-export function runStatusView(status: string, land?: RunLand): { label: string; tone: RunStatusTone } {
-    const landed = status === "done" && land != null ? landView(land) : undefined;
-    if (landed) {
-        return landed;
+    if (!runFinished(run) || (run.status != null && run.status !== "done")) {
+        return false;
     }
-    switch (status) {
-        case "planning":
-            return { label: "planning", tone: "planning" };
-        case "awaiting-review":
-            return { label: "awaiting review", tone: "review" };
-        case "plan-review":
-            return { label: "reviewing plan", tone: "review" };
-        case "executing":
-            return { label: "executing", tone: "running" };
-        case "finalizing":
-            return { label: "verifying", tone: "running" };
-        case "blocked":
-            return { label: "blocked", tone: "blocked" };
-        case "done":
-            return { label: "done", tone: "done" };
-        case "failed":
-            return { label: "failed", tone: "failed" };
-        case "cancelled":
-            return { label: "cancelled", tone: "cancelled" };
-        default:
-            return { label: status, tone: "planning" };
+    if (run.land?.state === "landed") {
+        return true;
     }
+    return run.dag?.status !== "cancelled" && !LAND_OPEN.has(run.land?.state);
 }
 
 export interface RunRuntimeView {

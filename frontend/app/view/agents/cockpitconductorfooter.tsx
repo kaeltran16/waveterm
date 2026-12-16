@@ -8,48 +8,29 @@ import { useChangeFlash } from "@/app/element/motionhooks";
 import { changeFlashClass } from "@/app/element/motiontokens";
 import { TickNumber } from "@/app/element/ticknumber";
 import { atoms } from "@/app/store/global";
-import * as WOS from "@/app/store/wos";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, type ReactNode } from "react";
-import { chunkTail, conductorFooter, workCount, type FooterRunRead } from "./cockpitconductorfootermodel";
-import type { RunLineTone } from "./cockpitsessionmodel";
-import { runWaitAtom } from "./cockpitsessionstore";
+import { chunkTail, conductorFooter, workCount } from "./cockpitconductorfootermodel";
+import type { RunLineTone, RunRead } from "./cockpitsessionmodel";
+import { readRun } from "./cockpitsessionstore";
 import { plural } from "./cockpitsurfacemodel";
 import { ambientSlideOf, own, TileBar, TONE_TEXT, type TileFooterProps } from "./cockpittilefooter";
 import { chunkParts } from "./conductortile";
 import { bareEffortId } from "./initiativecards";
-import { runDigestsAtom } from "./runlineagestore";
 import { eventTime } from "./sessionstime";
 
 const LINE_PX = 20;
 // a stage reads quieter than a run line's, except when it is yours or failed
 const STAGE_TEXT: Record<RunLineTone, string> = { ...TONE_TEXT, live: "text-muted", done: "text-muted" };
 
-// each of the conductor's runs as the footer reads it: its wait, digest and dag
-function useRunReads(runs: Run[]): Record<string, FooterRunRead> {
+// each of the conductor's runs as the footer reads it
+function useRunReads(runs: Run[]): Record<string, RunRead> {
     const key = runs.map((r) => `${r.id}:${r.dagoref ?? ""}`).join(",");
-    const readsAtom = useMemo(
-        () =>
-            atom((get) => {
-                const digests = get(runDigestsAtom);
-                return Object.fromEntries(
-                    runs.map((r): [string, FooterRunRead] => [
-                        r.id,
-                        {
-                            wait: get(runWaitAtom(r.id)),
-                            digest: digests[r.id],
-                            dag: r.dagoref
-                                ? get(WOS.getWaveObjectAtom<TaskGroup>(WOS.makeORef("dag", r.dagoref)))
-                                : undefined,
-                        },
-                    ])
-                );
-            }),
-        [key]
+    return useAtomValue(
+        useMemo(() => atom((get) => Object.fromEntries(runs.map((r) => [r.id, readRun(get, r)]))), [key])
     );
-    return useAtomValue(readsAtom);
 }
 
 interface Line {

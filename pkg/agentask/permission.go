@@ -32,12 +32,20 @@ const (
 	permChoicePlanManual = "Yes, manually approve edits"
 	permChoicePlanNo     = "No, keep planning"
 	toolExitPlanMode     = "ExitPlanMode"
+	// claude raises a request for its question dialog too, whose answer is the ask's to report
+	toolAskQuestion = "AskUserQuestion"
 )
 
 var planApprovalChoices = []string{permChoicePlanAuto, permChoicePlanManual, permChoicePlanNo}
 
 // escape rejects Claude's permission prompt, as its last "No" option does
 var escape = []byte{0x1b}
+
+// what a terminal sends as input of its own accord when it gains or loses focus: not a key
+const (
+	focusIn  = "\x1b[I"
+	focusOut = "\x1b[O"
+)
 
 var editTools = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true}
 
@@ -72,6 +80,8 @@ type PendingPermission struct {
 	Choices []string
 	// Ts is the UnixMilli the request was raised; only a status at or after it can retire it.
 	Ts int64
+	// keyed is set once a key reached the terminal after the request was raised: it may have moved the highlight off Yes
+	keyed bool
 }
 
 // AllowOnceChoice is the option that allows this one call and no more. A plan's first option is auto mode, which
@@ -85,11 +95,30 @@ func (p PendingPermission) RejectChoice() int {
 	return len(p.Choices) - 1
 }
 
-// PermissionAnswer is the last answer Arc typed into a block's permission prompt. The agent reports nothing until the
-// allowed call ends, and nothing at all after a rejection, so its status alone keeps reading as waiting.
+// PermissionAnswer is the last answer given to a block's permission prompt, typed by Arc or in the terminal. The agent
+// reports nothing until the allowed call ends, and nothing at all after a rejection.
 type PermissionAnswer struct {
 	Ts       int64 // UnixMilli, 0 for none
 	Rejected bool
+}
+
+// PermissionAnsweredHook reports the state an answer leaves the agent in, once the keys reached its terminal and no other
+// prompt waits there. The server sets it: the status has to go the way a reported one does, and this package cannot
+// import the server. nil = no-op.
+var PermissionAnsweredHook func(blockId string, answer PermissionAnswer)
+
+// claimedPermission is a request its answer removed from the registry. Whoever holds it reports the answer.
+type claimedPermission struct {
+	PendingPermission
+	answer PermissionAnswer
+	// last is whether it left no other request waiting on the block
+	last bool
+}
+
+func (c claimedPermission) report() {
+	if c.last && c.ToolName != toolAskQuestion && PermissionAnsweredHook != nil {
+		PermissionAnsweredHook(c.BlockId, c.answer)
+	}
 }
 
 // PermissionRegistry holds a FIFO queue of pending permission requests per block oref: parallel subagents
@@ -131,7 +160,7 @@ func (r *PermissionRegistry) All() map[string][]PendingPermission {
 	return all
 }
 
-// LastAnswer is the last answer Arc typed for oref, zero when there is none.
+// LastAnswer is the last answer given for oref, zero when there is none.
 func (r *PermissionRegistry) LastAnswer(oref string) PermissionAnswer {
 	r.lock.Lock()
 	defer r.lock.Unlock()
@@ -184,25 +213,58 @@ func (r *PermissionRegistry) setLocked(oref string, queue []PendingPermission) {
 
 // claim removes and returns the request permid when it is the only one waiting on oref and choice is one of
 // its options. Every refusal leaves the queue as it was.
-func (r *PermissionRegistry) claim(oref, permid string, choice int) (PendingPermission, error) {
+func (r *PermissionRegistry) claim(oref, permid string, choice int) (claimedPermission, error) {
 	r.lock.Lock()
 	defer r.lock.Unlock()
 	queue := r.pending[oref]
 	idx := slices.IndexFunc(queue, func(p PendingPermission) bool { return p.PermId == permid })
 	if idx < 0 {
-		return PendingPermission{}, fmt.Errorf("%w for %s (%s)", ErrNoPendingPermission, oref, permid)
+		return claimedPermission{}, fmt.Errorf("%w for %s (%s)", ErrNoPendingPermission, oref, permid)
 	}
 	if len(queue) > 1 {
-		return PendingPermission{}, fmt.Errorf("%w for %s (%d)", ErrPermissionQueued, oref, len(queue))
+		return claimedPermission{}, fmt.Errorf("%w for %s (%d)", ErrPermissionQueued, oref, len(queue))
 	}
 	p := queue[0]
 	if choice < 0 || choice >= len(p.Choices) {
-		return PendingPermission{}, fmt.Errorf("choice %d out of range: the prompt has %d options", choice, len(p.Choices))
+		return claimedPermission{}, fmt.Errorf("choice %d out of range: the prompt has %d options", choice, len(p.Choices))
 	}
-	delete(r.pending, oref)
+	return r.answerOldestLocked(oref, choice == p.RejectChoice()), nil
+}
+
+// answerOldestLocked removes oref's oldest request as answered.
+func (r *PermissionRegistry) answerOldestLocked(oref string, rejected bool) claimedPermission {
+	queue := r.pending[oref]
 	// with the removal, so no reader finds the prompt neither waiting nor answered
-	r.answers[oref] = PermissionAnswer{Ts: time.Now().UnixMilli(), Rejected: choice == p.RejectChoice()}
-	return p, nil
+	answer := PermissionAnswer{Ts: time.Now().UnixMilli(), Rejected: rejected}
+	r.answers[oref] = answer
+	r.setLocked(oref, queue[1:])
+	return claimedPermission{PendingPermission: queue[0], answer: answer, last: len(queue) == 1}
+}
+
+// claimTyped reads input on its way to oref's terminal, and removes the oldest request when the input certainly answers
+// it: 1 is always Yes, Enter takes Yes while no key has moved the highlight, and a lone Escape refuses. Any other input
+// can mean an option the hook does not name, so the request stays for the agent's next report.
+func (r *PermissionRegistry) claimTyped(oref string, input []byte) (claimed claimedPermission, answered bool) {
+	typed := string(input)
+	if typed == "" || typed == focusIn || typed == focusOut {
+		return claimedPermission{}, false
+	}
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	queue := r.pending[oref]
+	if len(queue) == 0 {
+		return claimedPermission{}, false
+	}
+	untouched := !queue[0].keyed
+	for i := range queue {
+		queue[i].keyed = true
+	}
+	rejected := typed == string(escape)
+	allowed := typed == "1" || (typed == "\r" && untouched)
+	if queue[0].ToolName == toolAskQuestion || (!rejected && !allowed) {
+		return claimedPermission{}, false
+	}
+	return r.answerOldestLocked(oref, rejected), true
 }
 
 // DeliverPermission answers the request permid on oref by typing its 0-based choice into Claude's prompt,
@@ -230,6 +292,23 @@ func DeliverPermission(oref, permid string, choice int) error {
 		}
 	}
 	PublishPermission(baseds.AgentPermissionData{ORef: oref, PermId: permid, Cleared: true})
+	p.report()
+	return nil
+}
+
+// SendTyped sends input typed in oref's terminal, which answers the permission prompt there when claimTyped says so. The
+// request is claimed before the send, as DeliverPermission claims it, and input that reached no terminal answered nothing.
+func SendTyped(oref string, input []byte, send func() error) error {
+	p, answered := GlobalPermissions.claimTyped(oref, input)
+	if !answered {
+		return send()
+	}
+	PublishPermission(baseds.AgentPermissionData{ORef: oref, PermId: p.PermId, Cleared: true})
+	if err := send(); err != nil {
+		GlobalPermissions.forgetAnswer(oref)
+		return err
+	}
+	p.report()
 	return nil
 }
 

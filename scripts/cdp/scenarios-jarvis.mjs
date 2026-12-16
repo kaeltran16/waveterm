@@ -19,6 +19,45 @@ import {
     usageRateLimits,
     waitForProjectInConfig,
 } from "./scenarios-shared.mjs";
+import { agentPage } from "./agent-page-fixtures.mjs";
+
+const PET_CHANNEL = "cdp-channel";
+
+// The avatar reads the needs-you list, where a wait on a run the shell has not loaded stays undecided until it was
+// looked for. So each injected item's run joins the loaded ones; it names no conductor, so the wait is yours at once.
+const seedPetRuns = (h, runIds) =>
+    agentPage(
+        h,
+        `const { cockpitRunsAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        const runs = ${JSON.stringify(runIds)}.map((id) => ({ oid: id, id, version: 1, status: "executing", goal: id, phases: [], createdts: Date.now() }));
+        globalStore.set(cockpitRunsAtom, (prev) => ({
+            byChannel: { ...prev.byChannel, ${JSON.stringify(PET_CHANNEL)}: runs },
+            fetchedAt: { ...prev.fetchedAt, ${JSON.stringify(PET_CHANNEL)}: Date.now() },
+            loadedAt: prev.loadedAt ?? Date.now(),
+        }));
+        return true;`
+    );
+const dropPetRuns = (h) =>
+    agentPage(
+        h,
+        `const { cockpitRunsAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        globalStore.set(cockpitRunsAtom, (prev) => {
+            const { [${JSON.stringify(PET_CHANNEL)}]: _r, ...byChannel } = prev.byChannel;
+            const { [${JSON.stringify(PET_CHANNEL)}]: _f, ...fetchedAt } = prev.fetchedAt;
+            return { ...prev, byChannel, fetchedAt };
+        });
+        return true;`
+    );
+
+// the list holding only items, a minute old, until the next poll
+const setPetAttention = async (h, items) => {
+    await seedPetRuns(h, items.map((i) => i.runid));
+    await h.ev(`globalThis.__wavePetStore.setAttention(${JSON.stringify(items)}.map((i) => ({ ...i, waitingsince: Date.now() - 60000 })))`);
+};
+const clearPetAttention = async (h) => {
+    await h.ev(`globalThis.__wavePetStore?.setAttention?.([])`);
+    await dropPetRuns(h);
+};
 
 // --- jarvis avatar: the hologram in window chrome ----------------------------------------------
 // The avatar is a <canvas>, so there are no attributes to read the way the old SVG creature allowed. It
@@ -139,8 +178,7 @@ export const jarvisAvatarFaults = {
             );
         // past MOOD_TAU_MS a few times over, so the shot is the settled face and not the crossfade
         const settle = () => h.ev("new Promise((r) => setTimeout(r, 1500))");
-        const setAttention = (items) =>
-            h.ev(`globalThis.__wavePetStore.setAttention(${JSON.stringify(items)}.map((i) => ({ ...i, waitingsince: Date.now() - 60000 })))`);
+        const setAttention = (items) => setPetAttention(h, items);
         const openPeek = async () => {
             await h.ev(`document.querySelector('[aria-label="Jarvis condition"]')?.click()`);
             return polishWaitFor(h, `!!document.querySelector('[data-pet-peek]')`, 3000);
@@ -249,7 +287,7 @@ export const jarvisAvatarFaults = {
         if (ctx?.prevLink != null && ctx.prevLink !== "null") {
             await step("restore the link", () => h.ev(`globalThis.__waveLink?.set(${ctx.prevLink})`));
         }
-        await step("clear the injected attention", () => h.ev(`globalThis.__wavePetStore?.setAttention([])`));
+        await step("clear the injected attention", () => clearPetAttention(h));
         // the reload is what returns savedRateLimitsAtom to the restored snapshot
         await step("restore the rate limits", async () => {
             await h.ev(restoreLocalStorage("wave:ratelimits", ctx?.prevRate ?? null));
@@ -290,8 +328,7 @@ export const jarvisAvatarActivity = {
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         const nap = (ms) => h.ev(`new Promise((r) => setTimeout(r, ${ms}))`);
         const setWorking = (n) => h.ev(`globalThis.__wavePetStore.setWorking(${JSON.stringify(n)})`);
-        const setAttention = (items) =>
-            h.ev(`globalThis.__wavePetStore.setAttention(${JSON.stringify(items)}.map((i) => ({ ...i, waitingsince: Date.now() - 60000 })))`);
+        const setAttention = (items) => setPetAttention(h, items);
         const opacity = async () =>
             Number(await h.ev(`getComputedStyle(document.querySelector('[aria-label="Jarvis condition"]')).opacity`));
         // the scene is published by the frame loop, so the count lands a frame after setWorking
@@ -401,7 +438,7 @@ export const jarvisAvatarActivity = {
             }
         };
         await step("release the working count", () => h.ev(`globalThis.__wavePetStore?.setWorking(null)`));
-        await step("clear the injected attention", () => h.ev(`globalThis.__wavePetStore?.setAttention([])`));
+        await step("clear the injected attention", () => clearPetAttention(h));
         if (ctx?.mediaEmulated) {
             await step("clear the media emulation", () => h.cdp("Emulation.setEmulatedMedia", { features: [] }));
         }
@@ -627,7 +664,7 @@ export const jarvisPeek = {
             "1. keyboard open renders a labelled dialog of header/queue/composer and focuses its container",
             creatureFocused === true &&
                 structure?.role === "dialog" &&
-                structure?.label === "No runs or questions waiting" &&
+                structure?.label === "Nothing waiting on you" &&
                 structure?.shape === "quiet" &&
                 structure?.header === true &&
                 structure?.queue === true &&
@@ -661,7 +698,7 @@ export const jarvisPeek = {
             ctx.reset === true &&
                 structure?.updatesDrawer === false &&
                 ABSENCE.test(structure?.text ?? "") === false &&
-                structure?.text.includes("No runs or questions waiting") === true &&
+                structure?.text.includes("Nothing waiting on you") === true &&
                 // the fix: dead only when there is genuinely nowhere to send. The composer used to read the
                 // Jarvis surface's selection, which nothing sets at boot, so it was dead on every surface.
                 structure?.inputDisabled === !structure?.destPresent &&
@@ -822,6 +859,7 @@ export const jarvisPeek = {
         // the Final's fresh profile has no project, so the composer is disabled and `/` cannot focus it. Step 3
         // covered that branch above; register two now so steps 6-8 exercise a live composer.
         const dest = await arrangeJarvisPeekDest(h, ctx);
+        await seedPetRuns(h, ["cdp-1", "cdp-2"]);
         const busyArranged = await h.ev(`(() => {
             const store = globalThis.__wavePetStore;
             const panel = document.querySelector('[data-pet-peek]');
@@ -1109,6 +1147,7 @@ export const jarvisPeek = {
         const UNVERIFIED_KEY = "run-unverified:cdp-unverified";
         const CONFLICT_KEY = "run-land-held:cdp-conflict";
         const FAILED_KEY = "run-land-held:cdp-failed";
+        await seedPetRuns(h, ["cdp-scan", "cdp-run-unverified", "cdp-conflict", "cdp-failed"]);
         await h.ev(`localStorage.setItem(${JSON.stringify(JARVIS_PEEK_DEV_ITEMS_KEY)}, JSON.stringify([
             ${waitingItem("workflow-scan", SCAN_KEY, "Decide", { oref: "workflowscan:cdp-scan", runid: "cdp-scan" })},
             ${waitingItem("run-unverified", UNVERIFIED_KEY, "Review", { channelid: "cdp-channel" })},
@@ -1137,13 +1176,13 @@ export const jarvisPeek = {
         const toned = (row, tone) => row != null && row.dot.includes(tone) && !row.dot.includes("bg-edge-strong");
         await h.shot("cdp-shots/jarvis-peek-kinds.png");
         rec(
-            "12. a workflow scan and an unverified run read by name with a toned dot, under a title that counts runs or questions",
+            "12. a workflow scan and an unverified run read by name with a toned dot, under a title that counts what waits on you",
             rowsShown === true &&
                 kindRows.scan?.text.startsWith("Workflow scan · ") === true &&
                 kindRows.unverified?.text.startsWith("Unverified · ") === true &&
                 toned(kindRows.scan, "bg-accent") &&
                 toned(kindRows.unverified, "bg-warning") &&
-                /^\d+ runs or questions waiting$/.test(kindRows.title),
+                /^\d+ things waiting on you$/.test(kindRows.title),
             JSON.stringify({ rowsShown, kindRows })
         );
 
@@ -1371,6 +1410,7 @@ export const jarvisMotion = {
             return true;
         })()`);
         await settle(200);
+        await seedPetRuns(h, ["cdp-motion"]);
         const pushed = await h.ev(`(() => {
             const mod = globalThis.__wavePetStore;
             if (mod == null) return "petstore test hook not exposed (dev build?)";
@@ -1445,6 +1485,7 @@ export const jarvisMotion = {
             } catch {}
             return true;
         })()`);
+        await dropPetRuns(h);
         await h.goto("cockpit");
     },
 };

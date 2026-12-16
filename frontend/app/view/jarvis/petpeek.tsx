@@ -14,8 +14,8 @@
 import { computeEntrances, initialEntranceState, MOTION, paneReveal, popoverReveal } from "@/app/element/motiontokens";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { attentionAtom } from "@/app/view/agents/attentionstore";
 import { activeChannelAtom } from "@/app/view/agents/channelsstore";
+import { needsYouAtomFor } from "@/app/view/agents/cockpitsessionstore";
 import { InlineMarkdown } from "@/app/view/agents/inlinemarkdown";
 import { MarkdownMessage } from "@/app/view/agents/markdownmessage";
 import { projectListAtom, rowsWithChannel } from "@/app/view/agents/projectsstore";
@@ -108,6 +108,15 @@ const ROW_DOT: Record<string, string> = {
     "workflow-scan": "bg-accent",
     "run-unverified": "bg-warning",
     "worker-orphan": "bg-accent",
+    "agent-permission": "bg-accent",
+    "agent-trust": "bg-accent",
+    "agent-dialog": "bg-accent",
+    brainstorm: "bg-accent",
+    "chunk-blocked": "bg-warning",
+    "initiative-checkin": "bg-accent",
+    "initiative-review": "bg-accent",
+    "initiative-held": "bg-warning",
+    "initiative-done": "bg-accent",
 };
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
@@ -324,7 +333,7 @@ function QueueRow({
                         />
                         {rowKindLabel(row.kind)} · {ageLabel(Math.max(0, now - row.waitingsince))}
                     </div>
-                    {/* only kinds whose text is the payload get a detail — see DETAIL_KINDS. An escalation IS
+                    {/* only kinds whose text is the payload get a detail — see BOILERPLATE_KINDS. An escalation IS
                         its question, so it shows rather than hiding behind a click; a long one is cut by
                         height and opens in place. */}
                     {row.detail != null ? (
@@ -556,7 +565,7 @@ export function PetPeek({
     const peekItem = useAtomValue(peekItemAtom);
     const facts = useAtomValue(peekFactsAtom);
     const said = useAtomValue(petSaidAtom);
-    const items = useAtomValue(attentionAtom);
+    const items = useAtomValue(needsYouAtomFor(model));
     const agents = useAtomValue(model.agentsAtom);
     // one channel per project in the shared list: the reply goes to a project, never a leftover channel
     const projectRows = useAtomValue(projectListAtom);

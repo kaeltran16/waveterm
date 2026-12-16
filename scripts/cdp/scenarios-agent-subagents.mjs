@@ -12,6 +12,7 @@ import {
     closeTabs,
     focusAgent,
     makeTab,
+    offIdleLine,
     pinDefaultView,
     restoreDefaultView,
     restoreRoster,
@@ -131,6 +132,7 @@ export default function (_kit) {
                             transcriptPath: ctx.parentPath,
                         },
                     ]);
+                    await offIdleLine(h, [tabId]);
                     await focusAgent(h, tabId);
                 } catch (e) {
                     ctx.arrangeError = String(e?.message ?? e);
@@ -145,13 +147,13 @@ export default function (_kit) {
                     return steps;
                 }
 
-                await polishWaitFor(h, `${flatOf(HEADER_PILL)} === "standing by"`, LOAD_WAIT_MS);
+                await polishWaitFor(h, `${flatOf(HEADER_PILL)} === "watching"`, LOAD_WAIT_MS);
                 const pill1 = await h.ev(flatOf(HEADER_PILL));
                 const resume1 = await h.ev(railHasResume);
-                await h.shot("cdp-shots/agent-subagents-1-standing-by.png");
+                await h.shot("cdp-shots/agent-subagents-1-watching.png");
                 rec(
-                    "1. a running background subagent holds the header at standing by, and the rail offers no Resume",
-                    pill1 === "standing by" && !resume1,
+                    "1. a running background subagent holds the header at watching, and the rail offers no Resume",
+                    pill1 === "watching" && !resume1,
                     JSON.stringify({ pill: pill1, resume: resume1 })
                 );
 
@@ -175,7 +177,7 @@ export default function (_kit) {
                 );
                 await polishWaitFor(
                     h,
-                    `${flatOf(HEADER_PILL)} === "idle" && ${railSubState} === "success"`,
+                    `${flatOf(HEADER_PILL)} === "your turn" && ${railSubState} === "success"`,
                     FINISH_WAIT_MS
                 );
                 const pill3 = await h.ev(flatOf(HEADER_PILL));
@@ -183,8 +185,8 @@ export default function (_kit) {
                 const resume3 = await h.ev(railHasResume);
                 await h.shot("cdp-shots/agent-subagents-3-finished.png");
                 rec(
-                    "3. its completed task notification turns the header idle and the subagent done",
-                    pill3 === "idle" && sub3 === "success",
+                    "3. its completed task notification turns the header to your turn and the subagent done",
+                    pill3 === "your turn" && sub3 === "success",
                     JSON.stringify({ pill: pill3, subagent: sub3, resume: resume3 })
                 );
 

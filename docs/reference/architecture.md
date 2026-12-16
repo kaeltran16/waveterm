@@ -57,6 +57,7 @@ It is no longer the sole entry: `frontend/tauri/popup.tsx` (page `popup.html`, a
 
 - **Only the Agent surface stays mounted** when off-screen (hidden via `display:none`, so its live xterm is never torn down and re-fitted at a stale size). Every other surface unmounts on switch — surface-local `useState` is lost, so persist anything survival-worthy in a per-entity jotai atom.
 - Cross-surface concerns (pending-launch pruning, ask-draft reset, channel priming) live in the always-mounted shell, not in a surface.
+- **What waits on you is one list.** The server lists every wait it can see (`pkg/jarvis/attention.go`, polled into `attentionstore.ts`, which only `cockpitsessionstore.ts` reads); the window adds what only it knows (a brainstorm or kickoff file that waits, whether a live lead or conductor has a run's wait, and the five-minute clock that hands it to you) and publishes the result (`needsYouAtomFor`). Hub's chip, tray and rows, the nav badges, Ctrl+P, the Cockpit, the avatar, the popup and the taskbar all read that list. **Every run, agent and chunk word comes from `view/agents/statuswords.ts`** (`runWord`, `STANDING_WORDS`, `chunkWord`); `docs/reference/status-words.md` lists the words, who has each wait, and the few word functions that stay outside it.
 
 Frontend structure:
 

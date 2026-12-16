@@ -14,6 +14,9 @@
 // Then, over a roster of their own (docs/superpowers/specs/2026-12-15-answers-and-stopped-agents-design.md): stopped
 // lead (an autonomous one given up on, beside one Arc is restarting), stopped quick worker (its tile comes and goes
 // with the stop) and plan review title.
+//
+// Last, two leads whose tabs still carry their goal's name (docs/superpowers/specs/2026-12-16-needs-you-list-and-status-words-design.md):
+// planning (a lead writing its plan) and wrapping up (a lead whose final stage passed), each under its run's title.
 
 import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
 import { VIEW_WIDE } from "./scenarios-cockpit-thumbs.mjs";
@@ -42,9 +45,13 @@ const STOP = {
     worker: { id: "lead-tile-worker", name: "Rename a flag", run: uuid(12) },
     review: { id: "lead-tile-review", name: "Bench harness", run: uuid(13) },
 };
+const WORDS = {
+    plan: { id: "lead-tile-plan", name: "Build Tally: category totals by month.", run: uuid(14), title: "Category totals by month" },
+    wrap: { id: "lead-tile-wrap", name: "Add a theme picker to Settings", run: uuid(15), dag: uuid(16), title: "Theme picker" },
+};
 // the tiles drawn while the worker's run is live, which has none
 const STOP_IDS = [STOP.lead.id, STOP.returning.id, STOP.review.id, PLAIN[0]];
-const READ_IDS = [...ALL_IDS, ...Object.values(STOP).map((l) => l.id)];
+const READ_IDS = [...ALL_IDS, ...[...Object.values(STOP), ...Object.values(WORDS)].map((l) => l.id)];
 const STOP_WAITS = [`${NAME}:lead-stopped`, `${NAME}:worker-stopped`];
 // DOC_REVIEW_COPY in frontend/app/view/agents/docreview.ts
 const REVIEW_TITLE = "The plan review failed twice. Proceed as the lead proposes?";
@@ -245,6 +252,36 @@ function stoppedFixture(now) {
     };
 }
 
+// one lead at work on a plan not in yet, one at its prompt whose tasks all merged and whose final stage passed
+function wordsFixture(now) {
+    const lead = ({ id, name, run }, over) => ({
+        id,
+        name,
+        project: "waveterm",
+        task: "",
+        state: "working",
+        activeMs: 3 * MIN,
+        agent: "claude",
+        blockId: `${id}-blk`,
+        transcriptPath: `C:\\arc-verify-lead-tile\\${id}.jsonl`,
+        runId: run,
+        ...over,
+    });
+    const { plan, wrap } = WORDS;
+    return {
+        agents: [lead(plan), lead(wrap, { state: "idle", idleSince: now - MIN, atPrompt: true, activeMs: undefined })],
+        objects: [
+            runOf(plan, now, { title: undefined, goal: plan.title, status: "planning" }),
+            {
+                ...dagOf(wrap, WATCH_TASKS.map((label, i) => task(label, i, WATCH_TASKS.length, 0, now)), now),
+                status: "done",
+                final: { state: "passed", round: 1, startedts: now - 4 * MIN },
+            },
+            runOf(wrap, now, { title: wrap.title, goal: wrap.name }),
+        ],
+    };
+}
+
 // each fixture tile as the DOM draws it: its visible lead line (one of the two widths shows), the bar and the footer
 const READ = `(() => {
     const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
@@ -277,6 +314,7 @@ const READ = `(() => {
         return [id, {
             w: t.offsetWidth,
             state: t.dataset.thumbState,
+            name: flat(t.querySelector("[data-thumb-name]")),
             chip: flat(t.querySelector("[data-state-chip]")),
             footerH: f?.offsetHeight ?? 0,
             width: line?.dataset.leadLine ?? null,
@@ -337,7 +375,7 @@ function mergeNext(h, ctx, merged, version) {
         const before = { fill: getComputedStyle(seg()).backgroundColor, count: flat(count()) };
         const d = ${JSON.stringify(dag)};
         WOS.updateWaveObject({ updatetype: "update", otype: "dag", oid: d.oid, obj: d });
-        const want = ${JSON.stringify(` of ${WATCH_TASKS.length} · ${WATCH_RUNNING - (merged - WATCH_MERGED)} workers`)};
+        const want = ${JSON.stringify(`/${WATCH_TASKS.length} tasks · ${WATCH_RUNNING - (merged - WATCH_MERGED)} workers`)};
         await until(() => flat(count()).endsWith(want), ${WAIT_MS});
         const tick = count().querySelector(".tabular-nums");
         const first = { fill: getComputedStyle(seg()).backgroundColor, tickParts: tick?.children.length ?? 0, count: flat(count()) };
@@ -391,18 +429,18 @@ export const LEAD_TILE_SCENARIOS = [
             }
             const plainH = (b) => b[PLAIN[0]]?.footerH;
 
-            // watching: the running tasks, the rest as a count, then where the run is
+            // watching: the running tasks, the rest as a count, then how many are merged
             const watchOk = await tileOf(h, LEAD.watch.id, `(t) => t?.chip === "Watching" && t.count !== ""`);
             const b1 = await read(h);
             await h.shot(SHOT(1, "lead-states"));
             const watch = b1[LEAD.watch.id];
             rec(
-                "watching: an idle lead whose workers run reads Watching; its footer is the bar (a segment per task) and one wide line naming the first two running tasks and '5 more', then 'Task 4 of 12 · 7 workers', as tall as an ordinary tile's footer",
+                "watching: an idle lead whose workers run reads Watching; its footer is the bar (a segment per task) and one wide line naming the first two running tasks and '5 more', then '3/12 tasks · 7 workers', as tall as an ordinary tile's footer",
                 watchOk &&
                     watch.w >= NARROW_TILE_PX &&
                     watch.width === "wide" &&
                     watch.text === `${WATCH_TASKS[3]}, ${WATCH_TASKS[4]}, 5 more` &&
-                    watch.count === "Task 4 of 12 · 7 workers" &&
+                    watch.count === "3/12 tasks · 7 workers" &&
                     watch.countWhole &&
                     !watch.yours &&
                     !watch.warning &&
@@ -433,13 +471,13 @@ export const LEAD_TILE_SCENARIOS = [
             await h.shot(SHOT(2, "your-turn"));
             const turn = b2[LEAD.turn.id];
             rec(
-                "your-turn: a run wait that is yours reads Your turn, counts in 'on your turn', and the line reads 'Final failed · waits on you' in the waiting color beside '12 of 12 tasks', the footer no taller",
+                "your-turn: a run wait that is yours reads Your turn, counts in 'on your turn', and the line reads 'Final failed · waits on you' in the waiting color beside '12/12 tasks', the footer no taller",
                 held?.owner === "you" &&
                     turnOk &&
                     turn.state === "turn" &&
                     turn.text === "Final failed · waits on you" &&
                     turn.warning &&
-                    turn.count === "12 of 12 tasks" &&
+                    turn.count === "12/12 tasks" &&
                     turn.countWhole &&
                     turn.bar?.parts.every((p) => p === "merged") &&
                     turn.footerH === plainH(b2) &&
@@ -452,9 +490,9 @@ export const LEAD_TILE_SCENARIOS = [
             // asks: an open question before any plan
             const asks = b2[LEAD.asks.id];
             rec(
-                "asks: a lead with an open question and no plan reads Asks you; its footer reads 'Writing the plan' with no bar and no count, as tall",
-                asks?.chip === "Asks you" &&
-                    asks.text === "Writing the plan" &&
+                "asks: a lead with an open question and no plan reads Asking; its footer reads 'Planning' with no bar and no count, as tall",
+                asks?.chip === "Asking" &&
+                    asks.text === "Planning" &&
                     asks.bar == null &&
                     asks.count === "" &&
                     !asks.warning &&
@@ -532,12 +570,12 @@ export const LEAD_TILE_SCENARIOS = [
             const merged = await mergeNext(h, ctx, WATCH_MERGED + 1, 2);
             await h.shot(SHOT(5, "merge"));
             rec(
-                "merge: when a task merges its segment eases from the working fill to the merged one, and the count rolls to 'Task 5 of 12 · 6 workers'",
+                "merge: when a task merges its segment eases from the working fill to the merged one, and the count rolls to '4/12 tasks · 6 workers'",
                 merged?.first.tickParts === 2 &&
                     merged.first.fill !== merged.settled.fill &&
                     merged.before.fill !== merged.settled.fill &&
                     merged.settled.part === "merged" &&
-                    merged.settled.count === "Task 5 of 12 · 6 workers",
+                    merged.settled.count === "4/12 tasks · 6 workers",
                 JSON.stringify(merged)
             );
 
@@ -555,7 +593,7 @@ export const LEAD_TILE_SCENARIOS = [
                 reduced?.first.tickParts === 0 &&
                     reduced.first.fill === reduced.settled.fill &&
                     reduced.before.fill !== reduced.settled.fill &&
-                    reduced.first.count === "Task 6 of 12 · 5 workers" &&
+                    reduced.first.count === "5/12 tasks · 5 workers" &&
                     reduced.settled.part === "merged",
                 JSON.stringify(reduced)
             );
@@ -568,7 +606,7 @@ export const LEAD_TILE_SCENARIOS = [
                 `long-plan: a plan of ${LONG.total} tasks (over ${STRIP_MAX}) draws one plain bar of merged and working; its footer is as tall as one of twelve and an ordinary tile's, the long names cut on one line`,
                 long?.bar?.kind === "plain" &&
                     JSON.stringify(long.bar.parts) === JSON.stringify(["merged", "working"]) &&
-                    long.count === `Task ${LONG.merged + 1} of ${LONG.total} · ${LONG.running} workers` &&
+                    long.count === `${LONG.merged}/${LONG.total} tasks · ${LONG.running} workers` &&
                     long.countWhole &&
                     long.text.startsWith(LONG_NAME(LONG.merged)) &&
                     long.textCut &&
@@ -592,14 +630,14 @@ export const LEAD_TILE_SCENARIOS = [
             const nl = b4[LEAD.long.id];
             const leads = Object.values(LEAD).map((l) => b4[l.id]);
             rec(
-                "narrow: eight sessions at 1440px; a lead tile under 400px names one running task and the rest as a count, the count reading '6/12 · 5 workers'; long names are cut and no line wraps or grows the footer",
+                "narrow: eight sessions at 1440px; a lead tile under 400px names one running task and the rest as a count, the count reading '5/12 · 5 workers'; long names are cut and no line wraps or grows the footer",
                 narrowed &&
                     nw.text === `${WATCH_TASKS[5]}, 4 more` &&
-                    nw.count === "6/12 · 5 workers" &&
+                    nw.count === "5/12 · 5 workers" &&
                     nl.width === "narrow" &&
                     nl.text === `${LONG_NAME(LONG.merged)}, 2 more` &&
                     nl.textCut &&
-                    nl.count === `${LONG.merged + 1}/${LONG.total} · ${LONG.running} workers` &&
+                    nl.count === `${LONG.merged}/${LONG.total} · ${LONG.running} workers` &&
                     b4[LEAD.turn.id].count === "12/12" &&
                     leads.every((t) => t.footerH === plainH(b4) && t.countWhole && (t.lineH === 18 || t.lineH === 0)),
                 JSON.stringify({ narrowed, leads, plain: b4[PLAIN[0]] })
@@ -715,6 +753,37 @@ export const LEAD_TILE_SCENARIOS = [
                 reviewAsk?.ask === `${REVIEW_TITLE}2 options · Space to answer`,
                 JSON.stringify(reviewAsk)
             );
+
+            // planning, wrapping up: a run's word where no task runs, under its run's title
+            const w = wordsFixture(ctx.now);
+            await stopWaits([], []);
+            await putObjects(h, w.objects);
+            await setRoster(h, [...w.agents, ...ctx.f.agents.filter((a) => a.id === PLAIN[0])]);
+            await waitTiles(h, `(b) => b[${JSON.stringify(WORDS.plan.id)}]?.text && b[${JSON.stringify(WORDS.wrap.id)}]?.text && b[${JSON.stringify(STOP.review.id)}] == null`);
+            await h.ev(`new Promise((r) => setTimeout(r, ${SETTLE_MS}))`);
+            const b6 = await read(h);
+            await h.shot(SHOT(10, "planning-and-wrapping-up"));
+            const planning = b6[WORDS.plan.id];
+            const wrapping = b6[WORDS.wrap.id];
+            rec(
+                "planning: a lead writing its plan has a tile named by its run, not by its tab, reading Working; its footer reads 'Planning' with no count",
+                planning?.name === WORDS.plan.title &&
+                    planning.chip === "Working" &&
+                    planning.text === "Planning" &&
+                    planning.count === "" &&
+                    planning.bar == null &&
+                    planning.footerH === plainH(b6),
+                JSON.stringify(planning)
+            );
+            rec(
+                "wrapping up: a lead at its prompt whose final stage passed has a tile named by its run, reading Watching; its footer reads 'Lead wrapping up' beside '12/12 tasks', not that its tasks are merged",
+                wrapping?.name === WORDS.wrap.title &&
+                    wrapping.chip === "Watching" &&
+                    wrapping.text === "Lead wrapping up" &&
+                    !wrapping.warning &&
+                    wrapping.count === "12/12 tasks",
+                JSON.stringify(wrapping)
+            );
             return steps;
         },
         async teardown(h) {
@@ -737,7 +806,7 @@ export const LEAD_TILE_SCENARIOS = [
                     localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
                     const A = await mod("app/view/agents/attentionstore.ts");
                     await A.loadAttention();
-                    const objs = ${JSON.stringify([...Object.values(LEAD), ...Object.values(STOP)].flatMap((l) => [["run", l.run], ...(l.dag ? [["dag", l.dag]] : [])]))};
+                    const objs = ${JSON.stringify([...Object.values(LEAD), ...Object.values(STOP), ...Object.values(WORDS)].flatMap((l) => [["run", l.run], ...(l.dag ? [["dag", l.dag]] : [])]))};
                     for (const [otype, oid] of objs) WOS.updateWaveObject({ updatetype: "delete", otype, oid });
                     return true;`
                 );

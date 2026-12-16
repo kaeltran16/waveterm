@@ -12,13 +12,15 @@
 // reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), alt-keys
 // (Alt+arrows resize the selected tile, and shake it when it cannot), keys (the board keys), hub-link (the header's
 // link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed tile's body), zoom-keys (the zoom's morph
-// from the tile and back, and the zoom keys). The
-// runs with no conductor (kf, mh, bfx) have no tile: they count in the Hub link only.
+// from the tile and back, and the zoom keys), permission (an agent at a permission prompt) and lead-has (the failed
+// Final once its lead has it, on the lead's own tile). The
+// runs with no conductor (kf, mh, bfx, old) have no tile: they count in the Hub link only.
 // Keys are dispatched as keydown events on the surface from page JS: CDP Input.dispatchKeyEvent often never reaches
 // the WebView. Each session has a block id no server knows, so its Rendered view mounts in the zoom.
 
 import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { SURFACE_LABEL } from "./attach.mjs";
+import { inSight } from "./scenarios-shared.mjs";
 
 const NAME = "cockpit-thumbs";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -30,6 +32,11 @@ export const CHANNEL = "c7a1e0f2-3b4d-4c5e-8f60-71829a3b4c5d";
 export const tx = (id) => `${DIR}\\${id}.jsonl`;
 const WAIT_MS = 10_000;
 // the failed-Final run's dag, so its Run tab draws the Final row its wait sits under
+// past the seven days Hub keeps a quiet run live (QUIET_MS in statuswords.ts)
+const OLD_RUN_MS = 8 * 24 * 60 * MIN;
+// the lead of ft's run, which joins for the last steps, and what nas is asked there
+const LEAD = { id: "cthumbs-lead", name: "Build the feature tables" };
+const PERMISSION_TEXT = "Allow this command? python gen_parser.py --dataset nas-31";
 const DAG_FT = "d4f2c19e-1a2b-4c3d-8e4f-5a6b7c8d9e10";
 const FT_TASKS = 5;
 // earlier turns of the conductor zoomed first, so the zoom is timed with a transcript of some length mounting
@@ -63,16 +70,18 @@ export const R = {
     av: { id: "c3e0d917-1a2b-4c3d-8e4f-5a6b7c8d9e06", title: "Avro schema registry cutover", by: "kafka" },
     kf: { id: "1b3d4a7d-1a2b-4c3d-8e4f-5a6b7c8d9e07", title: "Batch of known-cause fixes", by: null },
     mh: { id: "5e136144-1a2b-4c3d-8e4f-5a6b7c8d9e08", title: "Memory hygiene", by: null },
+    old: { id: "2d6f8b14-1a2b-4c3d-8e4f-5a6b7c8d9e11", title: "Port the settings page", by: null },
     bfx: { id: "c0aab0ed-1a2b-4c3d-8e4f-5a6b7c8d9e09", title: "Fix the board forwarder roster loop", by: null },
 };
-// what the fixture adds to the Hub link: live runs (ft, rf, av, the held kf, mh), and runs whose wait is yours (ft,
-// its conductor on Your turn; kf, with no conductor)
+// what the fixture adds to the Hub link: live runs (ft, rf, av, the held kf, mh; old has been quiet past Hub's seven
+// days), and runs whose wait is yours (ft,
+// whose lead handed its block over; kf, with no conductor)
 const HUB_LIVE = 5;
 const HUB_WAITS = 2;
 
 const blockId = (k) => `cthumbs-blk-${k}`;
 
-const KEY = { ft: `${NAME}:ft-final`, rf: `${NAME}:rf-ask`, av: `${NAME}:av-plan`, kf: `${NAME}:kf-land` };
+const KEY = { nas: `permission:block:cthumbs-blk-nas`, ft: `${NAME}:ft-final`, rf: `${NAME}:rf-ask`, av: `${NAME}:av-plan`, kf: `${NAME}:kf-land` };
 
 function fixture(now) {
     const agent = (k, over) => ({
@@ -186,6 +195,7 @@ function fixture(now) {
         run("kf", { status: "done", completedts: now - 2 * MIN, land: { state: "held" } }),
         run("mh", { status: "running" }),
         run("bfx", landed),
+        run("old", { status: "running", createdts: now - OLD_RUN_MS }),
     ];
     const digest = (over) => ({ dagversion: 1, health: "", counts: { total: 0, done: 0 }, ...over });
     const digests = {
@@ -207,7 +217,7 @@ function fixture(now) {
     const items = [
         item("ft", "dag-blocked", "The final stage failed on step 3, bench", "Review"),
         item("rf", "ask", "keep the old Final panel beside the new one?", "Answer"),
-        item("av", "dag-blocked", "Plan to approve · 4 tasks", "Review"),
+        item("av", "ask", "Plan to approve · 4 tasks", "Answer"),
         item("kf", "run-land-held", "Landing held: main moved", "Land"),
     ];
     const dags = [
@@ -256,6 +266,9 @@ const READ = `(() => {
             chip: flat(t.querySelector("[data-state-chip]")),
             // the tile's header row: dot, name, chip, age
             head: flat(name?.parentElement),
+            ask: [...(t.querySelector("[data-thumb-ask]")?.children ?? [])].map(flat),
+            scan: t.querySelector("[data-thumb-scan]") != null,
+            lead: flat([...t.querySelectorAll("[data-lead-line]")].find((l) => getComputedStyle(l).display !== "none")?.querySelector("[data-lead-text]")),
             name: flat(name),
             nameTitle: name?.getAttribute("title") ?? null,
             footer: flat(footer),
@@ -529,9 +542,10 @@ export const cockpitThumbs = {
                 for (const r of f.runs) WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: r.oid, obj: r });
                 WOS.updateWaveObject({ updatetype: "update", otype: "channel", oid: ${JSON.stringify(CHANNEL)},
                     obj: { otype: "channel", oid: ${JSON.stringify(CHANNEL)}, version: 1, name: "cockpit-thumbs fixture" } });
+                // read after the waits below open, or ft's block, which its lead handed over, stays undecided
                 globalStore.set(C.cockpitRunsAtom, (prev) => ({
                     byChannel: { ...prev.byChannel, ${JSON.stringify(CHANNEL)}: f.runs },
-                    fetchedAt: { ...prev.fetchedAt, ${JSON.stringify(CHANNEL)}: Date.now() },
+                    fetchedAt: { ...prev.fetchedAt, ${JSON.stringify(CHANNEL)}: Date.now() + ${MIN} },
                     loadedAt: prev.loadedAt ?? Date.now(),
                 }));
                 localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, JSON.stringify(f.items));
@@ -571,6 +585,8 @@ export const cockpitThumbs = {
         );
         // the board's first stop, pinned: the selected tile previews its runs
         await setCursor(h, S.det.id);
+        // the running rings turn only while the window is in sight
+        const sight = await inSight(h);
         const b = await read(h);
         await h.shot(SHOT(1, "grid"));
         const chips = Object.fromEntries(GRID.map((k) => [k, thumb(b, k)?.chip]));
@@ -594,7 +610,7 @@ export const cockpitThumbs = {
             "grid: six tiles in all four states with the polished face (the project after the name, and in its tooltip); each unselected footer one line, 'No runs today' or the run a zoom shows first as title, stage, count: the Working conductor's wait muted 'conductor has it'; the selected Your turn conductor's footer lists both its runs, its failed Final amber 'waits on you' first; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no CSS or infinite animation in a tile but a Working tile's scan sweep, a running step's ring turning on the pulse driver",
             same(chips, {
                 det: "Your turn",
-                plan: "Asks you",
+                plan: "Asking",
                 ws: "Watching",
                 kafka: "Working",
                 nas: "Working",
@@ -628,7 +644,12 @@ export const cockpitThumbs = {
                 turns.length > 0 &&
                 turns.every(([, first, next]) => first != null && next != null && first !== next) &&
                 fixtureThumbs.every((t) => t.animated === 0 && t.infinite === 0),
-            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), detSelected: det?.selected, det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]), turns })
+            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), detSelected: det?.selected, det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]), sight, turns })
+        );
+        rec(
+            "hub-live: the 'Runs in Hub' link counts the fixture's unfinished runs without the one begun eight days ago that nothing waits on, as Hub's own count does",
+            b.hub?.live === hubWant.live,
+            JSON.stringify({ hubBase: ctx.hubBase, hub: b.hub, want: hubWant })
         );
         const seeded = await waitGrid(h, WIDE6);
         const g = await read(h);
@@ -646,11 +667,11 @@ export const cockpitThumbs = {
             const P = await mod("app/view/agents/attentionpopup.ts");
             const model = agentsModel();
             const key = ${JSON.stringify(KEY.rf)};
-            const before = globalStore.get(C.outwardAttentionAtomFor(model));
+            const before = globalStore.get(C.needsYouAtomFor(model));
             const track = globalStore.get(C.escalationStateAtom)[key];
             if (track == null) return { error: "the wait has no escalation track" };
             globalStore.set(C.escalationStateAtom, (prev) => ({ ...prev, [key]: { ...prev[key], watchedMs: M.WAIT_TIMER_MS } }));
-            const after = globalStore.get(C.outwardAttentionAtomFor(model));
+            const after = globalStore.get(C.needsYouAtomFor(model));
             const bubble = P.popupBubble(before, after, false);
             return { beforeHas: before.some((i) => i.key === key), afterHas: after.some((i) => i.key === key), bubble };`
         );
@@ -984,7 +1005,7 @@ export const cockpitThumbs = {
         const collapsed = await waitZoom(h, `(z) => z?.id === ${JSON.stringify(S.plan.id)} && !z.ask`);
         await h.shot(SHOT(8, "zoom-asks-answered"));
         rec(
-            "zoom-asks: an Asks you session zoomed shows its answer bar above the composer and its pane on its landed run; answering collapses the bar",
+            "zoom-asks: an Asking session zoomed shows its answer bar above the composer and its pane on its landed run; answering collapses the bar",
             asksShown &&
                 za.state === "asks" &&
                 za.askAboveComposer &&
@@ -1138,6 +1159,67 @@ export const cockpitThumbs = {
         );
         await clearZoom(h);
         await h.goto("cockpit");
+
+        // permission and lead-has: nas stops at a permission prompt, and ft's lead, its tile in place of Next steps,
+        // has the failed Final the conductor's footer called yours
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            const A = await mod("app/view/agents/attentionstore.ts");
+            const D = await mod("app/view/agents/devmock.ts");
+            const K = await mod("app/view/agents/agentcontrollerstore.ts");
+            for (const b of ${JSON.stringify(Object.keys(S).map(blockId))}) globalStore.set(K.getStartErrorAtom(b), undefined);
+            const lead = ${JSON.stringify(LEAD)};
+            const now = Date.now();
+            const led = (r) => (r.id === ${JSON.stringify(R.ft.id)}
+                ? { ...r, version: r.version + 1, mode: "orchestrator", autonomous: false, phases: [{ workerorefs: ["tab:" + lead.id] }] } : r);
+            globalStore.set(C.cockpitRunsAtom, (prev) => ({ ...prev, byChannel: { ...prev.byChannel,
+                ${JSON.stringify(CHANNEL)}: prev.byChannel[${JSON.stringify(CHANNEL)}].map(led) } }));
+            const run = globalStore.get(C.cockpitRunsAtom).byChannel[${JSON.stringify(CHANNEL)}].find((r) => r.id === ${JSON.stringify(R.ft.id)});
+            WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: run.oid, obj: run });
+            globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) => (a.id !== ${JSON.stringify(S.next.id)} ? a
+                : { id: lead.id, name: lead.name, task: "", project: "cyber-anomaly-detector", agent: "claude", state: "working",
+                    activeMs: 1000, runId: ${JSON.stringify(R.ft.id)}, blockId: lead.id + "-blk", transcriptPath: ${JSON.stringify(tx("lead"))} })));
+            const items = JSON.parse(localStorage.getItem(${JSON.stringify(DEV_ITEMS_KEY)})).map((i) => (i.key === ${JSON.stringify(KEY.ft)} ? { ...i, leadhas: true } : i));
+            items.push({ key: ${JSON.stringify(KEY.nas)}, kind: "agent-permission", oref: ${JSON.stringify(`tab:${S.nas.id}`)}, source: ${JSON.stringify(S.nas.name)},
+                text: ${JSON.stringify(PERMISSION_TEXT)}, action: "Answer", phaseidx: 0, waitingsince: now - ${MIN} });
+            localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, JSON.stringify(items));
+            await A.loadAttention();
+            // the block was yours while no lead had it, and once yours it stays so: the lead's wait starts over
+            globalStore.set(C.escalationStateAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(${JSON.stringify(KEY.ft)}))));
+            C.stepCockpit(agentsModel());
+            return true;`
+        );
+        const reached = await waitBoard(
+            h,
+            `(b) => b.thumbs.find((t) => t.id === ${JSON.stringify(S.nas.id)})?.state === "asks" && b.thumbs.some((t) => t.id === ${JSON.stringify(LEAD.id)} && t.lead !== "")`
+        );
+        const ftOwner = await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); return globalStore.get(C.runWaitAtom(${JSON.stringify(R.ft.id)}))?.owner ?? null;`
+        );
+        await h.ev("new Promise((r) => setTimeout(r, 500))");
+        const p = await read(h);
+        await h.shot(SHOT(13, "permission-and-lead-has"));
+        const nas = thumb(p, "nas");
+        rec(
+            "permission: an agent at a permission prompt reads Asking, with no progress line, and says what it waits for: the command it wants to run, and that Space answers it",
+            nas?.chip === "Asking" && !nas.scan && same(nas.ask, [PERMISSION_TEXT, "Space to answer"]),
+            JSON.stringify({ reached, nas })
+        );
+        const leadTile = p.thumbs.find((t) => t.id === LEAD.id);
+        const detLine = thumb(p, "det")?.runs.find((r) => r.id === R.ft.id);
+        rec(
+            "lead-has: a failed Final its lead works on reads 'Final failed · lead has it' on the lead's own tile, named by its run and Working, and muted on the tile of the session that started it",
+            reached &&
+                leadTile.name === R.ft.title &&
+                leadTile.chip === "Working" &&
+                leadTile.lead === "Final failed · lead has it" &&
+                detLine?.text === "Final failed · lead has it" &&
+                detLine.tone === "conductor" &&
+                ftOwner === "lead",
+            JSON.stringify({ reached, ftOwner, leadTile, detLine, hub: p.hub })
+        );
         return steps;
     },
     async teardown(h, ctx) {

@@ -9,16 +9,13 @@ import { resolveCwd } from "@/app/view/agents/agentcwdresolve";
 import { fileTotals } from "@/app/view/agents/agentrailmodel";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { ensureSessionStart } from "@/app/view/agents/agentsessionstore";
-import {
-    agentRunDone,
-    agentStateLabel,
-    displayAgeMs,
-    formatAgeShort,
-    type AgentVM,
-} from "@/app/view/agents/agentsviewmodel";
+import { standingLabel } from "@/app/view/agents/agentstateview";
+import { agentRunDone, displayAgeMs, formatAgeShort, type AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { capFiles, lineCountsShown, parseGitChanges, statusColor, type GitChanges } from "@/app/view/agents/gitstatus";
 import { prettyModel } from "@/app/view/agents/modellabel";
 import { agentProject } from "@/app/view/agents/runlineage";
+import { useStanding } from "@/app/view/agents/sessionfacts";
+import { StatusDot } from "@/app/view/agents/statusdot";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Terminal } from "lucide-react";
@@ -29,12 +26,6 @@ import { agentGridRows, agentPeekFacts, changedFilesSummary, sessionLabel } from
 const FILES_CAP = 8;
 // CommitTick's title for a finished quick run
 const RUN_DONE_TITLE = "Done, its run finished";
-
-const STATE_DOT: Record<AgentVM["state"], string> = {
-    asking: "bg-warning",
-    working: "bg-working",
-    idle: "bg-muted",
-};
 
 type GitView = { cwd: string | null; branch: string; changes: GitChanges | null };
 
@@ -80,6 +71,7 @@ export function PeekAgentBody({ model, target }: { model: AgentsViewModel; targe
     const now = useAtomValue(model.nowAtom);
     const id = target.kind === "agent" ? target.tabId : "";
     const agent = [...agents, ...terminals].find((a) => a.id === id);
+    const standing = useStanding(model, agent?.id);
     const git = useAgentGit(agent);
     useEffect(() => {
         reportPeekFacts(target, agentPeekFacts(agent));
@@ -98,7 +90,7 @@ export function PeekAgentBody({ model, target }: { model: AgentsViewModel; targe
     const { shown } = capFiles(files, FILES_CAP);
     const counted = lineCountsShown(git?.changes);
     const age = formatAgeShort(displayAgeMs(agent, now));
-    const runDone = agentRunDone(agent);
+    const runDone = agentRunDone(agent, standing === "watching");
     return (
         <div className="flex flex-col">
             <div className="flex items-center gap-2.5 px-3.5 py-3">
@@ -106,7 +98,10 @@ export function PeekAgentBody({ model, target }: { model: AgentsViewModel; targe
                     Agent
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink-hi">{agent.name}</span>
-                <span className="inline-flex flex-none items-center gap-1.5 rounded-[6px] border border-border bg-surface-raised px-2 py-[2px] font-mono text-[10.5px] font-semibold text-ink-mid">
+                <span
+                    data-peek-agent-state
+                    className="inline-flex flex-none items-center gap-1.5 rounded-[6px] border border-border bg-surface-raised px-2 py-[2px] font-mono text-[10.5px] font-semibold text-ink-mid"
+                >
                     {/* the check draws when the run finishes while the peek is up, so DrawCheck stays mounted */}
                     <span
                         title={runDone ? RUN_DONE_TITLE : undefined}
@@ -115,9 +110,9 @@ export function PeekAgentBody({ model, target }: { model: AgentsViewModel; targe
                         className="flex shrink-0 items-center"
                     >
                         <DrawCheck done={runDone} className="text-success" />
-                        {runDone ? null : <span className={cn("h-1.5 w-1.5 rounded-full", STATE_DOT[agent.state])} />}
+                        {runDone ? null : <StatusDot state={standing} pulse className="!h-1.5 !w-1.5" />}
                     </span>
-                    {agentStateLabel(agent)}
+                    {standingLabel(agent, standing)}
                     {age ? ` · ${age}` : ""}
                 </span>
             </div>

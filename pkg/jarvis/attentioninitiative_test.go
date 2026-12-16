@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
@@ -230,6 +231,48 @@ func TestBuildAttentionInitiativeGatesSortAheadOfAsks(t *testing.T) {
 	for i := range want {
 		if kinds[i] != want[i] {
 			t.Fatalf("kinds %v, want %v", kinds, want)
+		}
+	}
+}
+
+func TestGatherAttentionListsBlockedChunksLast(t *testing.T) {
+	ctx := context.Background()
+	t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
+	blocked := func(label string, notes ...waveobj.EffortNote) waveobj.EffortChunk {
+		return waveobj.EffortChunk{Label: label, Status: "blocked", UpdatedTs: 800, Notes: notes}
+	}
+	for _, e := range []*waveobj.Effort{
+		{OID: "e-plain", Title: "Ship billing", Status: "active", Chunks: []waveobj.EffortChunk{
+			// blocked twice, then a later note: the last mark says since when and what for
+			blocked("invoices", waveobj.EffortNote{Ts: 300, Text: "marked blocked · an answer"}, waveobj.EffortNote{Ts: 400, Text: "marked active"},
+				waveobj.EffortNote{Ts: 700, Text: "marked blocked · a test key\nfrom finance"}, waveobj.EffortNote{Ts: 750, Text: "asked again"}),
+			blocked("old record"),
+			{Label: "refunds", Status: "active"},
+		}},
+		{OID: "e-auto", Title: "Tidy docs", Status: "paused", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto},
+			Chunks: []waveobj.EffortChunk{blocked("links", waveobj.EffortNote{Ts: 600, Text: "marked blocked"})}},
+		{OID: "e-done", Title: "Done", Status: "done", Chunks: []waveobj.EffortChunk{blocked("x")}},
+		{OID: "e-archived", Title: "Archived", Status: "archived", Chunks: []waveobj.EffortChunk{blocked("x")}},
+	} {
+		if err := effortstore.Create(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orphan := seedOrphanTab(t, "w", waveobj.MetaMapType{MetaWorkerOrphaned: int64(9000)})
+
+	got := gatherItems(t)
+	want := []wshrpc.AttentionItem{
+		{Key: "chunk:effort:e-auto:links", Source: "Tidy docs", Text: "links", WaitingSince: 600, EffortOID: "e-auto", ChunkLabel: "links"},
+		{Key: "chunk:effort:e-plain:invoices", Source: "Ship billing", Text: "invoices", WaitingSince: 700, EffortOID: "e-plain", ChunkLabel: "invoices", Why: "a test key"},
+		{Key: "chunk:effort:e-plain:old record", Source: "Ship billing", Text: "old record", WaitingSince: 800, EffortOID: "e-plain", ChunkLabel: "old record"},
+	}
+	if len(got) != 1+len(want) || got[0].Key != "worker-orphan:"+orphan {
+		t.Fatalf("items = %+v, want the orphan and then the blocked chunks", got)
+	}
+	for i, w := range want {
+		w.Kind, w.Action = AttentionChunkBlocked, "Open"
+		if !reflect.DeepEqual(got[i+1], w) {
+			t.Errorf("chunk %d\n got %+v\nwant %+v", i, got[i+1], w)
 		}
 	}
 }

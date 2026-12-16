@@ -7,10 +7,12 @@ import { REGION_LABEL } from "@/app/view/jarvis/briefstyle";
 import { cn } from "@/util/util";
 import { Check, ChevronDown, Folder, Search } from "lucide-react";
 import { useState } from "react";
-import { agentStateLabel, type AgentVM } from "./agentsviewmodel";
+import { standingLabel } from "./agentstateview";
+import type { AgentVM } from "./agentsviewmodel";
 import { filterSources, moveHighlight, pickerRows, worktreeParent, type FilesSource } from "./diffsource";
 import type { FilesProject } from "./filesstore";
 import { AgentStateMark } from "./statusdot";
+import type { AgentStanding } from "./statuswords";
 
 const groupLabelClass = cn(REGION_LABEL, "px-[12px] pb-[3px] text-muted");
 
@@ -38,6 +40,7 @@ function CurrentMark({ current }: { current: boolean }) {
 // registered projects (folder glyph) resolve straight from their registry path — no agent needed.
 export function SourcePicker({
     agents,
+    standings,
     projects,
     source,
     currentLabel,
@@ -45,6 +48,7 @@ export function SourcePicker({
     onPickProject,
 }: {
     agents: AgentVM[];
+    standings: Record<string, AgentStanding>;
     projects: FilesProject[];
     source: FilesSource | null;
     // The stored scope's own label. A run is neither an agent nor a registered project, so without
@@ -53,6 +57,7 @@ export function SourcePicker({
     onPickAgent: (id: string) => void;
     onPickProject: (p: FilesProject) => void;
 }) {
+    const standingOf = (a: AgentVM) => standings[a.id] ?? "idle";
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
     // the row Enter picks: the first match until an arrow key moves it
@@ -110,7 +115,11 @@ export function SourcePicker({
                 )}
             >
                 {currentAgent ? (
-                    <AgentStateMark agent={currentAgent} className="!h-[7px] !w-[7px]" />
+                    <AgentStateMark
+                        agent={currentAgent}
+                        standing={standingOf(currentAgent)}
+                        className="!h-[7px] !w-[7px]"
+                    />
                 ) : currentProject ? (
                     <Folder size={13} className="flex-none text-muted" />
                 ) : null}
@@ -152,9 +161,11 @@ export function SourcePicker({
                                 onClick={() => pickAgent(a.id)}
                                 className={rowClass(current, highlighted)}
                             >
-                                <AgentStateMark agent={a} className="!h-[7px] !w-[7px]" />
+                                <AgentStateMark agent={a} standing={standingOf(a)} className="!h-[7px] !w-[7px]" />
                                 <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{a.name}</span>
-                                <span className="flex-none text-[10.5px] text-muted">{agentStateLabel(a)}</span>
+                                <span data-source-state className="flex-none text-[10.5px] text-muted">
+                                    {standingLabel(a, standingOf(a))}
+                                </span>
                                 <CurrentMark current={current} />
                             </button>
                         );

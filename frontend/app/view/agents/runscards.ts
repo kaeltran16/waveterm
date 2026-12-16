@@ -7,7 +7,8 @@
 import { formatTokens } from "./agentsviewmodel";
 import { shortModel } from "./modelname";
 import { fmtDuration } from "./runcompletion";
-import { runTitle } from "./runlineage";
+import { runProgress, runTitle } from "./runlineage";
+import { runFacts, runWord, type WordTone } from "./statuswords";
 import type { WshCall } from "./wshcall";
 
 export const SHORT_SHA = 7;
@@ -17,7 +18,15 @@ export const SHORT_RUN_ID = 8;
 // the call's own time brackets the run it created; this much either side absorbs clock jitter between the two
 const START_MATCH_SLACK_MS = 2_000;
 
-export type Tone = "ok" | "warn" | "bad" | "muted";
+export type Tone = "working" | "ok" | "warn" | "bad" | "muted";
+
+const WORD_TONE: Record<WordTone, Tone> = {
+    working: "working",
+    warning: "warn",
+    error: "bad",
+    success: "ok",
+    muted: "muted",
+};
 
 // ---- runs show
 
@@ -96,29 +105,14 @@ function shortSha(sha: string | undefined): string | undefined {
     return sha ? sha.slice(0, SHORT_SHA) : undefined;
 }
 
-function runPill(run: Run): RunShowModel["pill"] {
-    const land = run.land;
-    if (land?.state === "landed") {
-        return { text: "landed", sha: shortSha(land.commit ?? run.endcommit), tone: "ok" };
-    }
-    if (land?.state === "held") {
-        return { text: "land held", tone: "warn" };
-    }
-    return { text: run.status, tone: statusTone(run.status) };
+function runStatus(run: Run, dag?: TaskGroup, digest?: DagStatusDigest): { text: string; tone: Tone } {
+    const { text, tone } = runWord(runFacts(run, dag, digest));
+    return { text, tone: WORD_TONE[tone] };
 }
 
-export function statusTone(status: string | undefined): Tone {
-    switch (status) {
-        case "done":
-            return "ok";
-        case "cancelled":
-            return "bad";
-        case "blocked":
-        case "awaiting-review":
-            return "warn";
-        default:
-            return "ok";
-    }
+function runPill({ run, group, digest }: RunShowSource): RunShowModel["pill"] {
+    const status = runStatus(run, group, digest);
+    return run.land?.state === "landed" ? { ...status, sha: shortSha(run.land.commit ?? run.endcommit) } : status;
 }
 
 function stageValue(stage: { state: string; round: number } | undefined): string | undefined {
@@ -145,7 +139,8 @@ function elapsedMs(src: RunShowSource, now: number): number | undefined {
 
 function tiles(src: RunShowSource, now: number): RunShowTile[] {
     const out: RunShowTile[] = [];
-    const counts = src.digest?.counts;
+    // a digest counts a task done before it has merged, so it is read only with no group beside it
+    const counts = src.group?.tasks?.length ? runProgress(src.group) : src.digest?.counts;
     if (counts) {
         out.push({ label: "Tasks", value: `${counts.done} of ${counts.total}` });
     }
@@ -222,7 +217,7 @@ export function runShowModel(src: RunShowSource, now: number): RunShowModel {
     return {
         runId: src.run.id,
         title: runTitle(src.run, src.group),
-        pill: runPill(src.run),
+        pill: runPill(src),
         tiles: tiles(src, now),
         tokens: tokenBar(src),
         tasks: all.slice(0, SHOWN_TASKS),
@@ -282,7 +277,7 @@ export function attentionStepSummary(call: WshCall, output: string | undefined):
 
 export interface RunStartedModel {
     title: string;
-    // the run's current status when it was found, so a card for a run still planning says so
+    // the run's current word when it was found, so a card for a run still planning says so
     status?: { text: string; tone: Tone };
     mode: string;
     runtimeModel: string;
@@ -307,15 +302,20 @@ function flagText(call: WshCall, name: string): string {
     return typeof v === "string" ? v : "";
 }
 
-export function runStartedModel(input: { call: WshCall; run?: Run; effortTitle?: string }): RunStartedModel {
-    const { call, run } = input;
+export function runStartedModel(input: {
+    call: WshCall;
+    run?: Run;
+    dag?: TaskGroup;
+    effortTitle?: string;
+}): RunStartedModel {
+    const { call, run, dag } = input;
     const goal = firstLine(call.args[0] ?? "");
     const plan = flagText(call, "plan");
     const planName = plan ? (plan.split(/[\\/]/).pop() ?? plan) : "";
     const labels = [flagText(call, "chunk"), run?.effortref?.chunklabel ?? ""].filter(Boolean).map(chunkNumber);
     return {
         title: (run ? runTitle(run, undefined) : "") || goal || planName || "Run",
-        status: run ? { text: run.status, tone: statusTone(run.status) } : undefined,
+        status: run ? runStatus(run, dag) : undefined,
         mode: run?.mode || flagText(call, "mode") || (plan ? "orchestrator" : "quick"),
         runtimeModel: run
             ? runRouteText(run)

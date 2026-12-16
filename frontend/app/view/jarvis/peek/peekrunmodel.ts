@@ -8,14 +8,15 @@
 import { formatTokens } from "@/app/view/agents/agentsviewmodel";
 import { shortModel } from "@/app/view/agents/modelname";
 import { runProgress, runTitle } from "@/app/view/agents/runlineage";
-import { isOrchestrator, runStatusView, type RunStatusTone } from "@/app/view/agents/runmodel";
+import { isOrchestrator } from "@/app/view/agents/runmodel";
 import { spendText, summarizeUsage } from "@/app/view/agents/runusage";
+import { runFacts, runWord, type WordTone } from "@/app/view/agents/statuswords";
 import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
 import type { PeekFacts } from "../peekstore";
 
 export type PeekTone = "done" | "running" | "warning" | "failed" | "pending";
 
-// count is the number state leads with (the tasks landed), so the view can roll it when it changes
+// count is the number state leads with (the tasks settled), so the view can roll it when it changes
 export type PeekPhase = { label: string; state: string; tone: PeekTone; count?: number };
 
 export type PeekTaskRow = { id: string; title: string; mark: PeekTone; state: string; tokens: string };
@@ -24,7 +25,7 @@ export type PeekRunMeta = { text: string; runtime?: string; faint?: boolean };
 
 export type PeekRunView = {
     title: string;
-    status: { label: string; tone: RunStatusTone };
+    status: { label: string; tone: WordTone };
     meta: PeekRunMeta[];
     // null when the title already says all of it
     goal: string | null;
@@ -109,7 +110,7 @@ function tasksPhase(group: TaskGroup | null): PeekPhase {
         return { label: "Tasks", state: "waiting", tone: "pending" };
     }
     const { done, total } = runProgress(group);
-    const state = `${done} of ${total} landed`;
+    const state = `${done}/${total} tasks`;
     if (total > 0 && done === total) {
         return { label: "Tasks", state, tone: "done", count: done };
     }
@@ -194,9 +195,10 @@ export function buildRunPeek(input: PeekRunInput): PeekRunView {
     const staged = orchestrated && (group != null || !TERMINAL.has(run.status));
     const title = runTitle(run, group ?? undefined);
     const goal = run.goal?.trim() ?? "";
+    const word = runWord(runFacts(run, group ?? undefined));
     return {
         title,
-        status: runStatusView(run.status, run.land),
+        status: { label: word.text, tone: word.tone },
         meta: runMeta(input),
         goal: goal !== "" && goal !== title ? goal : null,
         phases: staged ? [planPhase(group), reviewPhase(group), tasksPhase(group), finalPhase(group)] : null,

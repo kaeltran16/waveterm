@@ -393,6 +393,7 @@ func TestRunsAttentionLines(t *testing.T) {
 	items := []wshrpc.AttentionItem{
 		{Kind: "gate", Action: "Review", ChannelName: "waveterm", RunId: "r-1", Source: "ship it", Text: "plan ready", WaitingSince: 1},
 		{Kind: "ask", Action: "Answer", Source: "solo agent", Text: "which db?"},
+		{Kind: "dag-blocked", Action: "Review", RunId: "r-2", Source: "ship auth", Text: "t-1 failed", LeadHas: true},
 	}
 	lines := runsAttentionLines(items, 61_000)
 	if !strings.Contains(lines[0], "Review") || !strings.Contains(lines[0], "r-1") || !strings.Contains(lines[0], "ship it: plan ready") {
@@ -400,6 +401,9 @@ func TestRunsAttentionLines(t *testing.T) {
 	}
 	if !strings.Contains(lines[1], " - ") {
 		t.Fatalf("a channel-less item must show placeholders: %q", lines[1])
+	}
+	if !strings.HasPrefix(lines[2], runsLeadHas+" ") || strings.Contains(lines[2], "Review") || strings.Contains(lines[0]+lines[1], runsLeadHas) {
+		t.Fatalf("only the lead's item is marked as the lead's, in place of its action: %q", lines[:3])
 	}
 	if footer := lines[len(lines)-1]; !strings.Contains(footer, "wsh runs answer") {
 		t.Fatalf("footer = %q, want the runs answer command", footer)

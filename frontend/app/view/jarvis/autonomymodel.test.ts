@@ -125,9 +125,9 @@ describe("autonomyFace", () => {
         ["nothing dated", [], null, "no wake date set"],
         ["live work, with no wake", [WORKER], null, "waits for worker “Bench: worker”"],
         ["live work, before its wake", [RUN, WORKER], WAKE, "waits for run “Fix pager” and 1 more"],
-    ])("waits for %s once the idle conductor's tab is closed", (_, waits, wake, text) => {
+    ])("is asleep, and waits for %s, once the idle conductor's tab is closed", (_, waits, wake, text) => {
         const face = autonomyFace(CLOSED, { lastnote: NOTE, waits, wake, now: NOW });
-        expect([face?.state, face?.mark, face?.who, face?.text]).toEqual(["waiting", null, "tab closed", text]);
+        expect([face?.state, face?.mark, face?.who, face?.text]).toEqual(["asleep", null, "tab closed", text]);
     });
 
     it.each([
@@ -135,12 +135,12 @@ describe("autonomyFace", () => {
         ["memory", {}, "waiting for memory"],
         // a refused replacement of a closed conductor waits for room, not for its next wake
         ["cpu", { workspace: "ws-1", conductor: undefined }, "waiting for CPU"],
-    ])("a start refused on %s waits for room, over the latest move", (resource, extra, text) => {
+    ])("a start refused on %s is queued for room, over the latest move", (resource, extra, text) => {
         const face = autonomyFace(
             { state: "auto", conductor: "tab:t1", gatewait: { ...GATE, resource }, ...extra },
             { lastnote: NOTE, waits: [], wake: null, now: NOW }
         );
-        expect(face).toEqual({ state: "waiting", tone: "muted", mark: null, who: "conductor", when: "3m", text });
+        expect(face).toEqual({ state: "queued", tone: "muted", mark: null, who: "conductor", when: "3m", text });
     });
 
     it("says nothing of a refused start outside auto", () => {

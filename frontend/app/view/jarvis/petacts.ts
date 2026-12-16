@@ -29,16 +29,17 @@ export type PetAct =
 // pkg/jarvis/attention.go AttentionRunUnverified, AttentionRunLandHeld
 const RUN_UNVERIFIED_KIND = "run-unverified";
 const RUN_LAND_HELD_KIND = "run-land-held";
-const WORKFLOW_SCAN_KIND = "workflow-scan";
-const WORKER_ORPHAN_KIND = "worker-orphan";
 
-// A scan's run is its agent's; what waits on the user is the scan's picks, in Usage › Workflow. So a workflow-scan
-// item opens by its own oref, never by its run. null for any other kind, or an oref the router cannot open.
-export function workflowScanOref(item: { kind: string; oref?: string }): string | null {
-    if (item.kind !== WORKFLOW_SCAN_KIND || !item.oref || parseAddress(item.oref).kind === "unsupported") {
-        return null;
+// The address an item opens at. Its own oref first: an agent's prompt is answered at the agent whatever run it works
+// in, and a scan's run is its agent's while its picks are in Usage › Workflow. Then its run, then its initiative.
+function itemAddress(item: AttentionItem): string | null {
+    if (item.oref && parseAddress(item.oref).kind !== "unsupported") {
+        return item.oref;
     }
-    return item.oref;
+    if (item.runid) {
+        return `run:${item.runid}`;
+    }
+    return item.effortoid ? `effort:${item.effortoid}` : null;
 }
 
 // An act's transient outcome, keyed by act id in petstore.ts. Transient on purpose: the row's real value
@@ -56,26 +57,17 @@ export interface PetActState {
 // retrying it is the resolution once its reason is cleared (a branch merged by hand lands at once), Fix with
 // agent starts an agent to clear it, and Dismiss is the way out for a branch that will never land. A failed final
 // stage is never cleared by a retry, so there the agent takes the retry's place. Everything else needs a
-// written answer or a picked option, neither of which is a button, so the escort alone covers it.
+// written answer or a picked option, neither of which is a button, so the escort alone covers it: an orphaned
+// worker's ack (clearing its tab's mark) and an initiative's are the Brief's, since the pet's ack verb acks runs only.
 export function actsForAttention(item: AttentionItem): PetAct[] {
-    const scanOref = item ? workflowScanOref(item) : null;
-    if (scanOref != null) {
-        return [{ id: `${item.key}:open`, verb: "open", label: "Open", target: { kind: "oref", ref: scanOref } }];
+    const ref = item ? itemAddress(item) : null;
+    if (ref == null) {
+        return []; // nothing addressable
     }
-    // an orphaned worker names no run: its answer is on its tab, and the ack (clearing the tab's mark) is
-    // the Brief's, since the pet's ack verb acks runs only
-    if (item?.kind === WORKER_ORPHAN_KIND && item.oref) {
-        return [{ id: `${item.key}:open`, verb: "open", label: "Open", target: { kind: "oref", ref: item.oref } }];
+    const escort: PetAct = { id: `${item.key}:open`, verb: "open", label: "Open", target: { kind: "oref", ref } };
+    if (!item.runid) {
+        return [escort];
     }
-    if (!item?.runid) {
-        return []; // nothing addressable: an item with no run cannot be opened or resolved
-    }
-    const escort: PetAct = {
-        id: `${item.key}:open`,
-        verb: "open",
-        label: "Open",
-        target: { kind: "oref", ref: `run:${item.runid}` },
-    };
     if (item.kind === RUN_UNVERIFIED_KIND && item.channelid) {
         return [
             { id: `${item.key}:ack`, verb: "ack", label: "Acknowledge", channelId: item.channelid, runId: item.runid },

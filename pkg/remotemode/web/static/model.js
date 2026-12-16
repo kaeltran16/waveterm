@@ -12,6 +12,7 @@ const SHOWN_WORDS = {
     "worker-orphan": "Parent ended",
     "initiative-review": "Branch review",
     "initiative-held": "Merge held",
+    "chunk-blocked": "Blocked chunk",
 };
 
 // claude code has no separate "recommended" flag: by convention it appends this marker to the label

@@ -47,9 +47,46 @@ describe("runningRows", () => {
         expect(runningRows([agent({})], [], NO_RUNS, P, NOW)[0].line).toBe("fix the flake");
     });
 
-    it("excludes asking and idle agents", () => {
-        const agents = [agent({ id: "q", state: "asking" }), agent({ id: "i", state: "idle" })];
-        expect(runningRows(agents, [], NO_RUNS, P, NOW)).toEqual([]);
+    it("excludes an idle agent", () => {
+        expect(runningRows([agent({ state: "idle" })], [], NO_RUNS, P, NOW)).toEqual([]);
+    });
+
+    it("lists an agent that asks, with its question, and since when", () => {
+        const ask = { questions: [{ question: "Keep the rail?" }] } as AgentVM["ask"];
+        const asking = agent({ state: "asking", blockedMs: 4 * 60_000, ask });
+        expect(runningRows([asking], [], NO_RUNS, P, NOW)).toEqual<RunningRow[]>([
+            {
+                kind: "agent",
+                id: "a",
+                name: "loom",
+                line: "asking · Keep the rail?",
+                since: NOW - 4 * 60_000,
+                asks: true,
+            },
+        ]);
+    });
+
+    it("lists a conductor at its prompt whose check-in asks", () => {
+        const rows = runningRows([agent({ id: "c", state: "idle" })], [], NO_RUNS, P, NOW, { c: "asking" });
+        expect(rows).toMatchObject([{ id: "c", line: "asking · fix the flake", asks: true }]);
+    });
+
+    it.each<[string, "lead" | "w", string]>([
+        ["lead", "lead", "lead asks · 1/3 tasks"],
+        ["worker", "w", "worker asks · 1/3 tasks"],
+    ])("lists a run with nothing at work whose %s asks", (_, asker, line) => {
+        const lineage: Lineage = {
+            roles: { lead: { kind: "lead", runId: "R" }, w: { kind: "worker", leadRunId: "R", taskId: "t-2" } },
+            runs: { R: run() },
+        };
+        const agents = ["lead", "w"].map((id) => agent({ id, state: id === asker ? "asking" : "idle" }));
+        expect(runningRows(agents, [], lineage, P, NOW)).toMatchObject([{ kind: "run", id: "R", line, asks: true }]);
+    });
+
+    it("keeps a run whose plan is done while its lead still works on it", () => {
+        const wrapping = run({ status: "executing", dag: { ...run().dag, status: "done" } as TaskGroup });
+        const lineage: Lineage = { roles: { lead: { kind: "lead", runId: "R" } }, runs: { R: wrapping } };
+        expect(runningRows([agent({ id: "lead" })], [], lineage, P, NOW).map((r) => r.id)).toEqual(["R"]);
     });
 
     it("shows a run member only under its run's row", () => {
@@ -73,7 +110,7 @@ describe("runningRows", () => {
             runs: { R: run() },
         };
         expect(runningRows([agent({ id: "w", state: "idle" })], [], idle, P, NOW)).toEqual([]);
-        const done: Lineage = { ...idle, runs: { R: run({ dag: { ...run().dag, status: "done" } as TaskGroup }) } };
+        const done: Lineage = { ...idle, runs: { R: run({ status: "done" }) } };
         expect(runningRows([agent({ id: "w" })], [], done, P, NOW)).toEqual([]);
         const other: Lineage = { ...idle, runs: { R: run({ project: "other" }) } };
         expect(runningRows([agent({ id: "w" })], [], other, P, NOW)).toEqual([]);

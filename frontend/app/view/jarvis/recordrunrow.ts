@@ -1,10 +1,8 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// What one attributed-run row on a record says. A dossier's objective is seeded from its run's goal, so
-// rendering the goal put the record's own title in the widest column of every row — N identical lines
-// whose only distinguishing datum was an 8-character id (JC23). The run's evidence summary is the thing
-// that actually differs per run.
+// What one attributed-run row on a record says beside the run's name and word, and the one line of prose that stands
+// for a worker's report.
 
 import { fmtDuration } from "@/app/view/agents/runcompletion";
 import { runRuntimeView } from "@/app/view/agents/runmodel";
@@ -13,14 +11,7 @@ import { ageLabel } from "./recallderive";
 
 export interface RunRow {
     shortId: string;
-    headline: string | null;
     meta: string[];
-}
-
-// A goal "differs" from the objective only after trimming, collapsing internal whitespace and lowercasing.
-// The match this suppresses is an exact copy, so the normalization absorbs incidental drift, nothing more.
-function norm(s: string): string {
-    return (s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 function changeStat(ev: RunEvidence): string | null {
@@ -40,7 +31,7 @@ const PROSE = /[\p{L}\p{N}]/u;
 
 // reportHeadline is the first line of a worker's report that reads as prose: headings and fenced code are
 // skipped, and the markers that would print as noise in a one-line row are stripped. A summary with no such
-// line gives null, so the row falls back to its goal.
+// line gives null.
 export function reportHeadline(summary: string): string | null {
     let fenced = false;
     for (const raw of (summary ?? "").split(/\r?\n/)) {
@@ -59,11 +50,8 @@ export function reportHeadline(summary: string): string | null {
     return null;
 }
 
-export function runRow(run: Run, recordObjective: string, now: number, harnesses: HarnessInfo[]): RunRow {
+export function runRow(run: Run, now: number, harnesses: HarnessInfo[]): RunRow {
     const ev = run.evidence;
-    const fromReport = reportHeadline(ev?.summary ?? "");
-    const head = fromReport ?? (norm(run.goal) === norm(recordObjective) ? null : run.goal);
-
     // every part is omitted rather than defaulted: an unsealed run has no duration and no change set, and
     // a zero would assert one. The runtime label comes from the strict runRuntimeView — legacy labels
     // Claude · legacy, an unknown value labels itself.
@@ -75,5 +63,5 @@ export function runRow(run: Run, recordObjective: string, now: number, harnesses
     if (stat != null) {
         meta.push(stat);
     }
-    return { shortId: (run.id ?? "").slice(0, 8), headline: head, meta };
+    return { shortId: (run.id ?? "").slice(0, 8), meta };
 }

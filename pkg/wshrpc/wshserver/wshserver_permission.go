@@ -13,11 +13,39 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/agentobserve"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
+
+func init() {
+	agentask.PermissionAnsweredHook = publishAnsweredState
+}
+
+// publishAnsweredState reports, for an agent whose permission prompt was answered, the state the answer leaves: claude
+// reports nothing until the allowed call ends, and nothing at all after a refusal. It goes through publishEvent, so the
+// idle ends the turn as claude's own would about a minute later. Its time is the answer's, so whatever the agent reports
+// after it wins.
+func publishAnsweredState(blockId string, answer agentask.PermissionAnswer) {
+	data := orchestrate.LatestAgentStatus(blockId, "")
+	// nothing names the agent, transcript and session to report for, or the session is over
+	if data.State == "" || data.Ended {
+		return
+	}
+	state := baseds.AgentState_Working
+	if answer.Rejected {
+		state = baseds.AgentState_Idle
+	}
+	ev := blockcontroller.AgentStatusEvent(blockId, state, data.Agent, answer.Ts)
+	data.State, data.Ts = state, answer.Ts
+	// these describe the last report's moment, not the session
+	data.Hook, data.NotificationType, data.Detail, data.ToolKey, data.Usage = "", "", "", "", nil
+	ev.Data = data
+	publishEvent(context.Background(), ev)
+}
 
 func (ws *WshServer) AgentPermissionCommand(ctx context.Context, data wshrpc.CommandAgentPermissionData) (string, error) {
 	if data.ORef == "" || data.ToolName == "" {

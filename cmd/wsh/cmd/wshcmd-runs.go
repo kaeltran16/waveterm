@@ -150,7 +150,7 @@ var runsAckCmd = &cobra.Command{
 
 var runsAttentionCmd = &cobra.Command{
 	Use:     "attention",
-	Short:   "list everything waiting on the human across every project (review gates, escalations, asks)",
+	Short:   "list everything waiting on the human across every project, and the blocked runs whose lead has it",
 	Args:    cobra.NoArgs,
 	PreRunE: preRunSetupRpcClient,
 	RunE:    runsAttentionRun,
@@ -1075,6 +1075,9 @@ func runsAttentionRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// runsLeadHas takes the action's place on an item its run's lead is on: nothing is asked of the human
+const runsLeadHas = "(lead has it)"
+
 func runsAttentionLines(items []wshrpc.AttentionItem, now int64) []string {
 	if len(items) == 0 {
 		return []string{"nothing is waiting on you"}
@@ -1090,7 +1093,11 @@ func runsAttentionLines(items []wshrpc.AttentionItem, now int64) []string {
 		if run == "" {
 			run = "-"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s: %s\n", it.Action, it.Kind, where, run, runsAgo(it.WaitingSince, now), runsClip(it.Source, runsGoalWidth), strings.Join(strings.Fields(it.Text), " "))
+		action := it.Action
+		if it.LeadHas {
+			action = runsLeadHas
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s: %s\n", action, it.Kind, where, run, runsAgo(it.WaitingSince, now), runsClip(it.Source, runsGoalWidth), strings.Join(strings.Fields(it.Text), " "))
 	}
 	w.Flush()
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")

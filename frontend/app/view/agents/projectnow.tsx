@@ -18,7 +18,7 @@ import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { formatAge, projectOf, type AgentVM } from "./agentsviewmodel";
 import { agentEventsAtom } from "./cockpiteventsrail";
-import { cockpitViewAtomFor, undismissSession } from "./cockpitsessionstore";
+import { cockpitViewAtomFor, standingsAtomFor, undismissSession } from "./cockpitsessionstore";
 import { RegionHead, RegionNote, type OverviewRegionProps } from "./overviewregion";
 import { runCardId } from "./projecthistorymodel";
 import {
@@ -41,14 +41,9 @@ type CommandSeen = { command: string; since: number };
 
 // the Overview is where a finish is read: per project, the newest finish it showed before it was left. Stored, since
 // a run's land comes back from the engine with every launch. getOnInit: the first frame must not show read rows.
-const finishedSeenAtom = atomWithStorage<Record<string, number>>(
-    "cockpit.overview.finishedseen",
-    {},
-    undefined,
-    {
-        getOnInit: true,
-    }
-) as PrimitiveAtom<Record<string, number>>;
+const finishedSeenAtom = atomWithStorage<Record<string, number>>("cockpit.overview.finishedseen", {}, undefined, {
+    getOnInit: true,
+}) as PrimitiveAtom<Record<string, number>>;
 
 // leaving a project's Overview (closing it, or turning it to another project) marks the finishes it showed read
 function useReadOnLeave(project: string, finished: FinishedRow[]): void {
@@ -125,7 +120,8 @@ export function ProjectNow({ model, project, close }: OverviewRegionProps) {
     const seenTs = useAtomValue(finishedSeenAtom)[project] ?? 0;
     const terminals = useTerminalReads(allTerminals.filter((t) => projectOf(t) === project));
     const runEvents = useRunEvents(lineage);
-    const running = runningRows(agents, terminals, lineage, project, now);
+    const standings = useAtomValue(standingsAtomFor(model));
+    const running = runningRows(agents, terminals, lineage, project, now, standings);
     const finished = finishedRows({ agentEvents, runEvents, seenTs, project, agents, lineage });
     useReadOnLeave(project, finished);
 
@@ -186,7 +182,7 @@ export function ProjectNow({ model, project, close }: OverviewRegionProps) {
                                     layoutId={morphId(`${r.kind}:${r.id}`, finishedKeys)}
                                     enter={entering.has(`${r.kind}:${r.id}`)}
                                     kind={r.kind}
-                                    mark={<RunningMark kind={r.kind} />}
+                                    mark={<RunningMark kind={r.kind} asks={r.asks} />}
                                     name={r.name}
                                     line={r.line}
                                     age={formatAge(now - r.since)}
@@ -223,14 +219,28 @@ export function ProjectNow({ model, project, close }: OverviewRegionProps) {
     );
 }
 
-function RunningMark({ kind }: { kind: RunningRow["kind"] }) {
+function RunningMark({ kind, asks }: Pick<RunningRow, "kind" | "asks">) {
     if (kind === "run") {
-        return <span className="mx-px h-[7px] w-[7px] flex-none rotate-45 rounded-[1px] bg-working" />;
+        return (
+            <span
+                className={cn(
+                    "mx-px h-[7px] w-[7px] flex-none rotate-45 rounded-[1px]",
+                    asks ? "bg-asking" : "bg-working"
+                )}
+            />
+        );
     }
     if (kind === "terminal") {
         return <span className="h-2 w-2 flex-none rounded-full bg-ink-mid" />;
     }
-    return <span className="h-2 w-2 flex-none rounded-full bg-working ring-[3px] ring-working/20" />;
+    return (
+        <span
+            className={cn(
+                "h-2 w-2 flex-none rounded-full ring-[3px]",
+                asks ? "bg-asking ring-asking/20" : "bg-working ring-working/20"
+            )}
+        />
+    );
 }
 
 function NowRow(props: {

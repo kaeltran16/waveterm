@@ -192,6 +192,7 @@ describe("shownWord", () => {
         ["worker-orphan", "Parent ended"],
         ["initiative-review", "Branch review"],
         ["initiative-held", "Merge held"],
+        ["chunk-blocked", "Blocked chunk"],
         ["something-new", "something-new"],
     ])("%s reads %s", (kind, want) => {
         expect(shownWord(kind)).toBe(want);

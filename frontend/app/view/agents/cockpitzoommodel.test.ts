@@ -14,9 +14,20 @@ const session = (runs: Run[]): CockpitSession => ({
     conductor: runs.length > 0,
     runs,
 });
+const item = (over: Partial<AttentionItem>): AttentionItem => ({
+    kind: "ask",
+    key: "k",
+    source: "",
+    text: "",
+    action: "",
+    phaseidx: 0,
+    waitingsince: 0,
+    ...over,
+});
 const wait = (over: Partial<RunWait>): RunWait => ({
     runId: "r",
     key: "k",
+    item: item({}),
     short: "Asks",
     label: "Asks: which way?",
     owner: "conductor",
@@ -169,6 +180,7 @@ describe("stepTab", () => {
 describe("runTabDot", () => {
     it.each<[string, RunWait | null, number, boolean, ReturnType<typeof runTabDot>]>([
         ["a wait the conductor holds is muted, though the run has asks", wait({}), 1, false, "held"],
+        ["a wait the lead holds is muted too", wait({ owner: "lead" }), 1, false, "held"],
         ["a wait that is yours takes the waiting color", wait({ owner: "you", why: "turn" }), 0, false, "waiting"],
         ["no wait keeps today's waiting color for user asks", null, 1, false, "waiting"],
         ["no wait and no asks shows an unseen tab", null, 0, true, "unseen"],
@@ -189,6 +201,7 @@ describe("tabNeeds", () => {
     });
     it.each<[string, RunWait | null, number, number]>([
         ["a wait the conductor holds counts nothing, though the run has asks", wait({}), 2, 0],
+        ["a wait the lead holds counts nothing", wait({ owner: "lead" }), 2, 0],
         ["a wait that is yours counts its asks", wait({ owner: "you", why: "turn" }), 2, 2],
         ["a wait that is yours with no ask counts once", wait({ owner: "you", why: "none" }), 0, 1],
         ["no wait counts the asks, as today", null, 2, 2],
@@ -214,34 +227,16 @@ describe("tabNeeds", () => {
 });
 
 describe("waitAnchor", () => {
-    const item = (over: Partial<AttentionItem>) =>
-        ({
-            kind: "ask",
-            key: "k",
-            source: "",
-            text: "",
-            action: "",
-            phaseidx: 0,
-            waitingsince: 0,
-            ...over,
-        }) as AttentionItem;
     const rows = ["planreview", "t-1", "t-3", "final"];
-    it.each<[string, AttentionItem | undefined, RunWait, string[], string]>([
-        [
-            "a failed Final at the Final row",
-            item({ kind: "dag-blocked" }),
-            wait({ short: "Final failed" }),
-            rows,
-            "final",
-        ],
-        ["a plan to approve at Plan review", item({}), wait({ short: "Plan to approve" }), rows, "planreview"],
-        ["a task's ask in its row", item({ taskid: "t-3" }), wait({}), rows, "t-3"],
-        ["a task the plan does not list on top", item({ taskid: "t-9" }), wait({}), rows, "top"],
-        ["a failed Final on top when no Final row draws", item({}), wait({ short: "Final failed" }), ["t-1"], "top"],
-        ["a held landing on top", item({ kind: "run-land-held" }), wait({ short: "Landing held" }), rows, "top"],
-        ["an item already gone on top", undefined, wait({}), rows, "top"],
-    ])("%s", (_, it_, w, ids, want) => {
-        expect(waitAnchor(it_, w, ids)).toBe(want);
+    it.each<[string, RunWait, string[], string]>([
+        ["a failed Final at the Final row", wait({ short: "Final failed" }), rows, "final"],
+        ["a plan to approve at Plan review", wait({ short: "Plan to approve" }), rows, "planreview"],
+        ["a task's ask in its row", wait({ item: item({ taskid: "t-3" }) }), rows, "t-3"],
+        ["a task the plan does not list on top", wait({ item: item({ taskid: "t-9" }) }), rows, "top"],
+        ["a failed Final on top when no Final row draws", wait({ short: "Final failed" }), ["t-1"], "top"],
+        ["a held land on top", wait({ short: "Land held" }), rows, "top"],
+    ])("%s", (_, w, ids, want) => {
+        expect(waitAnchor(w, ids)).toBe(want);
     });
 });
 

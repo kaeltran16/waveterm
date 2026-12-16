@@ -6,36 +6,40 @@
 // stage rows, and the questions already answered. Read from the dag, the
 // digest and the run's event rows, with the rail's helpers where the two must agree about a run.
 
+import { actsForAttention, type PetAct } from "@/app/view/jarvis/petacts";
 import { reportHeadline } from "@/app/view/jarvis/recordrunrow";
 import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
 import { formatTokens, type AgentEntry } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
-import { finalStageHold, finalStageView, type FinalStageView } from "./finalstage";
+import { DID_NOT_RUN, finalStageHold, finalStageView, type FinalStageView } from "./finalstage";
 import {
     formatLeft,
     PLAN_REVIEWER_ROLE,
-    runFinished,
+    runProgress,
     taskStateLabel,
+    verifyFailLine,
     workerAsk,
     type RunInfo,
     type RunRole,
 } from "./runlineage";
-import { runStatusView } from "./runmodel";
+import { isTerminal } from "./runmodel";
 import { runElapsedMs } from "./runrail";
 import { STRIP_MAX } from "./runstrip";
 import { detailOf } from "./runtimeline";
 import { summarizeUsage } from "./runusage";
 import { eventTime } from "./sessionstime";
+import { runInfoFacts, runWord, sentence, type RunWordKey, type WordTone } from "./statuswords";
 import { layoutTranscript, type LayoutItem, type Step } from "./transcriptlayout";
 import { usd } from "./usagestats";
 
-export type RunHeadTone = "live" | "done" | "muted";
-
 export interface RunHeadView {
     title: string;
-    state: { text: string; tone: RunHeadTone };
-    // "merged/total tasks · elapsed · run id · plan <file>", then "landed <commit>" once a finished run landed
+    state: { text: string; tone: WordTone };
+    // "merged/total tasks · elapsed · run id · plan <file>", then "landed <commit>" once the run landed. A cancelled
+    // run's id is the branch it leaves, which is named by it
     line: string;
+    // whether Cancel run still ends it: the server refuses a run that is done, its land held or under way included
+    cancel: boolean;
 }
 
 const NO_TIME = "—";
@@ -100,46 +104,52 @@ export function headStrip(dag: TaskGroup | undefined, digest: DagStatusDigest | 
     return { kind: "segments", dots };
 }
 
-function sentence(text: string): string {
-    return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-function headState(run: RunInfo): RunHeadView["state"] {
-    if (runFinished(run)) {
-        return (run.dag?.status ?? run.status) === "cancelled"
-            ? { text: "Cancelled", tone: "muted" }
-            : { text: "Done", tone: "done" };
-    }
-    if (run.dag == null) {
-        // a bounded run never submits a dag, so with none the run's own status says where it is
-        return { text: sentence(runStatusView(run.status ?? "planning").label), tone: "muted" };
-    }
-    return { text: "Live", tone: "live" };
-}
-
-// the facts line counts merged tasks, not runProgress' state-done ones: a merged task still verifying is landed work
-export function runHead(run: RunInfo, now: number): RunHeadView {
-    const dag = run.dag;
-    const id = shortRunId(run.runId);
-    let line: string;
+function facts(run: RunInfo, word: RunWordKey, now: number): string[] {
+    const { dag, land } = run;
+    // whole, since it is what the user checks out or deletes; ahead of the plan, which the line's end may cut
+    const id = word === "cancelled" && run.landPath ? `branch wave/${run.runId} kept` : shortRunId(run.runId);
     if (dag == null) {
-        line = `${id} · no plan submitted`;
-    } else {
-        const merged = dag.tasks.filter((t) => t.merged).length;
-        const elapsed = runElapsedMs(dag, run.digest, now);
-        const plan = dag.planpath?.split(/[\\/]/).pop();
-        const landed = runFinished(run) && run.land?.commit ? `landed ${run.land.commit.slice(0, SHORT_COMMIT)}` : "";
-        line = [
-            `${merged}/${dag.tasks.length} tasks`,
-            elapsed > 0 ? formatElapsed(elapsed) : "",
-            id,
-            plan ? `plan ${plan}` : "",
-            landed,
-        ]
-            .filter(Boolean)
-            .join(" · ");
+        return [id, "no plan submitted"];
     }
-    return { title: run.title, state: headState(run), line };
+    const { done, total } = runProgress(dag);
+    const elapsed = runElapsedMs(dag, run.digest, now);
+    const plan = dag.planpath?.split(/[\\/]/).pop();
+    return [
+        `${done}/${total} tasks`,
+        elapsed > 0 ? formatElapsed(elapsed) : "",
+        id,
+        plan ? `plan ${plan}` : "",
+        word === "landed" && land?.commit ? `landed ${land.commit.slice(0, SHORT_COMMIT)}` : "",
+    ];
+}
+
+export function runHead(run: RunInfo, now: number): RunHeadView {
+    const { key, text, tone } = runWord(runInfoFacts(run));
+    return {
+        title: run.title,
+        state: { text: sentence(text), tone },
+        line: facts(run, key, now).filter(Boolean).join(" · "),
+        cancel: !isTerminal(run.status) && key !== "cancelled",
+    };
+}
+
+// waitFailure is the failing line of what a wait is about, "" when its text already says it: a failed Verify's item
+// names only the task
+export function waitFailure(item: AttentionItem, run: Pick<RunInfo, "dag" | "digest">): string {
+    const task = item.kind === "dag-blocked" ? run.dag?.tasks?.find((t) => t.id === item.taskid) : undefined;
+    if (task == null) {
+        return "";
+    }
+    const line = verifyFailLine(
+        task,
+        run.digest?.tasks?.find((t) => t.taskid === task.id)
+    );
+    return line == null || item.text.includes(line) ? "" : line;
+}
+
+// waitActs is what a wait's card offers: the avatar's acts for the item, less opening the run the card is on
+export function waitActs(item: AttentionItem): PetAct[] {
+    return actsForAttention(item).filter((a) => a.verb !== "open");
 }
 
 // spendLine is the head's second line, "Spent ~$2.10 · Tokens 1.2M · Worker time 14m", each fact only when known
@@ -374,27 +384,40 @@ export function planReviewRow(dag: TaskGroup | undefined, events: RunEvent[], no
 const FINAL_RUNNING = new Set(["checking", "final", "verifying"]);
 const FINAL_WAITS = "waits for every task";
 
-function finalWord(stage: FinalStage | undefined, view: FinalStageView): string {
+// the steps a running stage is at: its command or session, and the sessions at work beside it. One the gate holds
+// there is not
+function runningSteps(view: FinalStageView): string {
+    return view.steps
+        .filter((s) => s.state === "running" && (s.key === view.running || s.memory == null))
+        .map((s) => s.label)
+        .join(" and ");
+}
+
+function withStep(word: string, step: string | undefined): string {
+    return step ? `${word} · ${step}` : word;
+}
+
+function finalWord(stage: FinalStage | undefined, view: FinalStageView, cancelled: boolean): string {
     const state = stage?.state ?? "";
     if (state === "") {
-        return FINAL_WAITS;
+        return cancelled ? DID_NOT_RUN : FINAL_WAITS;
     }
     if (state === "passed") {
         const n = stage.shots?.length ?? 0;
         return n > 0 ? `passed · ${n} scenarios` : "passed";
     }
     if (FINAL_RUNNING.has(state)) {
-        return finalStageHold(stage) ?? view.steps.find((s) => s.key === view.running)?.label ?? state;
+        return cancelled ? "cancelled" : (finalStageHold(stage) ?? withStep("verifying", runningSteps(view)));
     }
-    return state;
+    return withStep(state, view.steps.find((s) => s.state === "failed" || s.state === "stopped")?.label);
 }
 
-function finalDot(state: string): RowDot {
+function finalDot(state: string, cancelled: boolean): RowDot {
     if (state === "passed") {
         return "merged";
     }
     if (FINAL_RUNNING.has(state)) {
-        return "working";
+        return cancelled ? "waits" : "working";
     }
     return state === "" ? "waits" : "failed";
 }
@@ -406,11 +429,14 @@ export function finalRow(dag: TaskGroup | undefined, events: RunEvent[], now: nu
     }
     const view = finalStageView(dag, events, now);
     const state = dag.final?.state ?? "";
+    // a cancel leaves the stage's record as it stood, so one it cut off still reads as running there
+    const cancelled = dag.status === "cancelled";
+    const timed = state !== "" && !(cancelled && FINAL_RUNNING.has(state));
     return {
         label: "Final verification",
-        dot: finalDot(state),
-        word: finalWord(dag.final, view),
-        time: state !== "" && view.stageMs ? formatElapsed(view.stageMs) : "",
+        dot: finalDot(state, cancelled),
+        word: finalWord(dag.final, view, cancelled),
+        time: timed && view.stageMs ? formatElapsed(view.stageMs) : "",
     };
 }
 

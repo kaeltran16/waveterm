@@ -18,8 +18,20 @@ import { cockpitSeedAtom, loadedTabIdsAtom } from "@/app/view/agents/session-mod
 import { sessionSidebarViewModelAtom } from "@/app/view/agents/session-models/sessionsidebarmodel";
 import { flattenVisualOrder } from "@/app/view/agents/session-models/sessionviewmodel";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
-import { agentVMFromInput, askingCount, deriveTerminalVMs, withAsk, type AgentEntry, type AgentVM } from "./agentsviewmodel";
+import { atomFamily } from "jotai/utils";
+import {
+    agentVMFromInput,
+    askingCount,
+    deriveTerminalVMs,
+    withAsk,
+    withPrompt,
+    type AgentEntry,
+    type AgentVM,
+} from "./agentsviewmodel";
 import { getAgentAskAtom } from "./agentaskstore";
+import { getControllerStatusAtom } from "./agentcontrollerstore";
+import { bandRequests } from "./permissionmodel";
+import { getAgentPermissionsAtom } from "./permissionstore";
 import { fetchPreviousInfo } from "./previousinfo";
 import { registeredProjectFor } from "./projectlabel";
 import { projectsAtom } from "./projectsstore";
@@ -37,6 +49,20 @@ export const previousInfoByIdAtom = atom<Record<string, PreviousInfoEntry>>({}) 
 
 // in-flight guard so the view effect doesn't double-fetch the same agent
 const previousInfoLoading = new Set<string>();
+
+// when the oldest permission request a block's agent shows was raised, null for none. A killed process retires none of
+// its requests, so one raised before the block's process started, or left by one that ended, is not on screen
+// (waitingAgents in pkg/jarvis/attentionagent.go reads them the same way).
+export const openPermissionAtom = atomFamily((blockOref: string): Atom<number | null> =>
+    atom((get) => {
+        const proc = get(getControllerStatusAtom(blockOref.split(":")[1]));
+        if (proc != null && proc.shellprocstatus !== "running") {
+            return null;
+        }
+        const open = bandRequests(get(getAgentPermissionsAtom(blockOref)));
+        return open.find((p) => p.ts >= (proc?.shellprocstartts ?? 0))?.ts ?? null;
+    })
+);
 
 // The roster without previous-info: every running session that has emitted an agent status,
 // mapped to an AgentVM. Sessions with no agent status (plain shells, the Agents tab itself) are
@@ -83,9 +109,10 @@ export const liveAgentBaseAtom: Atom<AgentVM[]> = atom((get) => {
             now
         );
         vm.usage = get(getAgentUsageAtom(row.termBlockOref));
+        const prompted = withPrompt(vm, get(openPermissionAtom(row.termBlockOref)), now);
         // an open question outranks a working status: tools the agent called beside it still run, and only the
         // server, which reads the transcript, knows when it is over
-        agents.push(withAsk(vm, get(getAgentAskAtom(row.termBlockOref)), now));
+        agents.push(withAsk(prompted, get(getAgentAskAtom(row.termBlockOref)), now));
     }
     return agents;
 });

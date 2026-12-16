@@ -14,8 +14,9 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget } from "@/util/util";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
-import type { AgentVM } from "./agentsviewmodel";
+import type { AgentState, AgentVM } from "./agentsviewmodel";
 import { isSessionPinned, prunePins, withSessionPin } from "./sessionspins";
+import type { AgentStanding } from "./statuswords";
 
 export const SESSIONS_WINDOW_DAYS = 30;
 // the first call may parse up to 100 transcripts before it answers
@@ -149,28 +150,48 @@ export type SessionStatusFilter = "all" | "live" | "done" | "needs";
 export interface LiveSession extends SessionActivity {
     live: boolean;
     liveId?: string; // roster tabId when live (jump target)
+    // its agent's, when live
+    name?: string;
+    standing?: AgentStanding;
     needsAttention: boolean;
+}
+
+// a live session goes by its agent's name, as every other surface lists it; an ended one by its first prompt
+export function sessionTitle(s: Pick<LiveSession, "name" | "task">): string {
+    return s.name || s.task || "(untitled session)";
 }
 
 function norm(p: string): string {
     return p.replace(/\\/g, "/").toLowerCase();
 }
 
+// what an agent's own state says of it before its standing is known
+const STATE_STANDING: Record<AgentState, AgentStanding> = { asking: "asking", working: "working", idle: "idle" };
+
+export type Standings = Record<string, AgentStanding>;
+
+type LiveFields = Pick<LiveSession, "live" | "liveId" | "name" | "standing" | "needsAttention">;
+
+export function liveFieldsOf(agent: AgentVM, standings: Standings): LiveFields {
+    const standing = standings[agent.id] ?? STATE_STANDING[agent.state];
+    return { live: true, liveId: agent.id, name: agent.name, standing, needsAttention: standing === "asking" };
+}
+
 // Overlay the live roster onto the scanned sessions: match on transcript path, strip the synthetic
 // "finished" event for live sessions, and compute needsAttention (live+asking, or ended waiting).
-export function overlayLive(base: SessionActivity[], roster: AgentVM[]): LiveSession[] {
-    const liveByPath = new Map<string, { id: string; asking: boolean }>();
+export function overlayLive(base: SessionActivity[], roster: AgentVM[], standings: Standings = {}): LiveSession[] {
+    const liveByPath = new Map<string, LiveFields>();
     for (const a of roster) {
         if (a.transcriptPath) {
-            liveByPath.set(norm(a.transcriptPath), { id: a.id, asking: a.state === "asking" });
+            liveByPath.set(norm(a.transcriptPath), liveFieldsOf(a, standings));
         }
     }
     return base.map((s) => {
         const hit = s.transcriptpath ? liveByPath.get(norm(s.transcriptpath)) : undefined;
-        const live = hit != null;
-        const events = live ? s.events.filter((e) => e.type !== "finished") : s.events;
-        const needsAttention = live ? !!hit?.asking : s.status === "waiting";
-        return { ...s, events, live, liveId: hit?.id, needsAttention };
+        if (hit == null) {
+            return { ...s, live: false, needsAttention: s.status === "waiting" };
+        }
+        return { ...s, events: s.events.filter((e) => e.type !== "finished"), ...hit };
     });
 }
 
@@ -266,10 +287,7 @@ export interface MergedItem {
     runtime: string;
 }
 
-export function mergedFeed(
-    list: LiveSession[],
-    label: (s: LiveSession) => string = (s) => s.task || "(untitled session)"
-): MergedItem[] {
+export function mergedFeed(list: LiveSession[], label: (s: LiveSession) => string = sessionTitle): MergedItem[] {
     const items: MergedItem[] = [];
     for (const s of list) {
         const sessionKey = `${s.runtime}:${s.id}`;

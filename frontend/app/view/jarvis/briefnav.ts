@@ -48,8 +48,9 @@ export function historyRows(history: BehindLineModel["history"], query: string, 
 export type HistoryRows = ReturnType<typeof historyRows>;
 
 /**
- * The Waiting tray under the Hub's filter. `total` is the chip's and never narrows; `count`, the stats, the groups
- * and `drawn`, which is all j/k walks while the tray is open, are the rows the filter keeps.
+ * The Waiting tray under the Hub's filter. `total` is the chip's and never narrows, nor does `listed`, every row with
+ * the blocked records; `count`, the stats, the groups and `drawn`, which is all j/k walks while the tray is open, are
+ * the rows the filter keeps.
  */
 export function trayRows(input: Parameters<typeof waitingTray>[0], query: string) {
     const linesOf = (t: WaitingTray) => t.groups.flatMap((g) => g.items.map((i) => i.line));
@@ -57,14 +58,11 @@ export function trayRows(input: Parameters<typeof waitingTray>[0], query: string
     const kept = new Set(filterLines(linesOf(all), query).map((l) => l.id));
     const filtering = query.trim() !== "";
     const tray = filtering
-        ? waitingTray({
-              ...input,
-              queue: input.queue.filter((q) => kept.has("waiting:" + q.key)),
-              runs: input.runs.filter((r) => kept.has("waiting:run:" + r.oid)),
-          })
+        ? waitingTray({ ...input, queue: input.queue.filter((q) => kept.has("waiting:" + q.key)) })
         : all;
     return {
         total: all.total,
+        listed: input.queue.length,
         count: filterCount(tray.total, all.total, filtering),
         stats: tray.stats,
         groups: tray.groups,

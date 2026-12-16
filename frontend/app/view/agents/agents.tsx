@@ -17,6 +17,7 @@ import {
     providerPlanUsage,
     rateLimitHarness,
     toggleSelection,
+    withPrompt,
     withRunDone,
     withStartError,
     type AgentVM,
@@ -28,6 +29,7 @@ import { answerAgentAsk } from "./askanswer";
 import { withBrainstorm } from "./brainstormmodel";
 import { brainstormsAtom, brainstormWaitOf } from "./brainstormstore";
 import { claudeApiKeyActiveAtom } from "./claudeapikeystore";
+import { promptedAtom } from "./cockpitsessionstore";
 import { CockpitSurface } from "./cockpitsurface";
 import { conductorsAtom } from "./conductorstore";
 import { cockpitRosterAtom, loadDevMockRoster } from "./devmock";
@@ -186,14 +188,15 @@ export class AgentsViewModel implements ViewModel {
         const base = this.baseRosterAtom;
         const pendingAtom = this.pendingLaunchesAtom;
         // Booting launches overlay the roster until the reporter registers them (supersede by tabId), an
-        // agent whose brainstorm file holds an open question reads as asking, and one whose quick run is done
-        // reads as finished.
+        // agent the needs-you list has at a prompt of its own reads as asking, and so does one whose brainstorm file
+        // holds an open question, and one whose quick run is done reads as finished.
         this.agentsAtom = atom((get) => {
             const now = Date.now();
             const brainstorms = get(brainstormsAtom);
             const conductors = get(conductorsAtom);
             const runOf = (id: string) => get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id)));
             const pending = get(pendingAtom);
+            const prompted = get(promptedAtom);
             const tabMeta: PendingTabMeta = {};
             for (const p of pending) {
                 const meta = get(WOS.getWaveObjectAtom<Tab>(WOS.makeORef("tab", p.tabId)))?.meta;
@@ -203,7 +206,7 @@ export class AgentsViewModel implements ViewModel {
                 const started = agent.blockId ? withStartError(agent, get(getStartErrorAtom(agent.blockId))) : agent;
                 return withRunDone(
                     withBrainstorm(
-                        started,
+                        withPrompt(started, prompted.get(agent.id) ?? null, now),
                         brainstormWaitOf(brainstorms[agent.id], started, conductors[agent.id]?.autonomy?.state),
                         now
                     ),

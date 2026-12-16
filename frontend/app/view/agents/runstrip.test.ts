@@ -34,11 +34,11 @@ describe("taskStrip", () => {
 });
 
 describe("taskStripLabel", () => {
-    it("counts done tasks the way the row's N/M text does, skipped included", () => {
-        expect(taskStripLabel(dagOf("done", "skipped", "running"), undefined)).toBe("2 of 3 tasks done");
+    it("counts done tasks the way the row does, skipped included", () => {
+        expect(taskStripLabel(dagOf("done", "skipped", "running"), undefined)).toBe("2/3 tasks");
     });
     it("names the questions waiting on you", () => {
-        expect(taskStripLabel(dagOf("done", "running"), askingYou("t-2"))).toBe("1 of 2 tasks done, 1 asking you");
+        expect(taskStripLabel(dagOf("done", "running"), askingYou("t-2"))).toBe("1/2 tasks, 1 asking you");
     });
 });
 
@@ -63,15 +63,15 @@ describe("finalSlot and treeStripLabel", () => {
     });
     it("names the stage's state after the tasks", () => {
         const label = (final: FinalStage) => treeStripLabel(staged("finalizing", final), undefined);
-        expect(label({ state: "checking", round: 1 })).toBe("2 of 2 tasks done, final verification running");
-        expect(label({ state: "failed", round: 1 })).toBe("2 of 2 tasks done, final verification failed");
-        expect(label({ state: "unverified", round: 1 })).toBe("2 of 2 tasks done, final verification unverified");
-        expect(label({ state: "passed", round: 1 })).toBe("2 of 2 tasks done, final verification passed");
-        expect(label({ state: "", round: 2 })).toBe("2 of 2 tasks done, final verification waiting");
+        expect(label({ state: "checking", round: 1 })).toBe("2/2 tasks, final verification running");
+        expect(label({ state: "failed", round: 1 })).toBe("2/2 tasks, final verification failed");
+        expect(label({ state: "unverified", round: 1 })).toBe("2/2 tasks, final verification unverified");
+        expect(label({ state: "passed", round: 1 })).toBe("2/2 tasks, final verification passed");
+        expect(label({ state: "", round: 2 })).toBe("2/2 tasks, final verification waiting");
         // a held verifier runs nothing, until the stage ends and its hold means nothing
         const held = { round: 1, held: "cpu" };
-        expect(label({ ...held, state: "verifying" })).toBe("2 of 2 tasks done, final verification waiting for CPU");
-        expect(label({ ...held, state: "failed" })).toBe("2 of 2 tasks done, final verification failed");
+        expect(label({ ...held, state: "verifying" })).toBe("2/2 tasks, final verification waiting for CPU");
+        expect(label({ ...held, state: "failed" })).toBe("2/2 tasks, final verification failed");
     });
     it("has a fill for every state of the slot", () => {
         for (const tone of ["wait", "run", "pass", "fail", "warn"] as const) {

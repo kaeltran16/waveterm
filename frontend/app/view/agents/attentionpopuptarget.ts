@@ -3,27 +3,18 @@
 //
 // Where a click on the desktop popup lands. Main window only: it reads the roster through palette-needs.
 
-import { askAgent } from "@/app/cockpit/palette-needs";
+import { askAgent, initiativeTarget, orefTarget } from "@/app/cockpit/palette-needs";
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
-import { parseAddress, type OpenTarget } from "@/app/view/jarvis/address";
+import type { OpenTarget } from "@/app/view/jarvis/address";
 
 export function popupTarget(item: AttentionItem, agents: AgentVM[]): OpenTarget | null {
-    // its source names the agent, so askAgent could claim it; the brainstorm address lands in brainstorm mode
-    if (item.kind === "brainstorm" && item.oref) {
-        const parsed = parseAddress(item.oref);
-        if (parsed.kind !== "unsupported") {
-            return parsed;
-        }
-    }
     const agent = askAgent(item, agents);
     if (agent != null) {
         return { kind: "agent", tabId: agent.id };
     }
-    if (item.oref) {
-        const parsed = parseAddress(item.oref);
-        if (parsed.kind !== "unsupported") {
-            return parsed;
-        }
+    const own = orefTarget(item);
+    if (own != null) {
+        return own;
     }
     if (item.runid) {
         return { kind: "run", runId: item.runid };
@@ -31,5 +22,5 @@ export function popupTarget(item: AttentionItem, agents: AgentVM[]): OpenTarget 
     if (item.channelid) {
         return { kind: "channel", channelId: item.channelid };
     }
-    return null;
+    return initiativeTarget(item);
 }

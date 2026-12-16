@@ -2,14 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The project Overview's Now region (projectnow.tsx), pure: what runs in the project right now, and what
-// finished there since the Overview last showed it. Running is live work only: an asking agent is the
-// Brief's, not this region's.
+// finished there since the Overview last showed it. An agent or a run that asks is listed too, saying so: it is
+// live, and the region must not read "Nothing runs" over it.
 
 import { projectOf, type AgentVM } from "./agentsviewmodel";
 import { mergeRailEvents, runRailEvents, scopeRailRows, splitUnread, type RailEvent } from "./cockpitevents";
-import { leadAgentOf, runFinished, runProgress, type Lineage, type RunInfo } from "./runlineage";
+import { leadAgentOf, runProgress, type Lineage, type RunInfo } from "./runlineage";
+import type { Standings } from "./sessionsarchivestore";
+import { runUnfinished, STANDING_WORDS } from "./statuswords";
 
-export type RunningRow = { kind: "agent" | "run" | "terminal"; id: string; name: string; line: string; since: number };
+export type RunningRow = {
+    kind: "agent" | "run" | "terminal";
+    id: string;
+    name: string;
+    line: string;
+    since: number;
+    asks?: boolean;
+};
 
 export type FinishedRow = { id: string; kind: "agent" | "run"; name: string; line: string; ts: number };
 
@@ -26,49 +35,74 @@ function runMemberOf(lineage: Lineage, agentId: string, runId: string): boolean 
     return role.kind === "lead" ? role.runId === runId : role.leadRunId === runId;
 }
 
-function runRow(run: RunInfo, atWork: number, now: number): RunningRow {
+type RunNow = { run: RunInfo; atWork: number; asker?: "lead" | "worker" };
+
+function runRow({ run, atWork, asker }: RunNow, now: number): RunningRow {
     const { done, total } = runProgress(run.dag);
-    const tasks = total > 0 ? ` · ${done}/${total} tasks` : "";
+    const line = [
+        asker != null && `${asker} asks`,
+        atWork > 0 && `${atWork} at work`,
+        total > 0 && `${done}/${total} tasks`,
+    ];
     return {
         kind: "run",
         id: run.runId,
         name: run.title,
-        line: `${atWork} at work${tasks}`,
+        line: line.filter(Boolean).join(" · "),
         since: run.dag?.createdts ?? now,
+        ...(asker != null ? { asks: true } : {}),
     };
 }
 
-/** Pure: the project's live work. Plain working agents, then runs with a member at work, then terminals running
- *  a command, each oldest first. A run's members show only under its row. */
+function agentRow(a: AgentVM, asks: boolean, now: number): RunningRow {
+    const row = { kind: "agent" as const, id: a.id, name: a.name };
+    const doing = a.activity || a.task;
+    if (!asks) {
+        return { ...row, line: doing, since: now - (a.activeMs ?? 0) };
+    }
+    const about = a.ask?.questions?.[0]?.question || doing;
+    return {
+        ...row,
+        line: [STANDING_WORDS.asking.text, about].filter(Boolean).join(" · "),
+        since: now - (a.blockedMs ?? 0),
+        asks: true,
+    };
+}
+
+/** Pure: the project's live work. Plain agents at work or asking, then runs with a member at work or asking, then
+ *  terminals running a command, each oldest first. A run's members show only under its row. */
 export function runningRows(
     agents: AgentVM[],
     terminals: TerminalRead[],
     lineage: Lineage,
     project: string,
-    now: number
+    now: number,
+    standings: Standings = {}
 ): RunningRow[] {
+    // a conductor at a check-in asks while its own state is idle
+    const asks = (a: AgentVM) => a.state === "asking" || standings[a.id] === "asking";
     const plain = agents
-        .filter((a) => lineage.roles[a.id] == null && a.state === "working" && projectOf(a) === project)
-        .map<RunningRow>((a) => ({
-            kind: "agent",
-            id: a.id,
-            name: a.name,
-            line: a.activity || a.task,
-            since: now - (a.activeMs ?? 0),
-        }));
+        .filter((a) => lineage.roles[a.id] == null && projectOf(a) === project && (a.state === "working" || asks(a)))
+        .map((a) => agentRow(a, asks(a), now));
     // a run is in the project its lead works in, as in the rail; its checkout's folder name only without one
     const runProject = (r: RunInfo) => {
         const lead = leadAgentOf(lineage, agents, r.runId);
         return lead ? projectOf(lead) : r.project;
     };
     const runs = Object.values(lineage.runs)
-        .filter((r) => runProject(r) === project && !runFinished(r))
-        .map((r) => ({
-            run: r,
-            atWork: agents.filter((a) => a.state === "working" && runMemberOf(lineage, a.id, r.runId)).length,
-        }))
-        .filter(({ atWork }) => atWork > 0)
-        .map(({ run, atWork }) => runRow(run, atWork, now));
+        .filter((r) => runProject(r) === project && runUnfinished(r))
+        .map((run): RunNow => {
+            const members = agents.filter((a) => runMemberOf(lineage, a.id, run.runId));
+            const asking = members.filter(asks);
+            const leadAsks = asking.some((a) => lineage.roles[a.id].kind === "lead");
+            return {
+                run,
+                atWork: members.filter((a) => a.state === "working" && !asks(a)).length,
+                asker: leadAsks ? "lead" : asking.length > 0 ? "worker" : undefined,
+            };
+        })
+        .filter(({ atWork, asker }) => atWork > 0 || asker != null)
+        .map((r) => runRow(r, now));
     const terms = terminals
         .filter((t) => t.command != null && projectOf(t.vm) === project)
         .map<RunningRow>((t) => ({
