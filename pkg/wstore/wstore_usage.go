@@ -203,3 +203,30 @@ func GetUsage(ctx context.Context, sinceDay string) ([]UsageBucket, []UsageSessi
 	}
 	return rows.buckets, rows.sessions, nil
 }
+
+// UsageKeptFile is a transcript whose usage is kept, with its modtime (UnixNano) and size when it was read.
+type UsageKeptFile struct {
+	Path  string `db:"path"`
+	MTime int64  `db:"mtime"`
+	Size  int64  `db:"size"`
+}
+
+// GetUsageKeptFiles returns every transcript the last SetUsageKeptFiles recorded.
+func GetUsageKeptFiles(ctx context.Context) ([]UsageKeptFile, error) {
+	return WithReadTxRtn(ctx, func(tx *TxWrap) ([]UsageKeptFile, error) {
+		var files []UsageKeptFile
+		tx.Select(&files, `SELECT path, mtime, size FROM db_usagekeptfile`)
+		return files, tx.Err
+	})
+}
+
+// SetUsageKeptFiles replaces the recorded transcripts with files, so one deleted since drops out.
+func SetUsageKeptFiles(ctx context.Context, files []UsageKeptFile) error {
+	return WithTx(ctx, func(tx *TxWrap) error {
+		tx.Exec(`DELETE FROM db_usagekeptfile`)
+		for _, f := range files {
+			tx.NamedExec(`INSERT INTO db_usagekeptfile (path, mtime, size) VALUES (:path, :mtime, :size)`, f)
+		}
+		return tx.Err
+	})
+}
