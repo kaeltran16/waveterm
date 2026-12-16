@@ -23,6 +23,7 @@ import { rowsWithChannel, type ProjectRow } from "@/app/view/agents/projectsstor
 import { runStatusView, type RunStatusTone } from "@/app/view/agents/runmodel";
 import { openSessionHit } from "@/app/view/agents/sessionsfind";
 import { resumeLaunchOpts } from "@/app/view/agents/sessionsruns";
+import { eventTime } from "@/app/view/agents/sessionstime";
 import { themePresetAtom } from "@/app/view/agents/themestore";
 import { startWorkflowScan } from "@/app/view/agents/workflowscanstart";
 import { rankBriefRows, type BriefRow } from "@/app/view/jarvis/briefpalette";
@@ -253,17 +254,22 @@ export function runRows(
     { model, close }: PaletteDeps
 ): PaletteItem[] {
     const labels = new Map((channels ?? []).map((c) => [c.oid, channelProjectLabel(c, projects)]));
+    const now = Date.now();
     return runs.map(({ channelId, run: r }) => {
         const view = runStatusView(r.status);
         const title = r.goal || "(untitled run)";
         const label = labels.get(channelId);
+        // the time leads: the meta column truncates at its end, so a long project name is cut and the time is not
+        const meta = [r.createdts > 0 ? eventTime(r.createdts, now) : "", label ? `#${label}` : ""]
+            .filter(Boolean)
+            .join(" · ");
         return {
             key: `run:${r.id}`,
             kind: "run" as const,
             search: title,
             title,
             status: { label: runStatusLabel(r, view.label), tone: runTone(view.tone) },
-            meta: label ? `#${label}` : undefined,
+            meta: meta || undefined,
             verb: "Open",
             echo: "Opens the run in Hub",
             run: () => {
