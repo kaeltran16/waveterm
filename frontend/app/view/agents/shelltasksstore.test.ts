@@ -57,6 +57,13 @@ describe("readShellTaskOutput", () => {
             lines: ["[exited with code 0]"],
         });
     });
+
+    it("strips ANSI escapes and keeps a redrawn line's last state", async () => {
+        transcript.mockResolvedValue({ lines: ["\x1b[32m✓\x1b[39m a.test.ts \x1b[2m>\x1b[22m ok", "10%\r50%\r100%"] });
+        await expect(readShellTaskOutput("C:/tmp/tasks/x.output")).resolves.toEqual({
+            lines: ["✓ a.test.ts > ok", "100%"],
+        });
+    });
 });
 
 describe("refreshShellTasks", () => {

@@ -14,6 +14,7 @@ import { keepUnchanged } from "@/util/util";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { AgentVM } from "./agentsviewmodel";
 import { extractShellTasks, outputTail, SHELL_TAIL_LINES, shellKillNote, type ShellTask } from "./shelltasks";
+import { cleanToolText } from "./tooldetail";
 
 export interface ShellTaskPeekRef {
     parentId: string;
@@ -177,7 +178,7 @@ export interface ShellTaskOutput {
 export async function readShellTaskOutput(path: string): Promise<ShellTaskOutput> {
     try {
         const tr = await RpcApi.GetAgentTranscriptCommand(TabRpcClient, { path, maxlines: OUTPUT_TAIL_LINES });
-        return { lines: outputTail(tr.lines ?? []), ...(tr.modts ? { modTs: tr.modts } : {}) };
+        return { lines: outputTail((tr.lines ?? []).map(cleanToolText)), ...(tr.modts ? { modTs: tr.modts } : {}) };
     } catch {
         return { lines: [] };
     }
