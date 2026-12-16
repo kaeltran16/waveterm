@@ -221,6 +221,36 @@ describe("composerBox", () => {
         expect(box.placeholder).toContain("Category totals by month");
         expect(box.placeholder).not.toContain("loom");
     });
+    // W3-26: a name that is a whole first prompt wrapped the placeholder onto a line the one-line box cut in half
+    it.each([
+        [
+            "a long name is cut",
+            "Category totals by month and merchant",
+            true,
+            "Reply to Category totals by month and mer…,",
+        ],
+        [
+            "a long name is cut before the first prompt",
+            "Category totals by month and merchant",
+            false,
+            "Message Category totals by month and mer…,",
+        ],
+        [
+            "a cut leaves no space before the …",
+            "Category totals by month and on merchant",
+            true,
+            "Reply to Category totals by month and on…,",
+        ],
+        [
+            "a name at the limit is whole",
+            "Category totals by month and mer",
+            true,
+            "Reply to Category totals by month and mer,",
+        ],
+    ])("%s", (_what, name, hasTranscript, start) => {
+        const box = composerBox(agent(), hasTranscript, false, null, 0, name);
+        expect(box.placeholder.startsWith(start)).toBe(true);
+    });
     it.each<[string, Partial<AgentVM>]>([
         ["working", { state: "working" }],
         ["at a permission prompt inside a turn", { state: "asking", midTurn: true }],

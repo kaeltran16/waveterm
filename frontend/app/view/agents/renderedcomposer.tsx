@@ -450,7 +450,8 @@ export const RenderedComposer = forwardRef<
             data-composer-route={route?.kind}
             className={cn(
                 "relative rounded-[14px] border border-edge-strong bg-surface-raised pb-2.5 pl-3.5 pr-3 pt-3 focus-within:border-accent/60",
-                filled && "border-accent/60",
+                // quieter than focus, so a kept draft does not read as holding the keyboard
+                filled && "border-accent/30",
                 answers != null && "border-warning focus-within:border-warning",
                 bash && "border-accent focus-within:border-accent"
             )}

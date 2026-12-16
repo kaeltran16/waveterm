@@ -141,6 +141,12 @@ export type ComposerBox = {
 
 export const BASH_PLACEHOLDER = "Run a shell command; its output joins the transcript";
 const LINE_HINT = "No question open · your line reaches the brainstorm as pushback or a question back";
+// a resumed session is named by its whole first prompt, which wraps the placeholder out of the one-line box
+const PLACEHOLDER_NAME_MAX = 32;
+
+function placeholderName(name: string): string {
+    return name.length > PLACEHOLDER_NAME_MAX ? `${name.slice(0, PLACEHOLDER_NAME_MAX).trimEnd()}…` : name;
+}
 
 // who asked, in the box's notice: Claude's wording stays as it was
 function askerName(agent: AgentVM): string {
@@ -199,8 +205,8 @@ export function composerBox(
             (kind === "working"
                 ? "Steer the agent; it reads this before its next step"
                 : kind === "idle"
-                  ? `Reply to ${name}, @ to mention, / for commands`
-                  : `Message ${name}, @ to mention, / for commands`));
+                  ? `Reply to ${placeholderName(name)}, @ to mention, / for commands`
+                  : `Message ${placeholderName(name)}, @ to mention, / for commands`));
     const sendLabel = bash ? "Run" : working ? "Steer" : "Send";
     const hint = route?.kind === "line" && route.hint ? LINE_HINT : null;
     return {
