@@ -1,8 +1,10 @@
 import { globalStore } from "@/app/store/jotaiStore";
+import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { attentionAtom, loadAttention, splitAttention, taskbarSignal } from "./attentionstore";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { attentionAtom, loadAttention, reloadAttentionOnEvents, taskbarSignal } from "./attentionstore";
 
+vi.mock("@/app/store/wps", () => ({ waveEventSubscribeSingle: vi.fn() }));
 vi.mock("@/app/store/wshclientapi", () => ({
     RpcApi: { GetAttentionCommand: vi.fn() },
 }));
@@ -63,30 +65,48 @@ describe("taskbarSignal", () => {
     });
 });
 
-describe("splitAttention", () => {
-    it("routes items with a channel to the Jarvis badge and the rest to Cockpit", () => {
-        const out = splitAttention([
-            item({ key: "a", channelid: "c1" }),
-            item({ key: "b" }),
-            item({ key: "c", kind: "gate", channelid: "c2" }),
-        ]);
-        expect(out.channel.map((i) => i.key)).toEqual(["a", "c"]);
-        expect(out.standalone.map((i) => i.key)).toEqual(["b"]);
+describe("reloadAttentionOnEvents", () => {
+    const loads = () => vi.mocked(RpcApi.GetAttentionCommand).mock.calls.length;
+    const unsubscribed = vi.fn();
+    const fire = (eventType: string) =>
+        vi
+            .mocked(waveEventSubscribeSingle)
+            .mock.calls.filter(([s]) => s.eventType === eventType)
+            .forEach(([s]) => s.handler({ event: eventType } as never));
+    let stop: () => void;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.mocked(RpcApi.GetAttentionCommand).mockReset().mockResolvedValue({ items: [] });
+        vi.mocked(waveEventSubscribeSingle).mockReset().mockReturnValue(unsubscribed.mockReset());
+        stop = reloadAttentionOnEvents();
+    });
+    afterEach(() => {
+        stop();
+        vi.useRealTimers();
     });
 
-    it("keeps the two groups disjoint and complete", () => {
-        const items = [
-            item({ key: "a", channelid: "c1" }),
-            item({ key: "b" }),
-            item({ key: "c", kind: "dag-blocked" }),
-        ];
-        const out = splitAttention(items);
-        expect(out.channel.length + out.standalone.length).toBe(items.length);
+    it.each(["agent:permission", "agent:ask", "run:event", "blockclose"])("reloads at once on %s", (eventType) => {
+        fire(eventType);
+        expect(loads()).toBe(1);
     });
 
-    it("treats an empty channel id as standalone, not as a channel named empty", () => {
-        const out = splitAttention([item({ key: "a", channelid: "" })]);
-        expect(out.standalone).toHaveLength(1);
-        expect(out.channel).toHaveLength(0);
+    it("reloads at most once a second through a burst, and once more after it", () => {
+        for (let ms = 0; ms < 2_500; ms += 100) {
+            fire(ms % 200 === 0 ? "run:event" : "agent:ask");
+            vi.advanceTimersByTime(100);
+        }
+        expect(loads()).toBe(3);
+        vi.advanceTimersByTime(5_000);
+        expect(loads()).toBe(4);
+    });
+
+    it("stops with its reader, a reload it still owes included", () => {
+        fire("run:event");
+        fire("run:event");
+        stop();
+        vi.advanceTimersByTime(5_000);
+        expect(loads()).toBe(1);
+        expect(unsubscribed).toHaveBeenCalledTimes(4);
     });
 });

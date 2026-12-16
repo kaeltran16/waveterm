@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { chunkTail, conductorFooter, workCount, type FooterRunRead } from "./cockpitconductorfootermodel";
-import type { RunWait } from "./cockpitsessionmodel";
+import { chunkTail, conductorFooter, workCount } from "./cockpitconductorfootermodel";
+import type { RunRead, RunWait } from "./cockpitsessionmodel";
 
 const NOW = new Date(2026, 11, 3, 17, 0, 0).getTime();
 const MIN = 60_000;
@@ -42,68 +42,67 @@ const yours = (runId: string): RunWait => ({
     since: 0,
 });
 
-const digest = (done: number, total: number): DagStatusDigest =>
-    ({ counts: { done, total } }) as unknown as DagStatusDigest;
 const dag = (...states: string[]): TaskGroup =>
     ({ tasks: states.map((state, i) => ({ id: `t-${i}`, state })) }) as unknown as TaskGroup;
 
 describe("conductorFooter: Now", () => {
-    it.each<[string, EffortChunkSummary[], Run[], Record<string, FooterRunRead>, string | null, string | null, number]>(
+    it.each<[string, EffortChunkSummary[], Run[], Record<string, RunRead>, string | null, string | null, number]>([
         [
+            "the active chunk whose run waits on you, over an earlier one with a live run",
             [
-                "the active chunk whose run waits on you, over an earlier one with a live run",
-                [
-                    chunk("Bench", "active", { workrefs: [runRef("r1")] }),
-                    chunk("Restore", "active", { workrefs: [runRef("r2")] }),
-                    chunk("Alerts", "active"),
-                ],
-                [run("r1"), run("r2")],
-                { r1: { wait: null, digest: digest(5, 9) }, r2: { wait: yours("r2") } },
-                "Restore",
-                "Final failed · waits on you",
-                2,
+                chunk("Bench", "active", { workrefs: [runRef("r1")] }),
+                chunk("Restore", "active", { workrefs: [runRef("r2")] }),
+                chunk("Alerts", "active"),
             ],
+            [run("r1"), run("r2")],
+            {
+                r1: { wait: null, dag: dag(...Array(5).fill("done"), "running", "running", "pending", "pending") },
+                r2: { wait: yours("r2") },
+            },
+            "Restore",
+            "Final failed · waits on you",
+            2,
+        ],
+        [
+            "the first active chunk with a live run, over an earlier one without, its stage from its dag",
             [
-                "the first active chunk with a live run, over an earlier one without, its stage from the digest",
-                [
-                    chunk("Alerts", "active", { workrefs: [agentRef("a1")] }),
-                    chunk("Bench", "active", { workrefs: [runRef("r1")] }),
-                ],
-                [run("r1")],
-                { r1: { wait: null, digest: digest(5, 9) } },
-                "Bench",
-                "Task 6 of 9",
-                1,
+                chunk("Alerts", "active", { workrefs: [agentRef("a1")] }),
+                chunk("Bench", "active", { workrefs: [runRef("r1")] }),
             ],
-            [
-                "an agent's chunk with no run: worker agent",
-                [chunk("Alerts", "active", { workrefs: [runRef("old", NOW - 9 * MIN), agentRef("a1")] })],
-                [run("old", { status: "done", land: { state: "landed" } as RunLand })],
-                {},
-                "Alerts",
-                "worker agent",
-                0,
-            ],
-            [
-                "a chunk whose run has landed and no agent: no stage",
-                [chunk("Alerts", "active", { workrefs: [runRef("old")] })],
-                [run("old", { status: "done", land: { state: "landed" } as RunLand })],
-                {},
-                "Alerts",
-                null,
-                0,
-            ],
-            [
-                "nothing active: nothing in progress",
-                [chunk("Bench", "done"), chunk("Alerts", "pending")],
-                [],
-                {},
-                null,
-                null,
-                0,
-            ],
-        ]
-    )("%s", (_name, chunks, runs, reads, label, stage, more) => {
+            [run("r1")],
+            { r1: { wait: null, dag: dag(...Array(5).fill("done"), "running", "running", "pending", "pending") } },
+            "Bench",
+            "Running · 5/9 tasks",
+            1,
+        ],
+        [
+            "an agent's chunk with no run: worker agent",
+            [chunk("Alerts", "active", { workrefs: [runRef("old", NOW - 9 * MIN), agentRef("a1")] })],
+            [run("old", { status: "done", land: { state: "landed" } as RunLand })],
+            {},
+            "Alerts",
+            "worker agent",
+            0,
+        ],
+        [
+            "a chunk whose run has landed and no agent: no stage",
+            [chunk("Alerts", "active", { workrefs: [runRef("old")] })],
+            [run("old", { status: "done", land: { state: "landed" } as RunLand })],
+            {},
+            "Alerts",
+            null,
+            0,
+        ],
+        [
+            "nothing active: nothing in progress",
+            [chunk("Bench", "done"), chunk("Alerts", "pending")],
+            [],
+            {},
+            null,
+            null,
+            0,
+        ],
+    ])("%s", (_name, chunks, runs, reads, label, stage, more) => {
         const m = conductorFooter({ effort: effort(chunks), runs, reads, helpers: 0, now: NOW });
         expect(m.now?.label ?? null).toBe(label);
         expect(m.now?.stage?.text ?? null).toBe(stage);
@@ -178,6 +177,21 @@ describe("conductorFooter: counts", () => {
             now: NOW,
         });
         expect([m.done, m.total, m.runs, m.workers, m.yours]).toEqual([2, 4, 2, 3, false]);
+    });
+});
+
+describe("conductorFooter: what its counts leave out", () => {
+    const WEEK = 7 * 24 * 60 * MIN;
+    it("a skipped chunk, and a run quiet for over seven days unless it waits on you", () => {
+        const old = { createdts: NOW - WEEK - MIN };
+        const m = conductorFooter({
+            effort: effort([chunk("A", "done"), chunk("B", "skipped"), chunk("C", "done")]),
+            runs: [run("r1"), run("quiet", old), run("asks", old)],
+            reads: { asks: { wait: yours("asks") } },
+            helpers: 0,
+            now: NOW,
+        });
+        expect([m.done, m.total, m.runs, m.yours]).toEqual([2, 2, 2, true]);
     });
 });
 

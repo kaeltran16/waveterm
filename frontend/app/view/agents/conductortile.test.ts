@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { AgentVM } from "./agentsviewmodel";
 import type { SessionState } from "./cockpitsessionmodel";
 import { chunkParts, conductorsByTab, conductorTile, type ConductorTileModel } from "./conductortile";
 
@@ -121,53 +120,34 @@ describe("conductorTile", () => {
         ["review: waits on the merge", { state: "review" }, [], { ...none, word: "Review" }],
         ["done", { state: "done" }, [], { ...none, word: "Done" }],
     ])("%s", (_, autonomy, runs, want) => {
-        const t = conductorTile(effort(autonomy), runs, { state: "idle" }, "watching", NOW);
+        const t = conductorTile(effort(autonomy), runs, "watching", NOW);
         expect({ word: t.word, since: t.since, control: t.control, card: t.card }).toEqual(want);
     });
 
     it("names the initiative and its project", () => {
-        const t = conductorTile(effort({}), [], { state: "idle" }, "watching", NOW);
+        const t = conductorTile(effort({}), [], "watching", NOW);
         expect([t.title, t.project]).toEqual(["Conductor mode", "waveterm"]);
     });
 
     const CPU: EffortGateWait = { resource: "cpu", project: "c:\\arc", role: "worker", ts: NOW };
-    it.each<[string, Partial<EffortAutonomy>, Pick<AgentVM, "state" | "booting">, SessionState, string | null]>([
-        ["watching: waits for CPU", { gatewait: CPU }, { state: "idle" }, "watching", "Waiting for CPU"],
-        [
-            "watching: waits for memory",
-            { gatewait: { ...CPU, resource: "memory" } },
-            { state: "idle" },
-            "watching",
-            "Waiting for memory",
-        ],
-        [
-            "its run at work, its own turn over: waits",
-            { gatewait: CPU },
-            { state: "idle" },
-            "working",
-            "Waiting for CPU",
-        ],
-        ["on you: the tile's own word", { gatewait: CPU }, { state: "idle" }, "turn", null],
-        ["working: the tile's own word", { gatewait: CPU }, { state: "working" }, "working", null],
-        ["starting: the tile's own word", { gatewait: CPU }, { state: "idle", booting: true }, "working", null],
-        ["asking: the tile's own word", { gatewait: CPU }, { state: "asking" }, "asks", null],
-        [
-            "outside auto: the state's word",
-            { state: "usage", gatewait: CPU },
-            { state: "idle" },
-            "watching",
-            "Usage limit",
-        ],
-    ])("a refused start, %s", (_, autonomy, session, state, word) => {
-        const t = conductorTile(effort(autonomy), [], session, state, NOW);
+    it.each<[string, Partial<EffortAutonomy>, SessionState, string | null]>([
+        ["watching: waits for CPU", { gatewait: CPU }, "watching", "Waiting for CPU"],
+        ["watching: waits for memory", { gatewait: { ...CPU, resource: "memory" } }, "watching", "Waiting for memory"],
+        ["it, a run or an agent of its at work: the tile's own word", { gatewait: CPU }, "working", null],
+        ["on you: the tile's own word", { gatewait: CPU }, "turn", null],
+        ["asking: the tile's own word", { gatewait: CPU }, "asks", null],
+        ["outside auto: the state's word", { state: "usage", gatewait: CPU }, "watching", "Usage limit"],
+        ["outside auto and asking: the tile's own word", { state: "usage", gatewait: CPU }, "asks", null],
+    ])("a refused start, %s", (_, autonomy, state, word) => {
+        const t = conductorTile(effort(autonomy), [], state, NOW);
         expect([t.word, t.control]).toEqual([word, "pause"]);
     });
 });
 
 describe("chunkParts", () => {
-    it("is one part per chunk, at work only while the chunk is", () => {
+    it("is one part per chunk the count holds, at work only while the chunk is", () => {
         const chunks = ["done", "active", "blocked", "pending", "skipped"].map((status) => ({ label: status, status }));
-        expect(chunkParts(effort({}, { chunks }))).toEqual(["merged", "working", "waits", "waits", "waits"]);
+        expect(chunkParts(effort({}, { chunks }))).toEqual(["merged", "working", "waits", "waits"]);
         expect(chunkParts(effort({}))).toEqual([]);
     });
 });

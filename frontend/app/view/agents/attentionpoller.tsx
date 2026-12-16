@@ -3,7 +3,7 @@
 //
 // Always-mounted (cockpit root) 10s poll driver for the cockpit-wide attention list. Renders nothing.
 // 10s mirrors BackgroundAgentsPoller, which picked it so a blocked agent surfaces quickly; a review
-// gate has the same urgency. Polling rather than server push is deliberate — a missed poll self-heals
+// gate has the same urgency. Polling under the event-driven reloads is deliberate — a missed poll self-heals
 // on the next tick, whereas a missed push event goes stale while still looking live.
 //
 // It also carries the list out of the app: the in-app badges are invisible while another window has
@@ -28,7 +28,7 @@ import {
     popupBubble,
 } from "./attentionpopup";
 import { popupTarget } from "./attentionpopuptarget";
-import { loadAttention, taskbarSignal } from "./attentionstore";
+import { loadAttention, reloadAttentionOnEvents, taskbarSignal } from "./attentionstore";
 import {
     needsYouAtomFor,
     refreshCockpitRuns,
@@ -57,6 +57,7 @@ export function AttentionPoller({ model }: { model: AgentsViewModel }) {
         const t = setInterval(tick, POLL_MS);
         return () => clearInterval(t);
     }, [model]);
+    useEffect(reloadAttentionOnEvents, []);
     // a session's state or a wait's conductor changing is stepped at once, not on the next tick
     const sessions = useAtomValue(sessionsAtomFor(model));
     const waits = useAtomValue(waitEntriesAtomFor(model));

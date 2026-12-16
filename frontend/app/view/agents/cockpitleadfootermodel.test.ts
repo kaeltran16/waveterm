@@ -8,7 +8,7 @@ import type { RunWait } from "./cockpitsessionmodel";
 const MIN = 60_000;
 const NOW = new Date(2026, 11, 3, 12, 0, 0).getTime();
 
-const run = { id: "r", oid: "r", status: "running", createdts: NOW - 60 * MIN } as Run;
+const run = { id: "r", oid: "r", mode: "orchestrator", status: "running", createdts: NOW - 60 * MIN } as Run;
 const task = (id: string, state: string, over: Partial<TaskNode> = {}): TaskNode => ({
     id,
     label: `Task ${id}`,
@@ -32,67 +32,69 @@ const input = (over: Partial<LeadLineInput>): LeadLineInput => ({
 });
 const down = (state: string, returning = false) =>
     ({ ...run, dagoref: "d", leaddown: { ts: NOW, state, returning } }) as Run;
-const workerDown = { ...run, status: "blocked", phases: [{ state: "failed" }] } as Run;
+const workerDown = { ...run, mode: "quick", status: "blocked", phases: [{ state: "failed" }] } as Run;
 const yours = { runId: "r", owner: "you", short: "Final failed" } as RunWait;
-const count = (c: LeadCount | null) => (c == null ? null : `${c.before}${c.n}${c.after}`);
+const count = (c: LeadCount | null) => (c == null ? null : `${c.n}${c.after}`);
 
 describe("leadLine", () => {
     it.each<[string, LeadLineInput, boolean, string, string | null]>([
-        ["before a plan", input({}), false, "Writing the plan", null],
-        ["before a plan, narrow", input({}), true, "Writing the plan", null],
+        ["before a plan", input({}), false, "Planning", null],
+        ["before a plan, narrow", input({}), true, "Planning", null],
         [
             "the first two running tasks and the rest",
             input({ dag: plan(3, 7, 2) }),
             false,
             "Task r1, Task r2, 5 more",
-            "Task 4 of 12 · 7 workers",
+            "3/12 tasks · 7 workers",
         ],
-        ["narrow: one task and the rest", input({ dag: plan(3, 7, 2) }), true, "Task r1, 6 more", "4/12 · 7 workers"],
-        ["two running: no more", input({ dag: plan(1, 2, 1) }), false, "Task r1, Task r2", "Task 2 of 4 · 2 workers"],
-        ["one worker", input({ dag: plan(1, 1, 1) }), false, "Task r1", "Task 2 of 3 · 1 worker"],
-        ["every task merged", input({ dag: plan(12, 0, 0) }), false, "All tasks merged", "12 of 12 tasks"],
+        ["narrow: one task and the rest", input({ dag: plan(3, 7, 2) }), true, "Task r1, 6 more", "3/12 · 7 workers"],
+        ["two running: no more", input({ dag: plan(1, 2, 1) }), false, "Task r1, Task r2", "1/4 tasks · 2 workers"],
+        ["one worker", input({ dag: plan(1, 1, 1) }), false, "Task r1", "1/3 tasks · 1 worker"],
+        ["every task merged, narrow", input({ dag: plan(12, 0, 0) }), true, "Running", "12/12"],
         [
             "a skipped task counts as settled",
             input({ dag: dagOf([task("m1", "done", { merged: true }), task("s1", "skipped"), task("r1", "running")]) }),
             false,
             "Task r1",
-            "Task 3 of 3 · 1 worker",
+            "2/3 tasks · 1 worker",
         ],
+        ["nothing running before the end", input({ dag: plan(2, 0, 2) }), false, "Running", "2/4 tasks"],
         [
-            "the rest merged, one skipped",
-            input({ dag: dagOf([task("m1", "done", { merged: true }), task("s1", "skipped")]) }),
+            "its plan under review",
+            input({ dag: { ...plan(0, 0, 3), status: "plan-review" } }),
             false,
-            "All tasks done",
-            "2 of 2 tasks",
-        ],
-        ["every task merged, narrow", input({ dag: plan(12, 0, 0) }), true, "All tasks merged", "12/12"],
-        [
-            "nothing running before the end",
-            input({ dag: plan(2, 0, 2) }),
-            false,
-            "No task running",
-            "Task 3 of 4 · 0 workers",
+            "Reviewing plan",
+            "0/3 tasks",
         ],
         [
             "merged, the final stage at work",
-            input({ dag: plan(2, 0, 0), digest: { final: { state: "running", step: "build" } } as DagStatusDigest }),
+            input({
+                dag: { ...plan(2, 0, 0), status: "finalizing", final: { state: "checking", round: 1, step: "final" } },
+            }),
             false,
-            "Final · build",
-            "2 of 2 tasks",
+            "Verifying · running Final",
+            "2/2 tasks",
+        ],
+        [
+            "its lead wrapping up",
+            input({ dag: { ...plan(2, 0, 0), status: "done", final: { state: "passed", round: 1 } } }),
+            false,
+            "Lead wrapping up",
+            "2/2 tasks",
         ],
         [
             "a wait on you",
             input({ dag: plan(12, 0, 0), wait: yours }),
             false,
             "Final failed · waits on you",
-            "12 of 12 tasks",
+            "12/12 tasks",
         ],
         [
-            "a wait the lead holds",
+            "a wait the lead has, over the tasks still running",
             input({ dag: plan(3, 7, 2), wait: { ...yours, owner: "lead" } }),
             false,
-            "Task r1, Task r2, 5 more",
-            "Task 4 of 12 · 7 workers",
+            "Final failed · lead has it",
+            "3/12 tasks · 7 workers",
         ],
         ["a lead stopped before a plan", input({ run: down("exited"), wait: yours }), false, "Lead exited", null],
         [
@@ -100,7 +102,7 @@ describe("leadLine", () => {
             input({ run: down("silent"), dag: plan(3, 1, 2), wait: yours }),
             false,
             "Lead not responding",
-            "4/6 · 1 worker",
+            "3/6 · 1 worker",
         ],
         [
             "a stopped lead, narrow: no count",
@@ -121,7 +123,7 @@ describe("leadLine", () => {
             input({ run: down("exited", true), dag: plan(3, 1, 2) }),
             false,
             "Lead exited · restarting",
-            "Task 4 of 6 · 1 worker",
+            "3/6 tasks · 1 worker",
         ],
         ["a stopped quick worker", input({ run: workerDown, wait: yours }), false, "Worker exited", null],
     ])("%s", (_, lead, narrow, text, want) => {
@@ -136,6 +138,8 @@ describe("leadLine", () => {
             true
         );
         expect(leadLine(input({ dag: plan(3, 7, 2) }), NOW, { narrow: false, pointed: null }).yours).toBe(false);
+        const leads = input({ dag: plan(12, 0, 0), wait: { ...yours, owner: "lead" } });
+        expect(leadLine(leads, NOW, { narrow: false, pointed: null }).yours).toBe(false);
         const stopped = input({ run: down("exited"), wait: yours });
         expect(leadLine(stopped, NOW, { narrow: false, pointed: null }).yours).toBe(true);
         const returning = input({ run: down("exited", true), wait: yours });
@@ -151,12 +155,12 @@ describe("leadLine", () => {
         expect(line.text).toBe(text);
         expect(line.detail).toBe(detail);
         expect(line.yours).toBe(false);
-        expect(count(line.count)).toBe("Task 4 of 12 · 7 workers");
+        expect(count(line.count)).toBe("3/12 tasks · 7 workers");
     });
 
     it("rolls the count's number when a task merges", () => {
         const before = leadLine(input({ dag: plan(3, 7, 2) }), NOW, { narrow: false, pointed: null }).count;
         const after = leadLine(input({ dag: plan(4, 6, 2) }), NOW, { narrow: false, pointed: null }).count;
-        expect([before?.n, after?.n]).toEqual([4, 5]);
+        expect([before?.n, after?.n]).toEqual([3, 4]);
     });
 });

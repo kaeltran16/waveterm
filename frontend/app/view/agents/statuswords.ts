@@ -68,7 +68,7 @@ export function runInfoFacts(run: RunInfo): RunFacts {
     };
 }
 
-const RUN_WORDS: Record<Exclude<RunWordKey, "stopped">, Word> = {
+export const RUN_WORDS: Record<Exclude<RunWordKey, "stopped">, Word> = {
     planning: { text: "planning", tone: "working" },
     "reviewing-plan": { text: "reviewing plan", tone: "working" },
     "plan-review-failed": { text: "plan review failed", tone: "error" },

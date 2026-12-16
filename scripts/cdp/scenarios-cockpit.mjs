@@ -1611,9 +1611,16 @@ export const uiDrift = {
                 const J = await dep("jotai");
                 const { attentionAtom } = await mod("app/view/agents/attentionstore.ts");
                 const store = J.createStore();
-                const items = (n, extra) => Array.from({ length: n }, (_, i) => ({ id: "drift-" + JSON.stringify(extra) + i, kind: "ask", ...extra }));
-                store.set(attentionAtom, [...items(${DRIFT_BADGE}, {}), ...items(${DRIFT_BADGE}, { channelid: "drift" })]);
-                const host = await mount("app/view/agents/navrail.tsx", "NavRail", { model: { surfaceAtom: J.atom("cockpit") } }, { store, style: "left:300px;top:40px;height:860px;padding:0;display:flex" });
+                // half are a session's own prompts, on the Cockpit's badge; the rest name no agent, so they are on Hub's
+                const items = (n, kind, extra) => Array.from({ length: n }, (_, i) => ({ key: kind + ":drift-" + i, kind, waitingsince: 0, ...extra }));
+                store.set(attentionAtom, [...items(${DRIFT_BADGE}, "agent-dialog", { oref: "tab:drift" }), ...items(${DRIFT_BADGE}, "chunk-blocked", { effortoid: "drift" })]);
+                const model = {
+                    surfaceAtom: J.atom("cockpit"),
+                    agentsAtom: J.atom([{ id: "drift", name: "drift", task: "", state: "asking" }]),
+                    baseRosterAtom: J.atom([]),
+                    lineageAtom: J.atom({ roles: {}, runs: {} }),
+                };
+                const host = await mount("app/view/agents/navrail.tsx", "NavRail", { model }, { store, style: "left:300px;top:40px;height:860px;padding:0;display:flex" });
                 const nav = host.querySelector("nav");
                 const labels = [...nav.querySelectorAll("button")].map((b) => [...b.children].find((c) => c.tagName === "SPAN" && !c.classList.contains("absolute") && c.querySelector("svg") == null)).filter(Boolean);
                 const lines = labels.map((l) => {

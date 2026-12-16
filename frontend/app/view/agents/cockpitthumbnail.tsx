@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // A Cockpit thumbnail: a session's header (runtime glyph, name, project, state chip, age), its transcript filled to
-// the area's top from the newest entries back with its structured ask under it, and a footer: its runs
+// the area's top from the newest entries back with what it waits for under it (its structured ask or the prompt it is
+// stopped at) and the card of an agent it started that waits on you, which opens that agent, and a footer: its runs
 // (cockpittilefooter.tsx), or a lead's or a conductor's progress in files of their own. Read-only: every reply and
 // answer goes through the zoomed view. A lead's footer brings back one that stopped (cockpitleadfooter.tsx).
 // A conductor of an autonomous initiative (conductortile.ts) is the exception: its tile names the initiative, reads
@@ -51,7 +52,16 @@ import { ConductorFooter } from "./cockpitconductorfooter";
 import type { Cell, Side } from "./cockpitlayoutmodel";
 import { tileNudgesAtom } from "./cockpitlayoutstore";
 import { LeadFooter } from "./cockpitleadfooter";
-import { askSummary, fillEntries, inTurn, type CockpitSession, type SessionState } from "./cockpitsessionmodel";
+import {
+    askSummary,
+    fillEntries,
+    inTurn,
+    sessionName,
+    stateWord,
+    type CockpitSession,
+    type SessionAsks,
+    type SessionState,
+} from "./cockpitsessionmodel";
 import { steppedModel } from "./cockpitsessionstore";
 import { morphHoldMs } from "./cockpitthumbnailmodel";
 import { ambientSlideOf, INSTANT, NARROW_TILE_PX, own, ThumbFooter } from "./cockpittilefooter";
@@ -72,35 +82,31 @@ export const RING_LAYOUT_ID = "cockpit-ring";
 
 // a session's state, or its initiative paused by you
 type TileFace = SessionState | "paused";
+const PAUSED_LABEL = "Paused";
 
-const STATE_FACE: Record<TileFace, { label: string; chip: string; dot: string; edge: string }> = {
+const STATE_FACE: Record<TileFace, { chip: string; dot: string; edge: string }> = {
     // the dot is a pause glyph
     paused: {
-        label: "Paused",
         chip: "border-edge-mid bg-pill text-ink-mid",
         dot: "",
         edge: "border-edge-mid group-hover/tile:border-edge-strong",
     },
     asks: {
-        label: "Asks you",
         chip: "border-warning bg-warning text-on-warning",
         dot: "bg-on-warning",
         edge: "border-warning/45",
     },
     turn: {
-        label: "Your turn",
         chip: "border-warning/45 bg-askingbg text-warning",
         dot: "bg-warning",
         edge: "border-warning/45",
     },
     watching: {
-        label: "Watching",
         chip: "border-edge-mid bg-pill text-ink-mid",
         dot: "border-[1.5px] border-ink-mid",
         edge: "border-edge-mid group-hover/tile:border-edge-strong",
     },
     working: {
-        label: "Working",
         chip: "border-transparent bg-working/10 text-working",
         dot: "bg-working",
         edge: "border-edge-mid group-hover/tile:border-edge-strong",
@@ -184,7 +190,7 @@ function StateChip({ state, label }: { state: TileFace; label?: string }) {
             ) : (
                 <span className={cn("h-1.5 w-1.5 rounded-full", face.dot)} />
             )}
-            {label ?? face.label}
+            {label ?? (state === "paused" ? PAUSED_LABEL : stateWord(state))}
         </span>
     );
 }
@@ -234,6 +240,44 @@ function ConductorControlButton({ effort, control }: { effort: EffortSummary; co
 
 const CARD_BUTTON =
     "cursor-pointer rounded-[6px] border px-[9px] py-[3px] text-[11px] font-semibold disabled:cursor-default disabled:opacity-60";
+
+const ASK_BOX =
+    "mt-2.5 flex flex-none flex-col gap-[3px] rounded-[8px] border border-warning/45 bg-askingbg px-2.5 py-2";
+
+// the card of an agent the session started that waits on you: which one asks what, and the way to it at its question
+function WorkerAskCard({ ask }: { ask: NonNullable<SessionAsks["worker"]> }) {
+    const open = () => {
+        const model = steppedModel();
+        if (model != null) {
+            void openTarget(model, { kind: "agent", tabId: ask.agentId });
+        }
+    };
+    return (
+        <div data-worker-ask={ask.agentId} className={ASK_BOX}>
+            <span data-worker-ask-title className="text-[12.5px] font-semibold text-primary">
+                {ask.name} asks{ask.more > 0 ? ` · ${ask.more} more waiting` : ""}
+            </span>
+            <span data-worker-ask-text className="line-clamp-2 text-[11.5px] text-ink-mid">
+                {ask.text}
+            </span>
+            <div className="mt-[5px] flex">
+                <button
+                    type="button"
+                    data-worker-ask-open
+                    title={`Open ${ask.name} at its question`}
+                    {...own}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        open();
+                    }}
+                    className={cn(CARD_BUTTON, "border-accent bg-accent text-background hover:bg-accenthover")}
+                >
+                    Open
+                </button>
+            </div>
+        </div>
+    );
+}
 
 // the card under a conductor's transcript: paused by you, or the doubling check-in with its three answers
 function ConductorCardView({ effort, card }: { effort: EffortSummary; card: ConductorCard }) {
@@ -500,10 +544,11 @@ function CockpitThumbnailInner({
         : undefined;
     const live = useAtomValue(entriesAtomFor(agent.id));
     const initiative = session.initiative;
-    const cond = initiative != null ? conductorTile(initiative, runs, agent, state, now) : null;
-    const shownState: TileFace = cond?.card?.kind === "paused" ? "paused" : state;
+    const cond = initiative != null ? conductorTile(initiative, runs, state, now) : null;
+    const shownState: TileFace = cond?.card?.kind === "paused" && state !== "asks" ? "paused" : state;
     const face = STATE_FACE[shownState];
     const ask = askSummary(session);
+    const workerAsk = session.asks?.worker;
     const project = cond?.project ?? agent.project;
     const nudge = useTileNudge(slot);
     // the setting as well as the OS query; the pulse driver stops only on the OS query, so the loops leave with it
@@ -614,7 +659,7 @@ function CockpitThumbnailInner({
                         title={project}
                         className="min-w-0 truncate text-[12.5px] font-semibold text-primary"
                     >
-                        {cond?.title ?? agent.name}
+                        {cond?.title ?? sessionName(session)}
                     </span>
                     {project ? (
                         <span
@@ -678,17 +723,14 @@ function CockpitThumbnailInner({
                                         <NarrationTimeline entries={entries} active={active} compact still />
                                     ) : null}
                                     {ask != null ? (
-                                        <div
-                                            data-thumb-ask
-                                            className="mt-2.5 flex flex-none flex-col gap-[3px] rounded-[8px] border border-warning/45 bg-askingbg px-2.5 py-2"
-                                        >
+                                        <div data-thumb-ask className={ASK_BOX}>
                                             <span className="text-[12.5px] font-semibold text-primary">
                                                 {ask.question}
                                             </span>
                                             <span className="text-[11.5px] text-ink-mid">{ask.meta}</span>
                                         </div>
                                     ) : null}
-                                    {/* the card grows in under the transcript (moment 6) */}
+                                    {/* the cards grow in under the transcript (moment 6) */}
                                     <PaneReveal
                                         open={cond?.card != null}
                                         variants={composerReveal}
@@ -697,6 +739,13 @@ function CockpitThumbnailInner({
                                         {cond?.card != null ? (
                                             <ConductorCardView effort={initiative} card={cond.card} />
                                         ) : null}
+                                    </PaneReveal>
+                                    <PaneReveal
+                                        open={workerAsk != null}
+                                        variants={composerReveal}
+                                        className="flex-none"
+                                    >
+                                        {workerAsk != null ? <WorkerAskCard ask={workerAsk} /> : null}
                                     </PaneReveal>
                                 </div>
                                 {initiative != null ? (

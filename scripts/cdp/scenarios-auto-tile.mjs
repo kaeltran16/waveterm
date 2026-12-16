@@ -10,7 +10,7 @@
 // project, so the board holds eight. The lead is given no sight, so it is seen idle at first sight.
 //
 // Steps: working (Working chip, Pause, the active chunk in the footer), paused (Paused with its age, Resume, the
-// paused card), checkin (Asks you, the check-in card with its three answers, the breath), pause-held (Pause sends
+// paused card), checkin (Asking, the check-in card with its three answers, the breath), pause-held (Pause sends
 // the initiative's pause and holds the button while the write is in flight), narrow-header (eight sessions at 1440px:
 // a title that fits is whole while its project is cut), plain-bar (an initiative of over 24 chunks draws one bar),
 // words (an idle conductor as Working, Watching and Your turn), lead (a lead's tile, gone when its approvals turn
@@ -25,8 +25,9 @@
 // selected (the footer unchanged), open-initiative (a
 // click on the chunk count zooms with the initiative tab and no Run tab), waits-on-you and flash (the run's wait turning yours, the
 // footer washing once), chunk-lands (the next chunk slides up into Now as the count rolls and the bar eases),
-// reduced-motion (the same changes land at once, and no wash), yours-over-waits (a refused start gives way to a run that
-// waits on you).
+// reduced-motion (the same changes land at once, and no wash), refused-start (a refused start gives way to a run that
+// waits on you and to one at work), worker-asks (an agent the conductor started asks: the tile reads Asking over a
+// refused start, its card names the agent and its question, and Open lands on that agent).
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
@@ -63,6 +64,10 @@ const CHUNK = {
 const WORK_NAMED = [CHUNK.bench, CHUNK.restore, CHUNK.alerts, CHUNK.firstSeen, CHUNK.history];
 // the agent the working conductor started (cockpit-fixtures conductors)
 const WORK_AGENT = "cond-work-agent";
+const WORKER_NAME = "Rounding rule";
+const WORKER_QUESTION = "Round half-up, or to even?";
+// long enough for a chip to change if it was going to
+const GAVE_WAY_MS = 1_000;
 // the working conductor's run's dag: its sixth of nine tasks with two running, which with its agent makes 3 workers
 const WORK_DAG = "8e1f0a2b-1a2b-4c3d-8e4f-5a6b7c8d9e05";
 const WORK_TASKS = ["done", "done", "done", "done", "done", "running", "running", "pending", "pending"];
@@ -271,6 +276,15 @@ const READ = `(() => {
                 detail: flat(card.querySelector("[data-conductor-card-detail]")),
                 acts: [...card.querySelectorAll("[data-conductor-act]")].map((b) => flat(b)),
             } : null,
+            workerAsk: (() => {
+                const w = t.querySelector("[data-worker-ask]");
+                return w == null ? null : {
+                    id: w.dataset.workerAsk,
+                    title: flat(w.querySelector("[data-worker-ask-title]")),
+                    text: flat(w.querySelector("[data-worker-ask-text]")),
+                    open: flat(w.querySelector("[data-worker-ask-open]")),
+                };
+            })(),
             footer: flat(t.querySelector("[data-thumb-footer]")),
             footerH: t.querySelector("[data-thumb-footer]")?.getBoundingClientRect().height ?? 0,
             cf: (() => {
@@ -412,7 +426,8 @@ const setReducedMotion = (h, on) =>
         return globalStore.get(atoms.prefersReducedMotionAtom);`
     );
 
-// the working conductor's run's wait: gone, or back and past its 5 minutes, so yours; returns whose it is
+// the working conductor's run's wait, which its lead has: gone, or back and past the idle lead's 5 minutes, so yours;
+// returns whose it is
 const setWait = (h, on) =>
     agentPage(
         h,
@@ -424,7 +439,7 @@ const setWait = (h, on) =>
         localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, JSON.stringify(${JSON.stringify(on)} ? [{ key,
             kind: "dag-blocked", channelid: ${JSON.stringify(CHANNEL)}, runid: ${JSON.stringify(RUN.work)},
             source: "Lane merge flake", text: "The final stage failed on step 2", action: "Review", phaseidx: 0,
-            waitingsince: Date.now() - ${MIN} }] : []));
+            leadhas: true, waitingsince: Date.now() - ${MIN} }] : []));
         await A.loadAttention();
         C.stepCockpit(model);
         if (${JSON.stringify(on)}) {
@@ -529,10 +544,10 @@ export const AUTO_TILE_SCENARIOS = [
             const onLine = (t) => t.cf.now.h === LINE_PX && t.cf.next.h === LINE_PX;
             const footerSized = (t) => t.footerH >= FOOTER_PX[0] && t.footerH <= FOOTER_PX[1];
             rec(
-                "main: a wide conductor's footer is the initiative's plain bar and two lines of about 55px: Now 'Switchover bench on DEV' with 'Task 6 of 9, 2 more chunks' and '16/40 chunks'; Next 'First-seen events fire' with '1 run · 3 workers' (its run's two running tasks and the agent it started); beside a lead's tile and an ordinary one",
+                "main: a wide conductor's footer is the initiative's plain bar and two lines of about 55px: Now 'Switchover bench on DEV' with 'Running · 5/9 tasks, 2 more chunks' and '16/40 chunks'; Next 'First-seen events fire' with '1 run · 3 workers' (its run's two running tasks and the agent it started); beside a lead's tile and an ordinary one",
                 wide &&
                     mf?.now?.label === CHUNK.bench &&
-                    mf.now.meta === "Task 6 of 9, 2 more chunks" &&
+                    mf.now.meta === "Running · 5/9 tasks, 2 more chunks" &&
                     mf.count === `${LONG_CHUNKS.done}/${LONG_CHUNKS.total} chunks` &&
                     mf.next?.label === CHUNK.firstSeen &&
                     mf.next.meta == null &&
@@ -577,9 +592,9 @@ export const AUTO_TILE_SCENARIOS = [
             const checkin = b[ID.checkin];
             const ce = eff(ID.checkin);
             rec(
-                "checkin: the Asks you chip with its age and the breath, no header control, and the card 'The plan grew from 12 to 24 chunks. Keep going?' with What it added, Stop, Keep going",
+                "checkin: the Asking chip with its age and the breath, no header control, and the card 'The plan grew from 12 to 24 chunks. Keep going?' with What it added, Stop, Keep going",
                 checkin?.conductor === "checkin" &&
-                    checkin.chip === "Asks you" &&
+                    checkin.chip === "Asking" &&
                     /^[34]m$/.test(checkin.age) &&
                     checkin.breathe &&
                     checkin.control == null &&
@@ -844,8 +859,8 @@ export const AUTO_TILE_SCENARIOS = [
                 waitsShown && asWaiting.control?.kind === "pause" && waitsActing && waitsOver,
                 JSON.stringify({ asWaiting, waitsActing, waitsOver })
             );
-            // a run of its waits on it, and its 5 minutes run out: the wait is yours. Each frame from here counts the
-            // times the conductor's footer starts its wash
+            // a run of its waits on its lead, which is not here to act, and the lead's 5 minutes run out: the wait is
+            // yours. Each frame from here counts the times the conductor's footer starts its wash
             await agentPage(h, WATCH_FLASH);
             const yours = await agentPage(
                 h,
@@ -859,7 +874,7 @@ export const AUTO_TILE_SCENARIOS = [
                 localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, JSON.stringify([{ key: ${JSON.stringify(WAIT_KEY)},
                     kind: "dag-blocked", channelid: ${JSON.stringify(CHANNEL)}, runid: ${JSON.stringify(RUN.work)},
                     source: "Lane merge flake", text: "The final stage failed on step 2", action: "Review", phaseidx: 0,
-                    waitingsince: Date.now() - ${MIN} }]));
+                    leadhas: true, waitingsince: Date.now() - ${MIN} }]));
                 await A.loadAttention();
                 C.stepCockpit(model);
                 const held = globalStore.get(C.runWaitAtom(${JSON.stringify(RUN.work)}));
@@ -873,7 +888,7 @@ export const AUTO_TILE_SCENARIOS = [
             const turnYours = await settledTurnCount(h, WAIT_MS);
             await h.shot(SHOT(6, "words-your-turn"));
             rec(
-                "words: an idle auto conductor reads Working while its run and its agent work, its last turn drawn finished; Watching once both are done; neither counts in the header; a run of its held on it for its 5 minutes, then on you, reads Your turn and counts in 'on your turn'",
+                "words: an idle auto conductor reads Working while its run and its agent work, its last turn drawn finished; Watching once both are done; neither counts in the header; a run of its held on its lead for the lead's 5 minutes, then on you, reads Your turn and counts in 'on your turn'",
                 idleWorking &&
                     asWorking.state === "working" &&
                     !asWorking.liveTurn &&
@@ -882,7 +897,7 @@ export const AUTO_TILE_SCENARIOS = [
                     turnWatching.settled &&
                     turnWatching.text === turnWorking.text &&
                     asWatching.scan === false &&
-                    yours?.held?.owner === "conductor" &&
+                    yours?.held?.owner === "lead" &&
                     yours.held.minutesLeft != null &&
                     yours.after?.owner === "you" &&
                     yourTurn &&
@@ -966,27 +981,46 @@ export const AUTO_TILE_SCENARIOS = [
                 JSON.stringify({ reduced, off, on, rFlash, end: rEnd, frames: rf.slice(0, 4) })
             );
 
-            // yours-over-waits: a start of its was refused for CPU while its run waits on you: the tile says what you can
-            // act on, and the wait once the run no longer does
+            // refused-start: a start of its was refused for CPU while its run waits on you, then works, then is over. The tile
+            // says what you can act on, then that it works, and the wait only once nothing of it works
+            const setWorkRun = (over) =>
+                agentPage(
+                    h,
+                    `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                    globalStore.set(C.cockpitRunsAtom, (prev) => ({ ...prev, byChannel: { ...prev.byChannel,
+                        ${JSON.stringify(CHANNEL)}: prev.byChannel[${JSON.stringify(CHANNEL)}].map((r) => r.id === ${JSON.stringify(RUN.work)}
+                            ? { ...r, ...${JSON.stringify(over)} } : r) } }));
+                    return true;`
+                );
             await setGateWait({ resource: "cpu", project: "waveterm", role: "worker", ts: Date.now() - MIN });
-            // the chip must not change here, so there is nothing to wait for; asCpu below shows the wait had arrived
-            await agentPage(h, `await nap(300); return true;`);
+            const cpuChip = `(t) => t?.chip === "Waiting for CPU"`;
+            const gaveWay = (ms) => agentPage(h, `return until(() => (${cpuChip})((${READ})[${JSON.stringify(ID.work)}]), ${ms});`);
+            const overYours = await gaveWay(GAVE_WAY_MS);
             const asYoursHeld = (await read(h))[ID.work];
-            await h.shot(SHOT(16, "yours-over-waits"));
+            await h.shot(SHOT(16, "refused-yours"));
             const runFree = await setWait(h, false);
-            const cpuShown = await workTile(`(t) => t?.chip === "Waiting for CPU"`);
-            const asCpu = (await read(h))[ID.work];
-            await h.shot(SHOT(17, "waits-cpu"));
+            const atWork = await workTile(`(t) => t?.chip === "Working" && t.scan`);
+            const overWork = await gaveWay(GAVE_WAY_MS);
+            const asAtWork = (await read(h))[ID.work];
+            await h.shot(SHOT(17, "refused-at-work"));
+            await setWorkRun({ status: "done", completedts: Date.now(), land: { state: "landed" } });
+            const cpuShown = await workTile(cpuChip);
+            await h.shot(SHOT(18, "refused-waits"));
             await setGateWait(null);
+            await setWorkRun({ status: "running", completedts: 0, land: null });
             await setWait(h, true);
             rec(
-                "yours-over-waits: a conductor whose start was refused for CPU reads Your turn while its run waits on you, and Waiting for CPU once that run no longer does",
-                asYoursHeld.chip === "Your turn" &&
+                "refused-start: a conductor whose start was refused for CPU reads Your turn while its run waits on you, Working while that run is at work, and Waiting for CPU once the run has landed and nothing of it works",
+                !overYours &&
+                    asYoursHeld.chip === "Your turn" &&
                     asYoursHeld.state === "turn" &&
                     runFree === null &&
-                    cpuShown &&
-                    asCpu.state !== "turn",
-                JSON.stringify({ asYoursHeld, runFree, asCpu })
+                    atWork &&
+                    !overWork &&
+                    asAtWork.state === "working" &&
+                    asAtWork.control?.kind === "pause" &&
+                    cpuShown,
+                JSON.stringify({ overYours, asYoursHeld, runFree, atWork, overWork, asAtWork, cpuShown })
             );
 
             // lead: idle at first sight, its run not autonomous: on the board, Watching while its workers run
@@ -1078,6 +1112,89 @@ export const AUTO_TILE_SCENARIOS = [
                 dismissed === true && returned,
                 JSON.stringify({ dismissed, returned, board: await readBoard(h) })
             );
+
+            // worker-asks: the agent it started asks you. The card's height is read each frame as it comes
+            await setWait(h, false);
+            await workTile(`(t) => t?.chip === "Working"`);
+            const turnBefore = await settledTurnCount(h, WAIT_MS);
+            await setGateWait({ resource: "cpu", project: "waveterm", role: "worker", ts: Date.now() - MIN });
+            const ask = {
+                key: `ask:block:${WORK_AGENT}-blk`, kind: "ask", oref: `tab:${WORK_AGENT}`, askoref: `block:${WORK_AGENT}-blk`,
+                source: "waveterm", text: WORKER_QUESTION, action: "Answer", phaseidx: 0, waitingsince: Date.now() - MIN,
+            };
+            const reveal = await agentPage(
+                h,
+                `const A = await mod("app/view/agents/attentionstore.ts");
+                const D = await mod("app/view/agents/devmock.ts");
+                globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) => a.id !== ${JSON.stringify(WORK_AGENT)} ? a : { ...a,
+                    name: ${JSON.stringify(WORKER_NAME)}, state: "asking", idleSince: undefined, blockedMs: ${MIN},
+                    ask: { askId: "auto-tile-worker", oref: ${JSON.stringify(ask.askoref)}, questions: [{ header: "Rounding", question: ${JSON.stringify(WORKER_QUESTION)}, options: [{ label: "Half-up" }, { label: "Bankers" }] }] } }));
+                localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, JSON.stringify([${JSON.stringify(ask)}]));
+                const heights = [];
+                let sampling = true;
+                const pane = () => document.querySelector('[data-cockpit-thumb="${ID.work}"] [data-worker-ask]')?.parentElement ?? null;
+                const tick = () => {
+                    if (pane() != null) heights.push(Math.round(pane().getBoundingClientRect().height));
+                    if (sampling) requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+                await A.loadAttention();
+                const full = () => pane() != null && heights.length > 1 && pane().getBoundingClientRect().height > pane().firstElementChild.offsetHeight;
+                await until(full, ${WAIT_MS});
+                sampling = false;
+                return { heights };`
+            );
+            const asks = await workTile(`(t) => t?.chip === "Asking" && t.workerAsk != null && t.breathe`);
+            const asAsks = (await read(h))[ID.work];
+            const turnAsks = await settledTurnCount(h, WAIT_MS);
+            await h.shot(SHOT(19, "worker-asks"));
+            const at0 = await h.ev(`(() => {
+                const r = document.querySelector('[data-cockpit-thumb="${ID.work}"] [data-worker-ask-open]')?.getBoundingClientRect();
+                return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+            })()`);
+            let opened2 = null;
+            if (at0 != null) {
+                for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+                    await h.cdp("Input.dispatchMouseEvent", { type, x: at0.x, y: at0.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+                }
+                opened2 = await agentPage(
+                    h,
+                    // a fixture block never starts, so the question it would dock is not drawn: the landing is what is read
+                    `const shown = await until(() => globalStore.get(agentsModel().focusIdAtom) === ${JSON.stringify(WORK_AGENT)} &&
+                        globalStore.get(agentsModel().surfaceAtom) === "agent", ${WAIT_MS});
+                    return { shown, focus: globalStore.get(agentsModel().focusIdAtom) };`
+                );
+                await h.shot(SHOT(20, "worker-asks-opened"));
+            }
+            await h.goto("cockpit");
+            // answered: the card goes, and the conductor's agent and run work on
+            await agentPage(
+                h,
+                `const A = await mod("app/view/agents/attentionstore.ts");
+                const D = await mod("app/view/agents/devmock.ts");
+                globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) => a.id !== ${JSON.stringify(WORK_AGENT)} ? a
+                    : { ...a, state: "working", ask: undefined, blockedMs: undefined, activeMs: 1000 }));
+                localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, "[]");
+                await A.loadAttention();
+                return true;`
+            );
+            const answered = await workTile(`(t) => t?.chip === "Working" && t.workerAsk == null`);
+            await setGateWait(null);
+            const tall = Math.max(0, ...(reveal?.heights ?? []));
+            rec(
+                "worker-asks: when an agent the conductor started asks you, the conductor's tile reads Asking with its breath, over its refused start, and counts in 'on your turn'; a card grows in under its transcript naming the agent and its question; Open lands on that agent on the Agent surface; answered, the card goes and the tile reads Working",
+                asks &&
+                    asAsks.state === "asks" &&
+                    asAsks.workerAsk.id === WORK_AGENT &&
+                    asAsks.workerAsk.title === `${WORKER_NAME} asks` &&
+                    asAsks.workerAsk.text === WORKER_QUESTION &&
+                    asAsks.workerAsk.open === "Open" &&
+                    reveal.heights.some((x) => x > 0 && x < tall) &&
+                    Number(turnAsks.text.split(" ")[0]) === Number(turnBefore.text.split(" ")[0] || 0) + 1 &&
+                    opened2?.shown === true &&
+                    answered,
+                JSON.stringify({ turnBefore, asAsks, turnAsks, heights: reveal?.heights, at0, opened2, answered })
+            );
             return steps;
         },
         async teardown(h) {
@@ -1105,6 +1222,9 @@ export const AUTO_TILE_SCENARIOS = [
                     localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
                     const A = await mod("app/view/agents/attentionstore.ts");
                     await A.loadAttention();
+                    // opening the asking agent starts a terminal wavesrv refuses for a fixture block, which would read it idle
+                    const K = await mod("app/view/agents/agentcontrollerstore.ts");
+                    globalStore.set(K.getStartErrorAtom(${JSON.stringify(`${WORK_AGENT}-blk`)}), undefined);
                     const L = await mod("app/view/agents/livetranscriptatoms.ts");
                     globalStore.set(L.liveEntriesByIdAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== ${JSON.stringify(ID.work)})));
                     for (const [otype, oid] of [["run", ${JSON.stringify(LEAD.run)}], ["dag", ${JSON.stringify(LEAD.dag)}], ["dag", ${JSON.stringify(WORK_DAG)}]]) {

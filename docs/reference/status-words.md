@@ -91,4 +91,17 @@ The words say what a thing does. Whether it waits on you is decided once, in the
   publishes the list, with the waits only the window knows. Hub, the nav badges, Ctrl+P, the Cockpit, the avatar, the
   popup and the taskbar read it from there.
 
-A new surface reads that list, never the server's, and never decides an owner of its own.
+A new surface reads that list, never the server's, and never decides an owner of its own. Whose each wait is:
+
+| Wait | Owner |
+|---|---|
+| an agent at a permission, folder trust or other prompt | you, at once, also in a conducted run |
+| a blocked dag its lead was woken for | the lead while it works or has a shell task or subagent running, and for its first five idle minutes; then you. Never the conductor |
+| a blocked dag its lead forwarded | you, at once |
+| a blocked dag whose lead is down | as the stopped lead's own item: the conductor, else you |
+| a land only the checkout holds | you, at once |
+| any other wait of a conducted run | the conductor while it works, and for its first five watching minutes; then you |
+| a wait with no run, or of a run with no conductor | you |
+
+The Cockpit's badge counts the items its tiles show: an agent's own, those of the agents it started, and a check-in. Hub's
+counts every other one, so the two add up to the list.

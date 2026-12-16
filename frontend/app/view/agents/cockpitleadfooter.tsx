@@ -51,10 +51,9 @@ function LeadLineRow({ line, width, onOpen }: { line: LeadLine; width: keyof typ
                         e.stopPropagation();
                         onOpen();
                     }}
-                    // inline, not flex: a flex box drops the spaces at its text runs' edges ("Task4of 12")
+                    // inline, not flex: a flex box drops the spaces at its text runs' edges
                     className="ml-auto shrink-0 cursor-pointer font-mono text-[11px] text-muted hover:text-primary"
                 >
-                    {count.before}
                     <TickNumber value={count.n} />
                     {count.after}
                 </button>

@@ -6,6 +6,7 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { readChannels, staleChannels } from "@/app/view/agents/channelsstore";
 import { rowsWithChannel, type ProjectRow } from "@/app/view/agents/projectsstore";
+import { runTitle } from "@/app/view/agents/runlineage";
 import { isEngineChild } from "@/app/view/agents/runstopped";
 import { atom, type PrimitiveAtom } from "jotai";
 
@@ -14,6 +15,11 @@ export { isEngineChild };
 export interface ProjectRun {
     channelId: string;
     run: Run;
+}
+
+// a run as its row and its action list name it
+export function projectRunTitle(run: Run, dag: TaskGroup | undefined): string {
+    return run.title || run.goal ? runTitle(run, dag) : "(untitled run)";
 }
 
 // every channel's runs; the palette lists runs outside the active project too

@@ -234,7 +234,7 @@ describe("waitAnchor", () => {
         ["a task's ask in its row", wait({ item: item({ taskid: "t-3" }) }), rows, "t-3"],
         ["a task the plan does not list on top", wait({ item: item({ taskid: "t-9" }) }), rows, "top"],
         ["a failed Final on top when no Final row draws", wait({ short: "Final failed" }), ["t-1"], "top"],
-        ["a held landing on top", wait({ short: "Landing held" }), rows, "top"],
+        ["a held land on top", wait({ short: "Land held" }), rows, "top"],
     ])("%s", (_, w, ids, want) => {
         expect(waitAnchor(w, ids)).toBe(want);
     });

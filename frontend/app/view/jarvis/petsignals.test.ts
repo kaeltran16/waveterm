@@ -34,9 +34,12 @@ describe("petSignalsFrom", () => {
         });
     });
 
-    it("an ask alone gives the blocked-worker posture", () => {
-        expect(postureFor(signals([item("ask", "worker")]))).toBe("blocked-worker");
-    });
+    it.each(["ask", "agent-permission", "agent-trust", "agent-dialog", "brainstorm"])(
+        "%s alone gives the blocked-worker posture",
+        (kind) => {
+            expect(postureFor(signals([item(kind, "worker")]))).toBe("blocked-worker");
+        }
+    );
 
     it("a link down past the grace becomes the link signal, a boot that never connected does not", () => {
         const down = { connected: false, everConnected: true, lostAt: NOW - 5000 };

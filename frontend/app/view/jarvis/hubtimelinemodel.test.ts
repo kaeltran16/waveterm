@@ -67,8 +67,8 @@ const input = (over: Partial<TimelineInput>): TimelineInput => ({
     conductorTab: "con",
     seenTs: null,
     now: NOW,
-    runWaits: {},
-    digests: {},
+    standings: {},
+    reads: {},
     ...over,
 });
 
@@ -168,7 +168,7 @@ describe("hubTimeline: runs", () => {
             conductorName: null,
             since: at(3),
         };
-        const t = hubTimeline(input({ effort: e, runs: [r], runWaits: { r1: wait } }));
+        const t = hubTimeline(input({ effort: e, runs: [r], reads: { r1: { wait } } }));
         expect(t.pinned).toEqual([
             {
                 kind: "run",
@@ -184,15 +184,19 @@ describe("hubTimeline: runs", () => {
         ]);
     });
 
-    it("words a pinned run from its digest, one no chunk names included, and as before without one", () => {
+    it("words a pinned run from its plan, one no chunk names included, and from its own record without one", () => {
         const named = effort([chunk("a", "active", { workrefs: [{ kind: "run", oref: "run:r1", ts: at(60) }] })]);
         const runs = [run("r1"), run("loose"), run("unloaded")];
-        const held = { final: { state: "verifying", round: 1, held: "cpu" } } as DagStatusDigest;
-        const counting = { counts: { done: 1, total: 3 } } as DagStatusDigest;
-        const t = hubTimeline(input({ effort: named, runs, digests: { r1: counting, loose: held } }));
+        const held = { status: "finalizing", tasks: [], final: { state: "verifying", round: 1, held: "cpu" } };
+        const building = { status: "running", tasks: [{ state: "done" }, { state: "running" }, { state: "pending" }] };
+        const reads = {
+            r1: { wait: null, dag: building as TaskGroup },
+            loose: { wait: null, dag: held as unknown as TaskGroup },
+        };
+        const t = hubTimeline(input({ effort: named, runs, reads }));
         expect(t.pinned.map((p) => [p.id, p.chunk, p.state])).toEqual([
-            ["r1", 1, "Task 2 of 3"],
-            ["loose", null, "Final · waiting for CPU"],
+            ["r1", 1, "Running · 1/3 tasks"],
+            ["loose", null, "Waiting for CPU"],
             ["unloaded", null, "Running"],
         ]);
     });
@@ -268,8 +272,10 @@ describe("hubTimeline: workers", () => {
             agent("x", { parentTabId: "other" }),
         ];
         const t = hubTimeline(input({ effort: e(events), workers }));
+        const jobbed = { effort: e(events), workers, standings: { w2: "watching" as const } };
+        expect(hubTimeline(input(jobbed)).pinned.map((p) => p.state)).toEqual(["Watching"]);
         expect(t.pinned).toEqual([
-            { kind: "agent", id: "w2", work: "task of w2", chunk: 2, state: "Asks you", since: NOW - 2 * MIN },
+            { kind: "agent", id: "w2", work: "task of w2", chunk: 2, state: "Asking", since: NOW - 2 * MIN },
         ]);
         expect(feed(input({ effort: e(events), workers }))).toEqual([
             {

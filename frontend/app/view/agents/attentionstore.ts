@@ -7,28 +7,37 @@
 // every badge.
 
 import { globalStore } from "@/app/store/jotaiStore";
+import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { newAttention } from "@/app/view/agents/attentionpopup";
 import { atom, type PrimitiveAtom } from "jotai";
+import { throttle } from "throttle-debounce";
 
 export { newAttention };
 
 export const attentionAtom = atom<AttentionItem[]>([]) as PrimitiveAtom<AttentionItem[]>;
 
-// loadAttention is now fired by events (ask cleared, block closed) as well as the poll, so two loads
-// can be in flight at once. Only the newest one may write: an in-flight poll that started before the
-// ask was answered would otherwise land after it and restore the count that was just cleared.
+// loadAttention is fired by events (reloadAttentionOnEvents) as well as the poll, so two loads can be in flight at
+// once. Only the newest one may write: an in-flight poll that started before the ask was answered would otherwise
+// land after it and restore the count that was just cleared.
 let latestAttentionLoad = 0;
 
-// splitAttention keeps the nav-rail badges disjoint by construction rather than by derivations agreeing.
-export function splitAttention(items: AttentionItem[]): { channel: AttentionItem[]; standalone: AttentionItem[] } {
-    const channel: AttentionItem[] = [];
-    const standalone: AttentionItem[] = [];
-    for (const i of items ?? []) {
-        (i.channelid ? channel : standalone).push(i);
-    }
-    return { channel, standalone };
+// What raises or settles a wait between polls: without it an answered question, or a failed task running again, kept
+// its count for up to ten seconds. A closed terminal retires its ask inside the server's own gather, so it counts too.
+const RELOAD_EVENTS: WaveEventName[] = ["agent:ask", "agent:permission", "run:event", "blockclose"];
+const RELOAD_WINDOW_MS = 1_000;
+
+// reloads the list on those events until the returned stop: at once, then at most once a window while they keep coming
+export function reloadAttentionOnEvents(): () => void {
+    const reload = throttle(RELOAD_WINDOW_MS, () => void loadAttention());
+    const unsubscribes = RELOAD_EVENTS.map((eventType) =>
+        waveEventSubscribeSingle({ eventType, handler: () => reload() })
+    );
+    return () => {
+        unsubscribes.forEach((unsubscribe) => unsubscribe());
+        reload.cancel();
+    };
 }
 
 // taskbarSignal decides what a new attention list does to the taskbar button. Only an item that was not

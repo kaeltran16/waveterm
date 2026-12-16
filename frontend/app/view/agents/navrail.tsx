@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
-import { attentionAtom, splitAttention } from "./attentionstore";
+import { navBadgesAtomFor } from "./cockpitsessionstore";
 import { navRailCollapsed } from "./navrailwidth";
 
 const iconProps = { size: 20, strokeWidth: 1.8 } as const;
@@ -49,15 +49,9 @@ export const ITEMS: { key: SurfaceKey; label: string }[] = [
 
 export function NavRail({ model }: { model: AgentsViewModel }) {
     const [active, setActive] = useAtom(model.surfaceAtom);
-    // Two disjoint "needs you" badges from one server-computed list: Jarvis counts everything a channel
-    // owns (review gates, Gatekeeper escalations, dispatched workers), Cockpit counts standalone agents
-    // no channel dispatched. Each sits on the surface that clears it.
-    const attention = useAtomValue(attentionAtom);
-    const split = splitAttention(attention);
-    const badges: Partial<Record<SurfaceKey, number>> = {
-        cockpit: split.standalone.length,
-        jarvis: split.channel.length,
-    };
+    // each badge sits on the surface that shows what it counts, and the two add up to the needs-you list
+    const { cockpit, hub } = useAtomValue(navBadgesAtomFor(model));
+    const badges: Partial<Record<SurfaceKey, number>> = { cockpit, jarvis: hub };
     const [narrow, setNarrow] = useState(() => navRailCollapsed(window.innerWidth));
     useEffect(() => {
         const onResize = () => setNarrow(navRailCollapsed(window.innerWidth));

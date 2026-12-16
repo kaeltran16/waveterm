@@ -5,24 +5,18 @@
 // Next, the chunk after it with its wake; and the counts beside them. It reads two lines whatever the initiative's size,
 // so other chunks in progress become a count.
 
-import { isLiveRun, runLineFace, runStage, runWorkers, type RunLineTone, type RunWait } from "./cockpitsessionmodel";
+import { isLiveRun, runLineFace, runWorkers, type RunLineTone, type RunRead } from "./cockpitsessionmodel";
 import { plural } from "./cockpitsurfacemodel";
+import { chunkCount, runLive } from "./statuswords";
 
 const RUN_PREFIX = "run:";
 const AGENT_KIND = "agent";
 const WORKER_AGENT = "worker agent";
 
-// what the footer reads of one of the conductor's runs
-export interface FooterRunRead {
-    wait: RunWait | null;
-    digest?: DagStatusDigest;
-    dag?: TaskGroup;
-}
-
 export interface ConductorFooterInput {
     effort: EffortSummary;
     runs: Run[];
-    reads: Record<string, FooterRunRead>;
+    reads: Record<string, RunRead>;
     // the agents the conductor started that are at work
     helpers: number;
     now: number;
@@ -57,8 +51,7 @@ function chunkRun(chunk: EffortChunkSummary, runs: Run[]): Run | undefined {
 
 function stageOf(chunk: EffortChunkSummary, run: Run | undefined, i: ConductorFooterInput): FooterStage | null {
     if (run != null) {
-        const read = i.reads[run.id];
-        return runLineFace(run, runStage(run, read?.digest, i.now), read?.wait ?? null);
+        return runLineFace(run, i.reads[run.id] ?? { wait: null }, i.now);
     }
     return newest(chunk.workrefs)?.kind === AGENT_KIND ? { text: WORKER_AGENT, tone: "live" } : null;
 }
@@ -88,9 +81,8 @@ export function conductorFooter(i: ConductorFooterInput): ConductorFooterModel {
     return {
         now: shown ? { label: shown.c.label, stage: stageOf(shown.c, shown.run, i), more: active.length - 1 } : null,
         next: nextChunk(chunks, shown?.c, i.now),
-        done: i.effort.done,
-        total: i.effort.total,
-        runs: live.length,
+        ...chunkCount(i.effort),
+        runs: live.filter((r) => runLive(r, i.now, waitsOnYou(r))).length,
         workers: live.reduce((n, r) => n + runWorkers(i.reads[r.id]?.dag), 0) + i.helpers,
         yours: live.some(waitsOnYou),
     };

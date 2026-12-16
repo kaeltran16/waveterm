@@ -14,8 +14,8 @@ import { ModalShell } from "@/app/modals/modalshell";
 import { globalStore } from "@/app/store/jotaiStore";
 import { bindingsAtom } from "@/app/store/keybindings/store";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { attentionAtom } from "@/app/view/agents/attentionstore";
 import { activeChannelAtom, channelsAtom, primeChannels } from "@/app/view/agents/channelsstore";
+import { needsYouAtomFor, standingsAtomFor } from "@/app/view/agents/cockpitsessionstore";
 import { projectListAtom, projectsAtom, recentProjectsAtom } from "@/app/view/agents/projectsstore";
 import { loadSessionsArchive, overlayLive, sessionsArchiveAtom } from "@/app/view/agents/sessionsarchivestore";
 import { themePresetAtom } from "@/app/view/agents/themestore";
@@ -99,7 +99,9 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
     const channels = useAtomValue(channelsAtom);
     const runs = useAtomValue(allRunsAtom);
     const runsFailed = useAtomValue(runsFailedAtom);
-    const attention = useAtomValue(attentionAtom);
+    const needsYou = useAtomValue(needsYouAtomFor(model));
+    const standings = useAtomValue(standingsAtomFor(model));
+    const runInfos = useAtomValue(model.lineageAtom).runs;
     const recentProjects = useAtomValue(recentProjectsAtom);
     const projectRows = useAtomValue(projectListAtom);
     const projects = useAtomValue(projectsAtom);
@@ -222,12 +224,15 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
         () => startRows(bindings, homeChannel, projects, deps),
         [bindings, homeChannel, projects, model]
     );
-    const agentItems = useMemo(() => agentRows(agents, deps), [agents, model]);
-    const runItems = useMemo(() => runRows(runs, channels, projects, deps), [runs, channels, projects, model]);
+    const agentItems = useMemo(() => agentRows(agents, standings, deps), [agents, standings, model]);
+    const runItems = useMemo(
+        () => runRows(runs, channels, projects, runInfos, deps),
+        [runs, channels, projects, runInfos, model]
+    );
     // said where runs are listed: the Runs scope, and All once a query reaches past Recent
     const listsRuns = atTop && (nav.scope === "runs" || (nav.scope === "all" && q !== ""));
     const runsError = listsRuns ? runsReadError(runsFailed, runs, channels, projects) : undefined;
-    const needs = useMemo(() => needsRows(attention, agents), [attention, agents]);
+    const needs = useMemo(() => needsRows(needsYou, agents), [needsYou, agents]);
     const needsGrouped = useMemo(() => needsGroups(needs), [needs]);
     const needsByKey = useMemo(() => new Map(needs.map((r) => [`needs:${r.item.key}`, r])), [needs]);
     const needsItems = useMemo(() => needsPaletteRows(needsGrouped, deps), [needsGrouped, model]);

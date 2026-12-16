@@ -30,6 +30,18 @@ describe("popupTarget", () => {
             popupTarget(item({ kind: "workflow-scan", oref: "workflowscan:r1", channelid: "c", runid: "r1" }), agents)
         ).toEqual({ kind: "workflowscan", runId: "r1" });
     });
+    it("opens the agent of a prompt, not its run", () => {
+        expect(
+            popupTarget(item({ kind: "agent-permission", oref: "tab:tab1", channelid: "c", runid: "r" }), agents)
+        ).toEqual({ kind: "agent", tabId: "tab1" });
+    });
+    it("opens a blocked chunk's initiative at the chunk", () => {
+        expect(popupTarget(item({ kind: "chunk-blocked", effortoid: "e1", chunklabel: "Tray" }), agents)).toEqual({
+            kind: "effort",
+            effortId: "e1",
+            chunk: "Tray",
+        });
+    });
     it("falls through an unsupported oref", () => {
         expect(popupTarget(item({ oref: "bogus:x", runid: "r" }), agents)).toEqual({ kind: "run", runId: "r" });
     });

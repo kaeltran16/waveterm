@@ -51,8 +51,8 @@ const LOOSE_OID = "c0d0b004-1a2b-4c3d-8e4f-5a6b7c8d9e00";
 const UNNAMED_OID = "c0d0b005-1a2b-4c3d-8e4f-5a6b7c8d9e00";
 const UNNAMED_DAG_OID = "c0d0b006-1a2b-4c3d-8e4f-5a6b7c8d9e00";
 const UNNAMED_TITLE = "Measure the gate's refusals";
-const HELD_STAGE = "Final · waiting for CPU";
-const RUNNING_STAGE = "Final";
+const HELD_STAGE = "Waiting for CPU";
+const RUNNING_STAGE = "Verifying · verifier reviewing";
 // the channel the fixture's runs are loaded under, apart from any real one
 const RUN_CHANNEL = "c0d0b003-hub-timeline-runs";
 

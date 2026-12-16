@@ -14,17 +14,27 @@ import { answerAgentAsk } from "@/app/view/agents/askanswer";
 import { resumePrompt } from "@/app/view/agents/brainstormmodel";
 import type { ProjectBrainstorm } from "@/app/view/agents/brainstormpoller";
 import { sendChannelMessage } from "@/app/view/agents/channelactions";
+import { isAgentPrompt } from "@/app/view/agents/cockpitsessionmodel";
 import { docReviewAtom } from "@/app/view/agents/docreview";
 import { harnessesAtom, harnessPreferenceAtom, resolveDefaultRuntime } from "@/app/view/agents/harnessstore";
 import { composeStartupCommand, runtimeStartupCommand, type Runtime } from "@/app/view/agents/launch";
 import { naFlagsAtom } from "@/app/view/agents/naflagsstore";
 import { channelProjectLabel } from "@/app/view/agents/projectlabel";
 import { rowsWithChannel, type ProjectRow } from "@/app/view/agents/projectsstore";
-import { runStatusView, type RunStatusTone } from "@/app/view/agents/runmodel";
+import type { RunInfo } from "@/app/view/agents/runlineage";
 import { openSessionHit } from "@/app/view/agents/sessionsfind";
 import { resumeLaunchOpts } from "@/app/view/agents/sessionsruns";
+import {
+    runFacts,
+    runInfoFacts,
+    runWord,
+    STANDING_WORDS,
+    type AgentStanding,
+    type WordTone,
+} from "@/app/view/agents/statuswords";
 import { themePresetAtom } from "@/app/view/agents/themestore";
 import { startWorkflowScan } from "@/app/view/agents/workflowscanstart";
+import type { OpenTarget } from "@/app/view/jarvis/address";
 import { rankBriefRows, type BriefRow } from "@/app/view/jarvis/briefpalette";
 import { workOnInitiative } from "@/app/view/jarvis/initiativeworkaction";
 import { newRunPrefillAtom } from "@/app/view/jarvis/newruncontrol";
@@ -43,7 +53,7 @@ import {
     startDefs,
     type StartId,
 } from "./palette-commands";
-import type { ProjectRun } from "./palette-data";
+import { projectRunTitle, type ProjectRun } from "./palette-data";
 import { buildLaunchItems, type LaunchDeps } from "./palette-launch";
 import { rankPaletteItems } from "./palette-match";
 import { inlineSelections, needsTarget, type NeedsGroup, type NeedsRow, type NeedsTarget } from "./palette-needs";
@@ -80,8 +90,13 @@ const START_ICONS: Record<StartId, LucideIcon> = {
 // the attention kind as the one word a Needs you row's status shows
 const NEEDS_STATUS: Record<string, string> = {
     ask: "asking",
+    "agent-permission": "asking",
+    "agent-trust": "asking",
+    "agent-dialog": "asking",
+    brainstorm: "asking",
     escalation: "escalated",
     "dag-blocked": "blocked",
+    "chunk-blocked": "blocked",
     "run-stopped": "stopped",
     "run-land-held": "land held",
     "run-unverified": "unverified",
@@ -209,7 +224,21 @@ export function startRows(
     }));
 }
 
-export function agentRows(agents: AgentVM[], { model, close }: PaletteDeps): PaletteItem[] {
+const WORD_TONE: Record<WordTone, StatusTone> = {
+    working: "working",
+    warning: "asking",
+    error: "asking",
+    success: "muted",
+    muted: "muted",
+};
+
+const wordStatus = ({ text, tone }: { text: string; tone: WordTone }) => ({ label: text, tone: WORD_TONE[tone] });
+
+export function agentRows(
+    agents: AgentVM[],
+    standings: Record<string, AgentStanding>,
+    { model, close }: PaletteDeps
+): PaletteItem[] {
     return agents.map((a) => {
         const asking = a.state === "asking";
         return {
@@ -219,7 +248,7 @@ export function agentRows(agents: AgentVM[], { model, close }: PaletteDeps): Pal
             title: a.task ? `${a.name} — ${a.task}` : a.name,
             // the one thing the dropped preview pane earned: what an asking agent wants to know
             sub: asking ? a.ask?.questions?.[0]?.question : undefined,
-            status: { label: a.state, tone: asking ? "asking" : a.state === "working" ? "working" : "muted" },
+            status: wordStatus(STANDING_WORDS[standings[a.id] ?? "idle"]),
             verb: asking ? "Answer" : "Open",
             echo: asking ? `Opens ${a.name}’s terminal at its question` : `Opens ${a.name}’s terminal`,
             run: () => {
@@ -230,39 +259,26 @@ export function agentRows(agents: AgentVM[], { model, close }: PaletteDeps): Pal
     });
 }
 
-function runTone(tone: RunStatusTone): StatusTone {
-    if (tone === "running") {
-        return "working";
-    }
-    return tone === "review" || tone === "blocked" ? "asking" : "muted";
-}
-
-// A run's status is its lifecycle word unless it is executing, where the phase count says more.
-function runStatusLabel(r: Run, label: string): string {
-    if (r.status !== "executing" || !r.phases?.length) {
-        return label;
-    }
-    return `${r.phases.filter((p) => p.state === "done").length}/${r.phases.length}`;
-}
-
-// every project's runs, so each row names its project
+// every project's runs, so each row names its project. infos: the runs with an agent in the roster, whose dags have
+// loaded; any other is worded from its own record
 export function runRows(
     runs: ProjectRun[],
     channels: Channel[] | null,
     projects: Record<string, ProjectKeywords>,
+    infos: Record<string, RunInfo>,
     { model, close }: PaletteDeps
 ): PaletteItem[] {
     const labels = new Map((channels ?? []).map((c) => [c.oid, channelProjectLabel(c, projects)]));
     return runs.map(({ channelId, run: r }) => {
-        const view = runStatusView(r.status);
-        const title = r.goal || "(untitled run)";
+        const info = infos[r.id];
+        const title = projectRunTitle(r, info?.dag);
         const label = labels.get(channelId);
         return {
             key: `run:${r.id}`,
             kind: "run" as const,
-            search: title,
+            search: title === r.goal ? title : `${title} ${r.goal}`,
             title,
-            status: { label: runStatusLabel(r, view.label), tone: runTone(view.tone) },
+            status: wordStatus(runWord(info != null ? runInfoFacts(info) : runFacts(r))),
             meta: label ? `#${label}` : undefined,
             verb: "Open",
             echo: "Opens the run in Hub",
@@ -300,21 +316,35 @@ export function runsReadError(
     return lines.length > 0 ? lines.join(" ") : undefined;
 }
 
-function needsIcon(row: NeedsRow): LucideIcon {
+function needsIcon(row: NeedsRow, t: NeedsTarget | null): LucideIcon {
     if (row.item.kind === "workflow-scan") {
         return ScanSearch;
     }
-    if (row.agent == null) {
-        return GitFork;
+    if (row.agent != null) {
+        return row.review ? Eye : SquareTerminal;
     }
-    return row.review ? Eye : SquareTerminal;
+    switch (t?.kind === "open" ? t.target.kind : null) {
+        case "agent":
+        case "brainstorm":
+            return SquareTerminal;
+        case "effort":
+            return Flag;
+    }
+    return GitFork;
 }
+
+const OPEN_ECHO: Partial<Record<OpenTarget["kind"], string>> = {
+    workflowscan: "Opens Usage › Workflow",
+    agent: "Opens its agent",
+    brainstorm: "Opens its brainstorm",
+    effort: "Opens the initiative",
+};
 
 function needsEcho(row: NeedsRow, t: NeedsTarget | null): string {
     const name = row.agent?.name ?? "";
     switch (t?.kind) {
         case "agent":
-            return `Opens ${name}’s terminal at its question`;
+            return `Opens ${name}’s terminal at its ${isAgentPrompt(row.item) ? "prompt" : "question"}`;
         case "review":
             return `Opens ${name}’s review`;
         case "dag":
@@ -324,7 +354,7 @@ function needsEcho(row: NeedsRow, t: NeedsTarget | null): string {
         case "channel":
             return row.item.channelname ? `Opens #${row.item.channelname} in Hub` : "Opens its project in Hub";
         case "open":
-            return t.target.kind === "workflowscan" ? "Opens Usage › Workflow" : "Opens it";
+            return OPEN_ECHO[t.target.kind] ?? "Opens it";
         default:
             return "Nothing to open from here";
     }
@@ -373,7 +403,8 @@ export function needsPaletteRows(
         const a = row.agent;
         const t = needsTarget(row);
         const title = a != null ? (a.task ? `${a.name} — ${a.task}` : a.name) : row.item.text;
-        const sub = a != null ? a.ask?.questions?.[0]?.question?.split("\n")[0] : row.item.source;
+        const asked = isAgentPrompt(row.item) ? row.item.text : a?.ask?.questions?.[0]?.question?.split("\n")[0];
+        const sub = a != null ? asked : row.item.source;
         const meta = row.item.channelname ? `#${row.item.channelname}` : undefined;
         return {
             key: `needs:${row.item.key}`,
@@ -381,7 +412,7 @@ export function needsPaletteRows(
             search: [title, sub, meta].filter(Boolean).join(" "),
             title,
             sub: sub || undefined,
-            icon: needsIcon(row),
+            icon: needsIcon(row, t),
             status: { label: row.review ? "review" : (NEEDS_STATUS[row.item.kind] ?? "waiting"), tone: "asking" },
             meta,
             verb: row.review ? "Review" : "Open",

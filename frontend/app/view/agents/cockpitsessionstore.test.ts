@@ -28,6 +28,7 @@ import {
     escalationStateAtom,
     fetchChannelRuns,
     hubRunCountsAtomFor,
+    navBadgesAtomFor,
     needsYouAtomFor,
     promptedAtom,
     refreshCockpitRuns,
@@ -40,6 +41,7 @@ import {
 import { devMockEffortsAtom } from "./devmock";
 import { NO_LINEAGE, runInfoOf, type Lineage } from "./runlineage";
 import { getAgentStatusAtom } from "./session-models/agentstatusstore";
+import { shellTasksByIdAtom } from "./shelltasksstore";
 import type { AgentStanding } from "./statuswords";
 
 const TRANSCRIPT = "C:\\t\\det.jsonl";
@@ -47,7 +49,7 @@ const run = (id: string, over: Partial<Run> = {}): Run =>
     ({ oid: id, id, version: 1, status: "executing", createdts: Date.now(), ...over }) as Run;
 const item = (over: Partial<AttentionItem>): AttentionItem =>
     ({
-        kind: "dag-blocked",
+        kind: "run-land-held",
         key: "k",
         source: "s",
         text: "t",
@@ -107,7 +109,7 @@ describe("the needs-you list", () => {
     it("holds a run wait only once it is yours, with the reason, and keeps it yours", () => {
         const { model, setAgents } = fakeModel([det("working")]);
         loaded({ c1: [run("r1", { origintranscript: TRANSCRIPT })] });
-        const wait = item({ key: "dag-blocked:d1", runid: "r1", channelid: "c1" });
+        const wait = item({ key: "run-land-held:r1", runid: "r1", channelid: "c1" });
         const other = item({ key: "worker-orphan:t1", kind: "worker-orphan" });
         globalStore.set(attentionAtom, [wait, other]);
         stepCockpit(model);
@@ -139,29 +141,113 @@ describe("the needs-you list", () => {
         expect(globalStore.get(runWaitAtom("r1"))).toBeNull();
     });
 
-    it("in a conducted run, holds each agent's prompt at once and never what the lead has", () => {
+    it("in a conducted run, holds each agent's prompt and a land only the checkout holds at once, and never what the lead has", () => {
         const { model } = fakeModel([det("working")]);
-        loaded({ c1: [run("r1", { origintranscript: TRANSCRIPT }), run("r2", { origintranscript: TRANSCRIPT })] });
+        loaded({ c1: ["r1", "r2", "r3"].map((id) => run(id, { origintranscript: TRANSCRIPT })) });
         const prompts = ["agent-permission", "agent-trust", "agent-dialog"].map((kind) =>
             item({ kind, key: `${kind}:block:b-${kind}`, runid: "r1", channelid: "c1", oref: `tab:${kind}` })
         );
-        const leads = item({ key: "dag-blocked:d2", runid: "r2", channelid: "c1", leadhas: true });
-        globalStore.set(attentionAtom, [leads, ...prompts]);
+        const leads = item({ ...BLOCK, runid: "r2", leadhas: true });
+        const held = item({ key: "run-land-held:r3", runid: "r3", channelid: "c1", checkout: true });
+        globalStore.set(attentionAtom, [leads, held, ...prompts]);
         stepCockpit(model);
         // it came from no conductor, so it says no reason
-        expect(globalStore.get(needsYouAtomFor(model))).toEqual(prompts);
+        expect(globalStore.get(needsYouAtomFor(model))).toEqual([held, ...prompts]);
         expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "you", item: prompts[0] });
         expect(globalStore.get(runWaitAtom("r2"))).toMatchObject({ owner: "lead", item: leads });
-        expect(globalStore.get(hubRunCountsAtomFor(model)).waits).toBe(1);
+        expect(globalStore.get(hubRunCountsAtomFor(model)).waits).toBe(2);
     });
 
-    it("starts a conductor's five minutes when a block leaves the lead, not before", () => {
-        const { model } = fakeModel([det("idle")]);
+    const BLOCK = { kind: "dag-blocked", key: "dag-blocked:d1", runid: "r1", channelid: "c1" };
+    const FIVE_MIN = 5 * 60_000;
+
+    it("gives what the lead has to you once the lead sat idle for five minutes, and never to the conductor", () => {
+        const lead = det("working", { id: "lead", transcriptPath: "C:\\t\\lead.jsonl" });
+        const { model, setAgents, setLineage } = fakeModel([det("working"), lead]);
+        setLineage({ ...NO_LINEAGE, roles: { lead: { kind: "lead", runId: "r1" } } });
         loaded({ c1: [run("r1", { origintranscript: TRANSCRIPT })] });
-        const block = item({ key: "dag-blocked:d1", runid: "r1", channelid: "c1" });
-        globalStore.set(attentionAtom, [{ ...block, leadhas: true }]);
+        globalStore.set(attentionAtom, [item({ ...BLOCK, leadhas: true, why: "The lead was woken." })]);
+        const wait = () => globalStore.get(runWaitAtom("r1"));
+        const start = Date.now();
+        stepCockpit(model, start);
+        stepCockpit(model, start + 2 * FIVE_MIN);
+        expect(wait()).toMatchObject({ owner: "lead", minutesLeft: null });
+
+        setAgents([det("working"), { ...lead, state: "idle" }]);
+        stepCockpit(model, start + 2 * FIVE_MIN);
+        expect(wait()).toMatchObject({ owner: "lead", minutesLeft: 5 });
+        expect(globalStore.get(needsYouAtomFor(model))).toEqual([]);
+
+        stepCockpit(model, start + 3 * FIVE_MIN);
+        expect(wait()).toMatchObject({ owner: "you", why: "lead" });
+        expect(globalStore.get(needsYouAtomFor(model))).toMatchObject([
+            {
+                key: BLOCK.key,
+                escalated: "Its lead didn't pick it up within 5 min.",
+                why: "The lead sat idle for 5 min. The lead was woken.",
+            },
+        ]);
+    });
+
+    describe("in a run whose conductor is watching", () => {
+        const conducted = { origintranscript: TRANSCRIPT };
+        const leadDown = run("r1", { ...conducted, leaddown: { ts: 1, state: "exited" } });
+        const stopped = item({ kind: "run-stopped", key: "run-stopped:r1", runid: "r1", channelid: "c1" });
+        const MINUTE = FIVE_MIN / 5;
+        // an idle conductor with a job running
+        const watching = () => {
+            globalStore.set(shellTasksByIdAtom, { det: [{ id: "m", kind: "monitor", description: "wait" }] });
+            return fakeModel([det("idle")]).model;
+        };
+        afterEach(() => globalStore.set(shellTasksByIdAtom, {}));
+
+        it("starts the conductor's five minutes when a block leaves the lead for it, not before", () => {
+            const model = watching();
+            loaded({ c1: [run("r1", conducted)] });
+            const start = Date.now();
+            // the lead is not in the roster, so its own clock runs
+            globalStore.set(attentionAtom, [item({ ...BLOCK, leadhas: true })]);
+            stepCockpit(model, start);
+            stepCockpit(model, start + 4 * MINUTE);
+            expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "lead", minutesLeft: 1 });
+
+            loaded({ c1: [leadDown] });
+            globalStore.set(attentionAtom, [item(BLOCK)]);
+            stepCockpit(model, start + 4 * MINUTE);
+            expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "conductor", minutesLeft: 5 });
+        });
+
+        it("gives both of a stopped lead's items one owner, however much later its dag blocked", () => {
+            const model = watching();
+            loaded({ c1: [leadDown] });
+            const keys = () => globalStore.get(needsYouAtomFor(model)).map((i) => i.key);
+            const start = Date.now();
+            globalStore.set(attentionAtom, [stopped]);
+            stepCockpit(model, start);
+            stepCockpit(model, start + 4 * MINUTE);
+            globalStore.set(attentionAtom, [stopped, item(BLOCK)]);
+            stepCockpit(model, start + 4 * MINUTE);
+            expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "conductor", minutesLeft: 1 });
+            expect(keys()).toEqual([]);
+
+            stepCockpit(model, start + FIVE_MIN);
+            expect(keys()).toEqual([stopped.key, BLOCK.key]);
+        });
+    });
+
+    it("gives a block the lead handed over to you past a working conductor, once the run was read again", async () => {
+        const { model } = fakeModel([det("working")]);
+        const r1 = run("r1", { origintranscript: TRANSCRIPT });
+        loaded({ c1: [r1] });
+        runChanges.mockResolvedValue({ runids: ["r1"], runs: [] });
+        globalStore.set(attentionAtom, [item(BLOCK)]);
         stepCockpit(model);
-        expect(globalStore.get(escalationStateAtom)).toEqual({});
+        // the run it holds could predate its lead's exit, so nobody is named yet
+        expect(globalStore.get(runWaitAtom("r1"))).toBeNull();
+        await vi.waitFor(() => {
+            stepCockpit(model);
+            expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "you", why: "handed" });
+        });
     });
 
     const block = "b-prompt";
@@ -184,6 +270,12 @@ describe("the needs-you list", () => {
         expect(globalStore.get(tileWaitsAtomFor(model))).toEqual({ det: list });
     });
 
+    it("dates a brainstorm's wait from when its agent stopped", () => {
+        const { model } = fakeModel([asker], [{ ...asker, idleSince: 1234 }]);
+        globalStore.set(brainstormsAtom, { det: brainstorm });
+        expect(globalStore.get(needsYouAtomFor(model))).toMatchObject([{ kind: "brainstorm", waitingsince: 1234 }]);
+    });
+
     it("drops an agent's prompt once the agent reports past it, before the next poll does", () => {
         const { model } = fakeModel([det("working", { blockId: "b-past" })]);
         const dialog = item({ kind: "agent-dialog", key: "dialog:block:b-past", oref: "tab:det", waitingsince: 100 });
@@ -197,21 +289,38 @@ describe("the needs-you list", () => {
     });
 });
 
-describe("tileWaitsAtomFor", () => {
-    it("gives a session its own items, and neither its run's nor another agent's", () => {
-        const own = det("asking", { blockId: "b-own" });
-        const helper = det("asking", { id: "helper", blockId: "b-helper", parentTabId: "det" });
-        const { model } = fakeModel([own, helper]);
-        loaded({ c1: [run("r1")] });
-        const ask = item({ kind: "ask", key: "ask:block:b-own", askoref: "block:b-own" });
-        globalStore.set(attentionAtom, [
-            item({ key: "dag-blocked:d1", runid: "r1", channelid: "c1" }),
-            ask,
-            item({ kind: "agent-permission", key: "permission:block:b-helper", oref: "tab:helper" }),
+describe("tileWaitsAtomFor, and the nav badges it splits the list by", () => {
+    const at = (kind: string, over: Partial<AttentionItem>) => item({ kind, key: `${kind}:x`, ...over });
+    it.each<[string, AttentionItem, boolean]>([
+        ["its own question", at("ask", { askoref: "block:b-own" }), true],
+        ["its own prompt", at("agent-permission", { oref: "tab:det" }), true],
+        ["the question of an agent it started", at("ask", { askoref: "block:b-helper" }), true],
+        ["the prompt of an agent that one started", at("agent-dialog", { oref: "tab:deep" }), true],
+        ["its initiative's check-in", at("initiative-checkin", { effortoid: "e1" }), true],
+        ["another initiative's check-in", at("initiative-checkin", { effortoid: "e2" }), false],
+        ["its initiative's review", at("initiative-review", { effortoid: "e1" }), false],
+        ["a blocked chunk of its initiative", at("chunk-blocked", { effortoid: "e1", chunklabel: "a" }), false],
+        ["a run's question", at("ask", { askoref: "block:b-worker", runid: "r1", channelid: "c1" }), false],
+        ["a held land", at("run-land-held", { runid: "r1", channelid: "c1" }), false],
+        ["the trust prompt of an agent not in the roster", at("agent-trust", { oref: "tab:new" }), false],
+    ])("%s", (_, it_, onTile) => {
+        const initiatives = [{ oref: "effort:e1", title: "E", autonomy: { state: "auto", conductor: "tab:det" } }];
+        globalStore.set(devMockEffortsAtom, initiatives as EffortSummary[]);
+        const { model } = fakeModel([
+            det("working", { blockId: "b-own" }),
+            det("working", { id: "helper", blockId: "b-helper", parentTabId: "det" }),
+            det("working", { id: "deep", blockId: "b-deep", parentTabId: "helper" }),
+            det("working", { id: "worker", blockId: "b-worker", runId: "w" }),
         ]);
+        loaded({ c1: [run("r1")] });
+        globalStore.set(attentionAtom, [it_]);
         stepCockpit(model);
-        expect(globalStore.get(needsYouAtomFor(model))).toHaveLength(3);
-        expect(globalStore.get(tileWaitsAtomFor(model))).toEqual({ det: [ask] });
+        const list = globalStore.get(needsYouAtomFor(model));
+        expect(list.map((i) => i.key)).toEqual([it_.key]);
+        expect(globalStore.get(tileWaitsAtomFor(model))).toEqual(onTile ? { det: list } : {});
+        expect(globalStore.get(navBadgesAtomFor(model))).toEqual(
+            onTile ? { cockpit: 1, hub: 0 } : { cockpit: 0, hub: 1 }
+        );
     });
 });
 
@@ -340,7 +449,8 @@ describe("refreshCockpitRuns", () => {
 });
 
 describe("the Hub link's counts", () => {
-    it("counts live runs, and runs with a wait that is yours but not one its conductor has", () => {
+    const EIGHT_DAYS = 8 * 24 * 60 * 60_000;
+    it("counts live runs as Hub does, and runs with a wait that is yours but not one its conductor has", () => {
         const { model, setAgents } = fakeModel([det("working")]);
         const conducted = run("conducted", { origintranscript: TRANSCRIPT });
         loaded({
@@ -350,19 +460,22 @@ describe("the Hub link's counts", () => {
                 run("held", { status: "done", land: { state: "held" } } as Partial<Run>),
                 run("landed", { status: "done" }),
                 run("worker", { taskid: "t-1" }),
+                run("quiet", { createdts: Date.now() - EIGHT_DAYS }),
+                run("quiet-asks", { createdts: Date.now() - EIGHT_DAYS }),
             ],
         });
         globalStore.set(attentionAtom, [
             item({ key: "w-conducted", runid: "conducted", channelid: "c1" }),
             item({ key: "w-bare", runid: "bare", channelid: "c1" }),
+            item({ key: "w-quiet", runid: "quiet-asks", channelid: "c1" }),
         ]);
         stepCockpit(model);
         const counts = hubRunCountsAtomFor(model);
-        expect(globalStore.get(counts)).toEqual({ live: 3, waits: 1 });
+        expect(globalStore.get(counts)).toEqual({ live: 4, waits: 2 });
 
         setAgents([det("idle")]);
         stepCockpit(model);
-        expect(globalStore.get(counts)).toEqual({ live: 3, waits: 2 });
+        expect(globalStore.get(counts)).toEqual({ live: 4, waits: 3 });
     });
 
     it("counts a run once however many of its waits are yours", () => {
@@ -509,6 +622,29 @@ describe("a stopped agent's tile", () => {
         ["a stopped stage session", obj(5, { ...failed, stagerole: "judge" }), false, []],
     ])("%s", (_, r, leads, want) => {
         expect(tilesOf(r, leads ? { kind: "lead", runId: r.id } : null)).toEqual(want);
+    });
+});
+
+describe("a tile whose agent's worker waits on you", () => {
+    it("reads asking over a dismissal, says which worker asks what, and goes back once it is answered", () => {
+        const worker = (state: AgentVM["state"]) =>
+            det(state, { id: "w1", name: "Scout", blockId: "b-w1", parentTabId: "det" });
+        const { model, setAgents } = fakeModel([det("working"), worker("working")]);
+        stepCockpit(model);
+        setAgents([det("idle"), worker("asking")]);
+        dismissSession("det");
+        const ask = item({ kind: "ask", key: "ask:block:b-w1", askoref: "block:b-w1", text: "Round up?" });
+        globalStore.set(attentionAtom, [ask]);
+        stepCockpit(model);
+        const view = () => globalStore.get(cockpitViewAtomFor(model));
+        expect(view().sessions).toMatchObject([
+            { state: "asks", asks: { worker: { agentId: "w1", name: "Scout", text: "Round up?", more: 0 } } },
+        ]);
+        expect(globalStore.get(standingsAtomFor(model))).toEqual({ det: "asking", w1: "asking" });
+        globalStore.set(attentionAtom, []);
+        setAgents([det("idle"), worker("working")]);
+        stepCockpit(model);
+        expect(view().sessions.map((s) => [s.state, s.asks])).toEqual([["turn", undefined]]);
     });
 });
 

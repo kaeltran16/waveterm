@@ -7,13 +7,14 @@
 
 import { chunkTone, type ChunkTone } from "@/app/view/jarvis/effortmodel";
 import type { AgentVM } from "./agentsviewmodel";
-import { isLiveRun, runLineFace, runStage, runWorkers, type RunWait } from "./cockpitsessionmodel";
+import { isLiveRun, runLineFace, runWorkers, type RunRead, type RunWait } from "./cockpitsessionmodel";
 import { plural } from "./cockpitsurfacemodel";
 import { autonomyWord } from "./conductortile";
 import { fmtElapsed } from "./dagcards";
 import { tabBadge } from "./kickoffmodel";
 import { STRIP_MAX } from "./runstrip";
 import { eventTime } from "./sessionstime";
+import { sentence, STANDING_WORDS, type AgentStanding } from "./statuswords";
 import { initiativeChunkRows, type InitiativeNote } from "./workspaceinitiativemodel";
 
 const RUN_PREFIX = "run:";
@@ -26,8 +27,15 @@ const DONE_STATE = "done";
 // a long plan's Next shows this many rows until expanded
 const NEXT_SHOWN = 5;
 
-export type OverviewRunRead = { run: Run; dag?: TaskGroup; digest?: DagStatusDigest; wait: RunWait | null };
-export type OverviewInput = { effort: Effort; runs: Record<string, OverviewRunRead>; agents: AgentVM[]; now: number };
+export type OverviewRunRead = RunRead & { run: Run };
+export type OverviewInput = {
+    effort: Effort;
+    runs: Record<string, OverviewRunRead>;
+    agents: AgentVM[];
+    // by agent id (standingsAtomFor)
+    standings: Record<string, AgentStanding>;
+    now: number;
+};
 export type OverviewMarker = "dot" | "amber" | "ring" | "check" | "dash";
 export type WorkLine = { ref: ChunkWorkRef; kind: "run" | "agent"; text: string; since: number | null; asks: boolean };
 export type OverviewRow = {
@@ -97,7 +105,6 @@ const MARKER: Record<ChunkTone, OverviewMarker> = {
     done: "check",
     skipped: "dash",
 };
-const AGENT_TEXT: Record<AgentVM["state"], string> = { working: "Working", asking: "Asks you", idle: "Idle" };
 
 const newestFirst = (a: ChunkWorkRef, b: ChunkWorkRef) => b.ts - a.ts;
 export const runIdOf = (ref: ChunkWorkRef) =>
@@ -107,7 +114,7 @@ export const agentIdOf = (ref: ChunkWorkRef) =>
 const yours = (wait: RunWait | null) => wait?.owner === "you";
 
 function runLine(ref: ChunkWorkRef, r: OverviewRunRead, now: number): WorkLine {
-    const face = runLineFace(r.run, runStage(r.run, r.digest, now), r.wait);
+    const face = runLineFace(r.run, r, now);
     const workers = runWorkers(r.dag);
     const asks = yours(r.wait);
     return {
@@ -130,8 +137,9 @@ function agentSince(a: AgentVM, now: number): number | null {
     return a.idleSince ?? null;
 }
 
-function agentLine(ref: ChunkWorkRef, a: AgentVM, now: number): WorkLine {
-    return { ref, kind: "agent", text: AGENT_TEXT[a.state], since: agentSince(a, now), asks: a.state === "asking" };
+function agentLine(ref: ChunkWorkRef, a: AgentVM, { standings, now }: OverviewInput): WorkLine {
+    const text = sentence(STANDING_WORDS[standings[a.id] ?? a.state].text);
+    return { ref, kind: "agent", text, since: agentSince(a, now), asks: a.state === "asking" };
 }
 
 // the live runs and roster agents a chunk's refs name, newest first
@@ -143,7 +151,7 @@ function workLines(c: EffortChunk, i: OverviewInput): WorkLine[] {
         if (r != null && isLiveRun(r.run)) {
             lines.push(runLine(ref, r, i.now));
         } else if (a != null) {
-            lines.push(agentLine(ref, a, i.now));
+            lines.push(agentLine(ref, a, i));
         }
     }
     return lines;

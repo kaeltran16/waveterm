@@ -100,8 +100,8 @@ type CommandSetChannelProfileData struct {
 // AttentionItem is one thing waiting on the human, anywhere in the cockpit. Kind is "dag-blocked" |
 // "run-land-held" | "run-unverified" | "escalation" | "ask" | "workflow-scan" | "run-stopped" | "agent-permission" |
 // "agent-trust" | "agent-dialog" | "chunk-blocked". ChannelId/ChannelName are EMPTY for a standalone agent (one launched from the
-// cockpit or Agent surface with no channel) — that is how the two nav-rail badges stay disjoint while
-// coming from one source.
+// cockpit or Agent surface with no channel). Who has each item, and which nav badge counts it, the window decides
+// (frontend/app/view/agents/cockpitsessionmodel.ts).
 type AttentionItem struct {
 	Kind         string `json:"kind"`
 	Key          string `json:"key"` // stable across polls for the same waiting thing

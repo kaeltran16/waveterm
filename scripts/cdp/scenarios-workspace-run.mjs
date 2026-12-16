@@ -159,7 +159,7 @@ const readAsk = (h, id) =>
 // the Plan review dialog's title (DOC_REVIEW_COPY in docreview.ts), which the server puts in the item's text
 const REVIEW_TITLE = "The plan review failed twice. Proceed as the lead proposes?";
 const LEAD_Q = "Which wording of the README line wins?";
-const LEAD_HAS_NOTE = "The lead has it. It comes to you if the lead asks or stops.";
+const LEAD_HAS_NOTE = "The lead has it. It is idle: this comes to you in 5 min if it doesn't act.";
 const STOP_WHY = "2 of 8 tasks done; the rest wait for a lead.";
 
 // what the fixture's digest names as t-6's failing line

@@ -51,9 +51,11 @@ Something counts as waiting on the user only when the user is the one who has to
    conflict, Verify failed, final stage failed or killed). So the item is the lead's unless the lead is down or forwarded the
    failure. It becomes yours when the lead sits at its prompt for five minutes with nothing running, the conductor's rule and
    clock. A lead that asks replaces the item with its question, as today.
-7. **A conductor never has a blocked dag.** Nothing tells it about one. It has what it is told of: a stopped lead or worker
-   and a held land. A land held only by the checkout is yours at once, since Arc does not tell the conductor of it and only
-   the user can clear it.
+7. **A conductor has a blocked dag only while that run's lead is down.** It is told that its lead exited, and relaunching it is
+   the first move, so the block follows the stopped lead's own item: one owner, one clock. A failure the lead forwarded is
+   yours at once, since nothing tells the conductor of it; if the lead is also down, down wins. Otherwise a conductor has what
+   it is told of: a stopped lead or worker and a held land. A land held only by the checkout is yours at once, since Arc does
+   not tell the conductor of it and only the user can clear it.
 8. **The list follows the run.** A run event reloads the list, at most once a second, beside the 10 s poll. Why: a requeued
    task kept its failed card for up to a poll (W1-60).
 9. **Each item has one badge.** The Cockpit's badge counts the items a tile shows: an agent's own, its agents' (a conductor's

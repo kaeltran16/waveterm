@@ -15,7 +15,7 @@ export interface PeekRow {
     key: string;
     kind: string;
     source: string;
-    // null when the kind's text is a constant the verb already implies — see DETAIL_KINDS.
+    // null when the kind's text is a constant the verb already implies — see BOILERPLATE_KINDS.
     detail: string | null;
     waitingsince: number;
     // the row's button, labelled with the item's own verb: an unverified run's in-place ack, a held land's
@@ -28,22 +28,17 @@ export interface PeekRow {
 
 const WORKER_ORPHAN_KIND = "worker-orphan";
 const RUN_STOPPED_KIND = "run-stopped";
+const INITIATIVE_DONE_KIND = "initiative-done";
+const BRAINSTORM_KIND = "brainstorm";
 
-// pkg/jarvis/attention.go writes Text per kind, and only these put anything in it that the row's own verb
-// does not already say: an escalation's and an ask's question (askText), a blocked dag's reason. A held land's
-// reason is what says whether to retry or dismiss; an orphaned worker's is its answer; a stopped run's is who stopped.
-const DETAIL_KINDS = new Set([
-    "escalation",
-    "dag-blocked",
-    "ask",
-    "run-land-held",
-    WORKER_ORPHAN_KIND,
-    RUN_STOPPED_KIND,
-]);
+// pkg/jarvis/attention.go writes Text per kind, and only these say nothing in it that the row's own verb does not: a
+// workflow scan's Decide and an unverified run's Acknowledge. Any other kind's text is what waits (a question, a
+// prompt, the chunk, who stopped) or why (a held land's reason, which says whether to retry or dismiss).
+const BOILERPLATE_KINDS = new Set(["gate", "workflow-scan", "run-unverified"]);
 
-// kinds whose action is done elsewhere (the Brief's Acknowledge, a stopped run's Relaunch lead or Resume): here the
-// button only opens, so it keeps Open
-const OPENS_ONLY = new Set([WORKER_ORPHAN_KIND, RUN_STOPPED_KIND]);
+// kinds whose action is done elsewhere (the Brief's Acknowledge, a stopped run's Relaunch lead or Resume) or is no
+// verb (a brainstorm's): here the button only opens, so it keeps Open
+const OPENS_ONLY = new Set([WORKER_ORPHAN_KIND, RUN_STOPPED_KIND, INITIATIVE_DONE_KIND, BRAINSTORM_KIND]);
 
 // A row names its kind in a word beside its dot, so the kind never rides on colour alone.
 const ROW_KIND_LABEL: Record<string, string> = {
@@ -55,18 +50,24 @@ const ROW_KIND_LABEL: Record<string, string> = {
     "run-unverified": "Unverified",
     [WORKER_ORPHAN_KIND]: "Orphaned",
     [RUN_STOPPED_KIND]: "Stopped",
+    "agent-permission": "Permission",
+    "agent-trust": "Folder trust",
+    "agent-dialog": "Prompt",
+    [BRAINSTORM_KIND]: "Question",
+    "chunk-blocked": "Blocked chunk",
+    "initiative-checkin": "Check-in",
+    "initiative-review": "Branch review",
+    "initiative-held": "Merge held",
+    [INITIATIVE_DONE_KIND]: "Finished",
 };
 
 export function rowKindLabel(kind: string): string {
     return ROW_KIND_LABEL[kind] ?? kind;
 }
 
-// The pet counts runs and questions, which is not the Brief's "things waiting on you", so it says what it counts.
+// The peek lists what every surface counts as waiting on the user (needsYouAtomFor), so it says so.
 export function peekTitle(n: number): string {
-    if (n === 0) {
-        return "No runs or questions waiting";
-    }
-    return `${n} ${n === 1 ? "run or question" : "runs or questions"} waiting`;
+    return n === 0 ? "Nothing waiting on you" : `${n} ${n === 1 ? "thing" : "things"} waiting on you`;
 }
 
 // An ask with no run behind it is still answerable where it was raised: the agent's terminal, found by the
@@ -89,14 +90,14 @@ function answerInAgent(item: AttentionItem, agents: ReadonlyArray<AgentVM>): Pet
 
 export function queueRows(items: AttentionItem[], agents: ReadonlyArray<AgentVM> = []): PeekRow[] {
     return (items ?? []).map((item) => {
-        // actsForAttention returns [] with no runid, [ack, escort] for an unverified run, [land, fix, dismiss,
-        // escort] for a held land (fix in place of land after a failed final stage), [escort] otherwise
+        // actsForAttention returns [] with nothing addressable, [ack, escort] for an unverified run, [land, fix,
+        // dismiss, escort] for a held land (fix in place of land after a failed final stage), [escort] otherwise
         const [first, ...links] = actsForAttention(item);
         return {
             key: item.key,
             kind: item.kind,
             source: item.source,
-            detail: DETAIL_KINDS.has(item.kind) ? item.text : null,
+            detail: BOILERPLATE_KINDS.has(item.kind) ? null : item.text,
             waitingsince: item.waitingsince,
             // "Review" / "Decide" / "Answer" is the same navigation as "Open", named by what it is for. An
             // act that is not a navigation keeps its own name.

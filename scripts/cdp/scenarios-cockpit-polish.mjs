@@ -576,7 +576,7 @@ export const cockpitPolish = {
         await pointerAway(h);
         const off = await readFace(h);
         rec(
-            "states: hovering a Working tile turns its edge edge-strong and shows its grip, which fades again when the pointer leaves; hovering an Asks you tile keeps its amber edge",
+            "states: hovering a Working tile turns its edge edge-strong and shows its grip, which fades again when the pointer leaves; hovering an Asking tile keeps its amber edge",
             tile(before, "kafka")?.edge !== tk["edge-strong"] &&
                 tile(before, "kafka").grip === 0 &&
                 tile(onWorking, "kafka")?.edge === tk["edge-strong"] &&
@@ -666,7 +666,7 @@ export const cockpitPolish = {
                 barW: Math.round(loops.frames.at(-1)?.[id]?.scanW ?? 0) };
         };
         rec(
-            "motion: each Working tile's scan bar sweeps and each Asks you tile's glow changes opacity, neither on any other tile; a Your turn or Watching tile carries no loop class; the only infinite CSS animation in a tile is a Working tile's scan sweep",
+            "motion: each Working tile's scan bar sweeps and each Asking tile's glow changes opacity, neither on any other tile; a Your turn or Watching tile carries no loop class; the only infinite CSS animation in a tile is a Working tile's scan sweep",
             working.length > 0 &&
                 asking.length > 0 &&
                 still.length > 0 &&
@@ -691,7 +691,7 @@ export const cockpitPolish = {
         const after = await sampleLoops(h, BREATH_START_MS);
         const breath = rising ? series(rising, S.next.id, "breathe").filter((v) => v != null) : [];
         rec(
-            "motion: Next steps turning Asks you starts its glow from no glow and builds it, and leaving asks takes the glow away",
+            "motion: Next steps turning Asking starts its glow from no glow and builds it, and leaving asks takes the glow away",
             breath.length > 0 &&
                 breath[0] <= BREATH_START_MAX &&
                 breath.at(-1) > breath[0] &&

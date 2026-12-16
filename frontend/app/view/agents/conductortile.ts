@@ -7,9 +7,8 @@
 // (cockpitthumbnail.tsx) and its footer draw them.
 
 import { capitalize, gateWaitText } from "@/app/view/jarvis/autonomymodel";
-import type { AgentVM } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
-import { inTurn, isLiveRun, type SessionState } from "./cockpitsessionmodel";
+import { isLiveRun, type SessionState } from "./cockpitsessionmodel";
 import { eventTime } from "./sessionstime";
 import type { RowDot } from "./workspaceruntabmodel";
 
@@ -57,10 +56,11 @@ function pausedDetail(runs: Run[]): string {
     return `Runs ${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]} finish; ${rest}`;
 }
 
+// a skipped chunk has no part, as it is in neither number of the count beside the bar (chunkCount)
 export function chunkParts(effort: EffortSummary): RowDot[] {
-    return (effort.chunks ?? []).map((c) =>
-        c.status === "done" ? "merged" : c.status === "active" ? "working" : "waits"
-    );
+    return (effort.chunks ?? [])
+        .filter((c) => c.status !== "skipped")
+        .map((c) => (c.status === "done" ? "merged" : c.status === "active" ? "working" : "waits"));
 }
 
 const AUTONOMY_WORDS: Record<string, string> = {
@@ -75,22 +75,28 @@ export function autonomyWord(state: string | undefined): string | null {
     return AUTONOMY_WORDS[state ?? ""] ?? null;
 }
 
-// session is the conductor's own: at rest with a start refused, its tile waits for room; at work or asking, the tile
-// reads as ever. state is the tile's: on your turn it keeps saying so, since what you can act on comes before a wait
-// nobody can end
+// what a conductor's tile says in its state's place: the room a refused start waits for, only while nothing of it works
+// and nothing of it waits on you, else its initiative's own word. What asks you always keeps its word
+function tileWord(a: EffortAutonomy | undefined, state: SessionState): string | null {
+    if (state === "asks") {
+        return null;
+    }
+    const gate = state === "watching" ? gateWaitText(a) : null;
+    return gate != null ? capitalize(gate) : autonomyWord(a?.state);
+}
+
+// state is the tile's (cockpitView)
 export function conductorTile(
     effort: EffortSummary,
     runs: Run[],
-    session: Pick<AgentVM, "state" | "booting">,
     state: SessionState,
     now: number
 ): ConductorTileModel {
     const a = effort.autonomy;
-    const gate = inTurn(session) || session.state === "asking" || state === "turn" ? null : gateWaitText(a);
     const base: ConductorTileModel = {
         title: effort.title,
         project: effort.project,
-        word: gate != null ? capitalize(gate) : autonomyWord(a?.state),
+        word: tileWord(a, state),
         since: null,
         control: null,
         card: null,

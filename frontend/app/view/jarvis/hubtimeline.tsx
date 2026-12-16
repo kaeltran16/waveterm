@@ -9,11 +9,11 @@ import { cardVariants, computeEntrances, initialEntranceState } from "@/app/elem
 import * as WOS from "@/app/store/wos";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { formatAgeShort } from "@/app/view/agents/agentsviewmodel";
-import type { RunWait } from "@/app/view/agents/cockpitsessionmodel";
-import { runIndexAtom, runWaitAtom } from "@/app/view/agents/cockpitsessionstore";
+import { isLiveRun, type RunRead } from "@/app/view/agents/cockpitsessionmodel";
+import { readRun, runIndexAtom, standingsAtomFor } from "@/app/view/agents/cockpitsessionstore";
 import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import type { RunInfo } from "@/app/view/agents/runlineage";
-import { runDigestsAtom, useRunDigests } from "@/app/view/agents/runlineagestore";
+import { useRunDigests } from "@/app/view/agents/runlineagestore";
 import { datedChars, eventTime } from "@/app/view/agents/sessionstime";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
@@ -89,17 +89,17 @@ export type TimelineActions = {
 };
 
 // every run the app has loaded, not just those a chunk names: a conductor's run never attached to a chunk still has
-// its cards. Waits are read for the initiative's runs only, so the rest add no dependency
+// its cards. Only the initiative's unfinished runs are read further: the rest draw from their record alone
 function runsAtomFor(effortOid: string) {
     return atom((get) => {
         const runs = get(runIndexAtom).runs;
-        const runWaits: Record<string, RunWait | null> = {};
+        const reads: Record<string, RunRead> = {};
         for (const r of runs) {
-            if (ofInitiative(r, effortOid)) {
-                runWaits[r.id] = get(runWaitAtom(r.id));
+            if (ofInitiative(r, effortOid) && isLiveRun(r)) {
+                reads[r.id] = readRun(get, r);
             }
         }
-        return { runs, runWaits };
+        return { runs, reads };
     });
 }
 
@@ -118,17 +118,17 @@ function unnamedDigestReadsAtom(model: AgentsViewModel, effort: Effort) {
 }
 
 export function useHubTimeline(model: AgentsViewModel, effort: Effort): HubTimeline {
-    const { runs, runWaits } = useAtomValue(useMemo(() => runsAtomFor(effort.oid), [effort.oid]));
+    const { runs, reads } = useAtomValue(useMemo(() => runsAtomFor(effort.oid), [effort.oid]));
     useRunDigests(useAtomValue(useMemo(() => unnamedDigestReadsAtom(model, effort), [model, effort])));
-    const digests = useAtomValue(runDigestsAtom);
+    const standings = useAtomValue(standingsAtomFor(model));
     const workers = useAtomValue(model.agentsAtom);
     const seenTs = useAtomValue(briefingCursorAtom);
     const now = useAtomValue(model.structuralNowAtom);
     const conductor = effort.autonomy?.conductor;
     const conductorTab = conductor?.startsWith(TAB_PREFIX) ? conductor.slice(TAB_PREFIX.length) : null;
     return useMemo(
-        () => hubTimeline({ effort, runs, workers, conductorTab, seenTs, now, runWaits, digests }),
-        [effort, runs, workers, conductorTab, seenTs, now, runWaits, digests]
+        () => hubTimeline({ effort, runs, workers, conductorTab, seenTs, now, standings, reads }),
+        [effort, runs, workers, conductorTab, seenTs, now, standings, reads]
     );
 }
 

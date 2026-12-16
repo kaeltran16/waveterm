@@ -28,6 +28,7 @@ import { CockpitEmptyState } from "./cockpitemptystate";
 import { anchoredSessions, resolveCursor, type GridPath, type GridTrail } from "./cockpitgridmodel";
 import { gridOf, sameLayout, seedLayout, stepSize } from "./cockpitlayoutmodel";
 import { cockpitLayoutsAtom, currentLayout, nudgeTile, resetLayout, setLayout } from "./cockpitlayoutstore";
+import { sessionName } from "./cockpitsessionmodel";
 import {
     cockpitViewAtomFor,
     cockpitZoomAtom,
@@ -342,7 +343,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                     >
                                         {cursorId === s.agent.id ? <SelectionRing className="rounded-[6px]" /> : null}
                                         <RuntimeGlyph provider={s.agent.agent} className="text-[11px]" />
-                                        <span>{s.agent.name}</span>
+                                        <span>{sessionName(s)}</span>
                                     </motion.button>
                                 ))}
                             </AnimatePresence>

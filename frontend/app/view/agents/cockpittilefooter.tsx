@@ -12,18 +12,10 @@ import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { AnimatePresence, motion, type Transition, type Variants } from "motion/react";
 import { useMemo, type ReactNode } from "react";
-import {
-    defaultRun,
-    previewRuns,
-    runLineFace,
-    runStage,
-    type CockpitSession,
-    type RunLineTone,
-} from "./cockpitsessionmodel";
-import { runWaitAtom } from "./cockpitsessionstore";
+import { defaultRun, previewRuns, runLineFace, type CockpitSession, type RunLineTone } from "./cockpitsessionmodel";
+import { readRun, runWaitAtom } from "./cockpitsessionstore";
 import { plural } from "./cockpitsurfacemodel";
 import { runTitle } from "./runlineage";
-import { runDigestsAtom } from "./runlineagestore";
 import { STRIP_MAX } from "./runstrip";
 import type { WorkspaceTab } from "./workspacemodel";
 import { STRIP_FILL, type RowDot } from "./workspaceruntabmodel";
@@ -75,9 +67,8 @@ const footerLine: Variants = {
 // a footer run line: the run's title and its stage or what its wait needs and whose; given count, how many runs the
 // session lists, at the right
 function FooterRunLine({ run, count, now }: { run: Run; count?: number; now: number }) {
-    const wait = useAtomValue(runWaitAtom(run.id));
-    const digest = useAtomValue(runDigestsAtom)[run.id];
-    const face = runLineFace(run, runStage(run, digest, now), wait);
+    const readAtom = useMemo(() => atom((get) => readRun(get, run)), [run]);
+    const face = runLineFace(run, useAtomValue(readAtom), now);
     const yours = face.tone === "yours";
     // a wait turning yours is the one change that must catch the eye (moment 14); landing settles once (moment 4)
     const flashing = useChangeFlash(yours) && yours;

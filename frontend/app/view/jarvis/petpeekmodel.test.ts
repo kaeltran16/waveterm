@@ -319,9 +319,28 @@ describe("rowKindLabel — a row names its kind in a word", () => {
 
 describe("peekTitle — the pet says what it counts", () => {
     it("reads quiet, one and many", () => {
-        expect(peekTitle(0)).toBe("No runs or questions waiting");
-        expect(peekTitle(1)).toBe("1 run or question waiting");
-        expect(peekTitle(3)).toBe("3 runs or questions waiting");
+        expect(peekTitle(0)).toBe("Nothing waiting on you");
+        expect(peekTitle(1)).toBe("1 thing waiting on you");
+        expect(peekTitle(3)).toBe("3 things waiting on you");
+    });
+});
+
+describe("queueRows — an agent's prompt and what an initiative waits on", () => {
+    it.each<[string, string, string | null, string]>([
+        ["agent-permission", "Permission", "some text", "Review"],
+        ["agent-trust", "Folder trust", "some text", "Review"],
+        ["agent-dialog", "Prompt", "some text", "Review"],
+        ["chunk-blocked", "Blocked chunk", "some text", "Review"],
+        ["initiative-checkin", "Check-in", "some text", "Review"],
+        ["initiative-review", "Branch review", "some text", "Review"],
+        ["initiative-held", "Merge held", "some text", "Review"],
+        // acknowledged on its initiative's page, so the pet's button only opens it
+        ["initiative-done", "Finished", "some text", "Open"],
+        // its action is the popup's label, not a verb
+        ["brainstorm", "Question", "some text", "Open"],
+    ])("%s reads %s", (kind, label, detail, button) => {
+        const [row] = queueRows([item({ kind, key: `${kind}:x`, runid: "", effortoid: "e1" })]);
+        expect([rowKindLabel(row.kind), row.detail, row.primary?.label]).toEqual([label, detail, button]);
     });
 });
 

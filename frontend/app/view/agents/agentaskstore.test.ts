@@ -3,48 +3,15 @@ import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentAskAtom, sentAskIdsAtom, setupAgentAskSubscription } from "./agentaskstore";
-import { attentionAtom } from "./attentionstore";
 
 vi.mock("@/app/store/wps", () => ({ waveEventSubscribeSingle: vi.fn() }));
-vi.mock("@/app/store/wshclientapi", () => ({
-    RpcApi: { GetAttentionCommand: vi.fn(), EventReadHistoryCommand: vi.fn() },
-}));
+vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: { EventReadHistoryCommand: vi.fn() } }));
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
-
-const staleAttention = {
-    kind: "ask",
-    key: "ask:block:worker",
-    source: "worker",
-    text: "Waiting on your reply",
-    action: "Answer",
-    waitingsince: 1,
-} as AttentionItem;
 
 describe("agent ask events", () => {
     beforeAll(() => setupAgentAskSubscription());
 
-    beforeEach(() => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockReset();
-        globalStore.set(attentionAtom, [staleAttention]);
-    });
-
-    it("refreshes cockpit attention when an ask is cleared", async () => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
-        const subscription = vi
-            .mocked(waveEventSubscribeSingle)
-            .mock.calls.map(([request]) => request)
-            .find((request) => request.eventType === "agent:ask");
-        expect(subscription).toBeDefined();
-
-        subscription!.handler({
-            data: { oref: "block:worker", askid: "ask-1", cleared: true },
-        } as WaveEvent);
-
-        await vi.waitFor(() => expect(globalStore.get(attentionAtom)).toEqual([]));
-    });
-
     it("does not clear a replacement ask with an older ask id", () => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
         const subscription = vi
             .mocked(waveEventSubscribeSingle)
             .mock.calls.map(([request]) => request)
@@ -63,7 +30,6 @@ describe("agent ask events", () => {
     // A restored ask keeps its original id, so the submit lock taken when the answer was sent would
     // otherwise leave the answer bar stuck on "Answered" with no way to answer the question again.
     it("releases the submit lock when an unanswered ask comes back", () => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
         globalStore.set(sentAskIdsAtom, new Set(["ask-1"]));
         const subscription = vi
             .mocked(waveEventSubscribeSingle)
@@ -85,7 +51,6 @@ describe("agent ask events", () => {
     // without a note the raise is the original ask redelivered (persisted event, reconnect); releasing
     // the lock there would re-open the answer bar on an answer that is still on its way
     it("keeps the submit lock on a raise with no note", () => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
         globalStore.set(sentAskIdsAtom, new Set(["ask-2"]));
         const subscription = vi
             .mocked(waveEventSubscribeSingle)
@@ -100,7 +65,6 @@ describe("agent ask events", () => {
     });
 
     it("drops the submit lock once the agent clears the ask", () => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
         globalStore.set(sentAskIdsAtom, new Set(["ask-3"]));
         const subscription = vi
             .mocked(waveEventSubscribeSingle)
@@ -112,19 +76,6 @@ describe("agent ask events", () => {
         } as WaveEvent);
 
         expect(globalStore.get(sentAskIdsAtom).has("ask-3")).toBe(false);
-    });
-
-    it("refreshes cockpit attention when an agent block closes", async () => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
-        const subscription = vi
-            .mocked(waveEventSubscribeSingle)
-            .mock.calls.map(([request]) => request)
-            .find((request) => request.eventType === "blockclose");
-        expect(subscription).toBeDefined();
-
-        subscription!.handler({ data: "worker" } as WaveEvent);
-
-        await vi.waitFor(() => expect(globalStore.get(attentionAtom)).toEqual([]));
     });
 });
 
@@ -151,7 +102,6 @@ describe("retained ask after a reload", () => {
 
     beforeAll(() => setupAgentAskSubscription());
     beforeEach(() => {
-        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
         vi.mocked(RpcApi.EventReadHistoryCommand).mockReset();
     });
 

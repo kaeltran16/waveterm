@@ -2036,9 +2036,10 @@ export function runLine(projectName: string): string {
     return `${projectName} · orchestrator · this design attached`;
 }
 
-// made in the frontend and fed only to the taskbar flash and the desktop popup; the server has no such item
+// an item of the needs-you list made in the frontend; the server has none for a brainstorm. since: when the agent
+// stopped at its prompt
 export function brainstormAttention(
-    a: { agentId: string; agentName: string; topic: string },
+    a: { agentId: string; agentName: string; topic: string; since?: number },
     wait: BrainstormWait
 ): AttentionItem {
     return {
@@ -2050,7 +2051,7 @@ export function brainstormAttention(
         action: "brainstorm",
         oref: `brainstorm:${a.topic}`,
         phaseidx: 0,
-        waitingsince: 0,
+        waitingsince: a.since ?? 0,
     };
 }
 

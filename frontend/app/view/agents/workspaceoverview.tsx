@@ -26,7 +26,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import { formatAgeShort, type AgentVM } from "./agentsviewmodel";
 import { isLiveRun } from "./cockpitsessionmodel";
-import { runWaitAtom } from "./cockpitsessionstore";
+import { runWaitAtom, standingsAtomFor } from "./cockpitsessionstore";
 import { ReportBody, ReportFooter, useConductorReport } from "./conductorreport";
 import { MERGE_ACTION, useInitiativeAct } from "./initiativeact";
 import {
@@ -145,10 +145,11 @@ function useOverviewOf(model: AgentsViewModel, effort: Effort | undefined): Init
             .map((r) => ({ runId: r.run.id, channelId: r.run.channeloid ?? "", dag: r.dag }) as RunInfo)
     );
     const agents = useAtomValue(model.agentsAtom);
+    const standings = useAtomValue(standingsAtomFor(model));
     const now = useAtomValue(model.structuralNowAtom);
     return useMemo(
-        () => (effort != null ? initiativeOverview({ effort, runs: reads, agents, now }) : null),
-        [effort, reads, agents, now]
+        () => (effort != null ? initiativeOverview({ effort, runs: reads, agents, standings, now }) : null),
+        [effort, reads, agents, standings, now]
     );
 }
 
