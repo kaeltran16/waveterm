@@ -150,7 +150,8 @@ func pinnedCandidate(key string) (candidate, bool) {
 var pinnedPaths map[string]bool
 
 // pruneScanCache drops entries whose transcript is not among cands or pinnedPaths, so the cache holds the
-// window's and the pins' transcripts and never the deleted, aged-out or unpinned ones.
+// window's and the pins' transcripts and never the deleted, aged-out or unpinned ones, and the folds of
+// transcripts idle past foldKeepFor.
 func pruneScanCache(cands []candidate) {
 	keep := make(map[string]bool, len(cands))
 	for _, c := range cands {
@@ -158,9 +159,12 @@ func pruneScanCache(cands []candidate) {
 	}
 	scanCacheMu.Lock()
 	defer scanCacheMu.Unlock()
-	for path := range scanCache {
+	for path, e := range scanCache {
 		if !keep[path] && !pinnedPaths[path] {
 			delete(scanCache, path)
+		} else if e.fold != nil && time.Since(e.mtime) >= foldKeepFor {
+			e.fold = nil
+			scanCache[path] = e
 		}
 	}
 }

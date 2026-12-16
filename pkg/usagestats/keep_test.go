@@ -141,3 +141,56 @@ func TestKeepTranscriptDirsKeepsWhatTheScanGives(t *testing.T) {
 		t.Fatalf("kept a session outside the folder: %+v", others)
 	}
 }
+
+// a keep at startup reads only the sessions written since the last keep, and every file of each: a grown session
+// keeps its whole total, subagent included, and a new session is kept
+func TestKeepChangedReadsOnlySessionsWrittenSince(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	claude := filepath.Join(home, ".claude", "projects", "C--repo")
+	grown, idle, added := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	day := time.Date(2026, 10, 1, 12, 0, 0, 0, time.Local)
+	parent := writeScanFile(t, claudeTurnLine("a"+grown, day, 5, "/repo"), claude, grown+".jsonl")
+	writeScanFile(t, claudeTurnLine("b"+grown, day, 3, "/repo"), claude, grown, "subagents", "agent-a.jsonl")
+	writeScanFile(t, claudeTurnLine("c"+idle, day, 9, "/repo"), claude, idle+".jsonl")
+	// a restart: nothing parsed in memory; returns the files the keep parsed
+	keep := func() []string {
+		t.Helper()
+		parseCache.Clear()
+		if err := KeepChanged(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		var read []string
+		parseCache.Range(func(k, _ any) bool {
+			read = append(read, filepath.Base(k.(string)))
+			return true
+		})
+		slices.Sort(read)
+		return read
+	}
+	keep()
+	f, err := os.OpenFile(parent, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(claudeTurnLine("d"+grown, day, 4, "/repo"))
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, claudeTurnLine("e"+added, day, 7, "/repo"), claude, added+".jsonl")
+
+	read := keep()
+	want := []string{added + ".jsonl", "agent-a.jsonl", grown + ".jsonl"}
+	slices.Sort(want)
+	if !slices.Equal(read, want) {
+		t.Errorf("read %v, want the grown and the new session's files %v", read, want)
+	}
+	if got, _ := keptFor(t, "", grown); len(got) != 1 || got[0].Input != 30 || got[0].Output != 12 || got[0].Msgs != 3 {
+		t.Errorf("grown session kept %+v, want its three turns: input 30, output 12", got)
+	}
+	if got, _ := keptFor(t, "", added); len(got) != 1 || got[0].Output != 7 {
+		t.Errorf("new session kept %+v, want its turn", got)
+	}
+}
