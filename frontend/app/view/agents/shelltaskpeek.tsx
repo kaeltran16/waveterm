@@ -68,7 +68,17 @@ function useTaskOutput(path: string | undefined): ShellTaskOutput | null {
 const close = () => globalStore.set(shellTaskPeekAtom, null);
 
 // the output file, read once for the body and the footer's freshness
-function OutputView({ path, command, now }: { path: string | undefined; command: string | undefined; now: number }) {
+function OutputView({
+    path,
+    command,
+    now,
+    ended,
+}: {
+    path: string | undefined;
+    command: string | undefined;
+    now: number;
+    ended?: boolean;
+}) {
     const output = useTaskOutput(path);
     const filter = command ? bufferedBy(command) : undefined;
     return (
@@ -85,7 +95,8 @@ function OutputView({ path, command, now }: { path: string | undefined; command:
             <PeekFooter left={path?.split(/[\\/]/).pop()} leftTitle={path}>
                 {output?.gone ? null : (
                     <span data-output-freshness className="flex-none">
-                        {`last ${OUTPUT_MAX_CHARS / 1024} KB · ${outputFreshness(output?.modTs, now)}`}
+                        {`last ${OUTPUT_MAX_CHARS / 1024} KB`}
+                        {ended ? null : ` · ${outputFreshness(output?.modTs, now)}`}
                     </span>
                 )}
             </PeekFooter>
@@ -303,12 +314,14 @@ export function ShellTaskPeek({
     task,
     anchor,
     state,
+    ended,
     onAgentSurface = true,
 }: {
     model: AgentsViewModel;
     task: ShellTask;
     anchor: HTMLElement;
     state?: string; // the header's state word, for a peek whose task is not a live one (an ended job)
+    ended?: boolean; // nothing more will be written, so the footer says nothing of how fresh the output is
     // its row is drawn on the Agent surface, which stays mounted off-screen; a row on another host (the Cockpit zoom)
     // unmounts with it, which closes the peek
     onAgentSurface?: boolean;
@@ -373,7 +386,7 @@ export function ShellTaskPeek({
                 {monitor ? (
                     <MonitorPeekBody task={task} now={now} />
                 ) : (
-                    <OutputView path={task.outputPath} command={task.command} now={now} />
+                    <OutputView path={task.outputPath} command={task.command} now={now} ended={ended} />
                 )}
             </div>
         </FloatingPortal>
