@@ -563,16 +563,28 @@ describe("a run lead's tile", () => {
         expect(globalStore.get(cockpitViewAtomFor(model)).sessions.map((s) => s.agent.id)).toEqual(want);
     });
 
-    it.each<[string, Partial<Run>, Partial<TaskGroup> | undefined, AgentStanding]>([
+    const exited = { ts: 1, state: "exited" };
+    // the list as the last poll left it: holding the run's stop
+    const stopListed = true;
+    it.each<[string, Partial<Run>, Partial<TaskGroup> | undefined, AgentStanding, boolean?]>([
         ["planning on its own", { autonomous: true }, undefined, "idle"],
         ["planning, for you to approve", { autonomous: false }, undefined, "your-turn"],
         ["with a plan at work", { autonomous: true, dagoref: DAG }, { autonomous: true }, "watching"],
         ["with a plan not loaded yet", { autonomous: false, dagoref: DAG }, undefined, "watching"],
         ["of a run that is over", { status: "done", dagoref: DAG }, { status: "done" }, "idle"],
-    ])("a lead at its prompt stands, %s, as its run says, and its worker idle", (_, over, dag, want) => {
+        ["stopped, with a plan", { dagoref: DAG, leaddown: exited }, { autonomous: false }, "your-turn", stopListed],
+        ["back from a stop the list still holds", { dagoref: DAG }, { autonomous: false }, "watching", stopListed],
+    ])("a lead at its prompt stands, %s, as its run says, and its worker idle", (_, over, dag, want, listed) => {
         // seen at work first, so the tile is not quiet
         const { model, setAgents, setLineage } = fakeModel([lead, worker]);
-        setLineage(lineage(store(over), dag));
+        const r = store(over);
+        setLineage(lineage(r, dag));
+        if (listed) {
+            loaded({ c1: [r] });
+            globalStore.set(attentionAtom, [
+                item({ kind: "run-stopped", key: `run-stopped:${LEAD}`, runid: LEAD, channelid: "c1" }),
+            ]);
+        }
         stepCockpit(model);
         setAgents([lead, worker].map((a) => ({ ...a, state: "idle", idleSince: Date.now() })));
         stepCockpit(model);

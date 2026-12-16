@@ -265,6 +265,14 @@ async function stoppedLeadStep(h, ctx, rec) {
     const narrow = await h.ev(headerFit);
     await h.shot("cdp-shots/agent-header-10-stopped-narrow.png");
     await h.cdp("Emulation.setDeviceMetricsOverride", WIDE);
+    // the list as a poll leaves it while the lead is down, which only the next poll would clear: the lead's return must
+    // read past the server's stop, not race the poll
+    const listed = await agentPage(
+        h,
+        `const { attentionAtom, loadAttention } = await mod("app/view/agents/attentionstore.ts");
+        await loadAttention();
+        return globalStore.get(attentionAtom).some((i) => i.key === ${JSON.stringify(`run-stopped:${run.runId}`)});`
+    );
     await leadDown(null);
     await polishWaitFor(h, `(${stoppedHeader}).pill === "watching" && (${stoppedHeader}).wayBack.length === 0`, HEADER_WAIT_MS);
     const after = await h.ev(stoppedHeader);
@@ -283,8 +291,9 @@ async function stoppedLeadStep(h, ctx, rec) {
             sent.join() === "relaunch-lead" &&
             fits(wide) &&
             fits(narrow) &&
+            listed &&
             isWatching(after),
-        JSON.stringify({ before, watching, down, refused, sent, wide, narrow, after })
+        JSON.stringify({ before, watching, down, refused, sent, wide, narrow, listed, after })
     );
 }
 

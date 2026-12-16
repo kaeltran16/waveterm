@@ -81,6 +81,16 @@ export function promptOver(
     return moved && !requestOpen && (report.ts ?? 0) > item.waitingsince;
 }
 
+// The run as the window reads it says its agent is back, or coming back by itself, which the server's list drops only at
+// the next poll. A run not read yet says nothing.
+export function stopOver(item: AttentionItem, run: Run | null | undefined): boolean {
+    if (item.kind !== "run-stopped" || run == null) {
+        return false;
+    }
+    const stopped = runStopped(run);
+    return stopped == null || stopped.returning;
+}
+
 // the agent whose own question or prompt an item is
 export function itemAgentId(item: AttentionItem, agents: Pick<AgentVM, "id" | "blockId">[]): string | undefined {
     if (item.oref?.startsWith(TAB_PREFIX)) {

@@ -42,6 +42,7 @@ import {
     sessionAsks,
     sessionState,
     stepEscalation,
+    stopOver,
     waitClock,
     waitVerdict,
     type CockpitView,
@@ -142,11 +143,16 @@ function perModel<T>(build: (model: AgentsViewModel) => Atom<T>): (model: Agents
     };
 }
 
-// the server's items, without an agent's prompt the agent has reported past: the next poll drops it, and until then the
-// list and the roster would hold an agent that moved on
+const runAtomOf = (id: string) => WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id));
+
+// the server's items, without an agent's prompt the agent has reported past or a stop its run no longer has: the next
+// poll drops them, and until then the list and the roster would hold an agent that moved on
 const serverItemsAtom: Atom<AttentionItem[]> = steady(
     atom((get) =>
         get(attentionAtom).filter((item) => {
+            if (item.kind === "run-stopped" && item.runid) {
+                return !stopOver(item, get(runAtomOf(item.runid)));
+            }
             const block = promptBlock(item);
             return (
                 block == null ||
@@ -167,8 +173,6 @@ export const promptedAtom: Atom<ReadonlyMap<string, number>> = atom(
             })
         )
 );
-
-const runAtomOf = (id: string) => WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id));
 
 // every live session in roster order, dismissed ones included: a dismissed conductor still sees its runs. The lead of
 // a run that can bring you a decision is one, and so is a quick run's worker once it stopped; no other agent of a run is
