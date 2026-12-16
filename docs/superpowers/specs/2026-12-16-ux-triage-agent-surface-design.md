@@ -36,7 +36,8 @@ Every row was read again on this base. All still reproduce except one:
    and the hints footer), not the window's: the labelled items need about 680 px, which a 700 px window would pass.
    Why not scroll: a scrolled rail hides Settings below the fold; the collapsed rail already exists and fits.
 4. **W1-4, option details.** Every place that draws a brainstorm option's `detail` keeps its line breaks
-   (`whitespace-pre-wrap`): the pane, the Rendered question, the decided rows, the kickoff and the range strip. Why:
+   (`whitespace-pre-wrap`): the pane, the Rendered question, the decided rows, the kickoff and the judge card. The
+   Diff surface's range strip is not one: its `detail` is a commit sha. Why:
    the same field, so one rule everywhere rather than the two places the scan saw.
 5. **W1-6.** "The next question comes after." shows only while a question is still to come: the brainstorm's
    `questionTrack` has a "now" or an "ahead" segment (a question open, or an open decision part). With neither the
@@ -65,8 +66,10 @@ Every row was read again on this base. All still reproduce except one:
    mirrored with a comment naming its source.
 9. **W2-3, the chunk card.** An `effort advance` that only activated a chunk reads as that chunk becoming active (the
    row `chunk status` draws), not "Chunk done". `advance` logs no effort event for an activation, so it is told by the
-   chunk's "activated" note nearest the call's time. The card's count is the record's as of the call's end: read once
-   the call has ended and fixed after, so an old card does not follow later advances.
+   chunk's "activated" note nearest the call's time; a chunk-done event as near wins. The card's count is the
+   record's as of the call: today's done and total less the chunk-done and chunk-added events after the call's own
+   event, so a card drawn again after later advances keeps its count; a cached record older than the call is
+   fetched again.
 10. **W3-4, a draft's border.** A box holding a draft without focus draws a quieter accent border than focus
     (an opacity step of the existing accent token, no new token).
 11. **W3-26, long names in the placeholder.** The name in "Reply to <name>, …" is cut to a fixed length with "…", the
