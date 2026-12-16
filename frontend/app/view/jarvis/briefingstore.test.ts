@@ -387,6 +387,26 @@ describe("briefing cursor", () => {
         ]);
     });
 
+    const CLICK = T0 + 60_000;
+    const event = (kind: string, ts: number): TimelineEvent => ({ kind, ts, title: kind + "@" + ts });
+    const shippedAt = (completedts: number): ShippedItem => ({ project: "p", runoid: "r1", goal: "g", completedts });
+    it.each<[string, ProjectWork, number]>([
+        ["nothing newer than the query", { project: "p", delta: [event("dossier", T0 - 1000)] }, T0],
+        ["an event written while the query ran", { project: "p", delta: [event("dossier", T0 + 500)] }, T0 + 501],
+        ["a run that finished while the query ran", { project: "p", shipped: [shippedAt(T0 + 700)] }, T0 + 701],
+        ["a session event, which History never shows", { project: "p", delta: [event("session", T0 + 900)] }, T0],
+        ["an event stamped after the click", { project: "p", delta: [event("dossier", CLICK + 5000)] }, CLICK],
+    ])("mark seen covers every row History showed: %s", async (_name, project, cursor) => {
+        globalStore.set(briefingCursorAtom, T0 - DAY);
+        mockStateRpc({ ...completeState(), projects: [project] });
+        await loadBriefingAsync();
+        vi.spyOn(Date, "now").mockReturnValue(CLICK);
+        const undo = markBriefingSeen();
+        expect(globalStore.get(briefingCursorAtom)).toBe(cursor);
+        undo();
+        expect(globalStore.get(briefingCursorAtom)).toBe(T0 - DAY);
+    });
+
     it("mark seen clears at once and its undo restores the held marks", async () => {
         globalStore.set(briefingCursorAtom, T0 - DAY);
         mockStateRpc(completeState());

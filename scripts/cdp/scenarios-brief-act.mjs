@@ -686,16 +686,14 @@ export const briefAct = {
                 const newest = Math.max(0, ...(snap?.state.projects ?? []).flatMap((p) => (p.delta ?? []).map((d) => d.ts)));
                 return { started: snap?.queryStartedAt ?? 0, newest };
             };
-            // mark seen covers what is older than its snapshot's query, and step 19 wrote while one could be under way:
-            // an event that snapshot holds but started before would rightly stay. So the Hub reads again first
-            const raced = held();
-            await S.loadBriefingAsync();
-            await until(() => held().newest < held().started && ${deltaN} > 0 && document.querySelector('[data-jarvis-brief-mark-seen]') != null, 20000);
+            // step 19 wrote while a read could be under way, so the snapshot may hold an event newer than its query's
+            // start: mark seen clears that one too (raced says whether this run had one)
+            await until(() => ${deltaN} > 0 && document.querySelector('[data-jarvis-brief-mark-seen]') != null, 20000);
             const before = ${deltaN};
             const at = held();
             document.querySelector('[data-jarvis-brief-mark-seen]')?.click();
             const emptied = await until(() => ${deltaN} === 0, 1000);
-            return { raced, at, before, emptied, after: ${deltaN} };
+            return { raced: at.newest >= at.started, at, before, emptied, after: ${deltaN} };
         `);
         await h.shot("cdp-shots/brief-act-20-marked-seen.png");
         const unseen = await lookEval(h, `

@@ -46,14 +46,15 @@ export function endedRunReadsAtom(runIds: string[]): Atom<Map<string, RunRead>> 
     });
 }
 
-// the lead or conductor that has each run's wait, by run id. A wait that is yours is in the needs-you list instead
+// who has each run's wait, by run id: the one owner the tree and the run rail name. Yours too, since a wait of yours that
+// holds no run (an unverified check) leaves the run out of the needs-you rows, and its word would name no owner
 export function runHoldersAtom(runIds: string[]): Atom<Map<string, WaitOwner>> {
     return atom(
         (get) =>
             new Map(
                 runIds.flatMap((id) => {
                     const owner = get(runWaitAtom(id))?.owner;
-                    return owner != null && owner !== "you" ? [[id, owner] as const] : [];
+                    return owner != null ? [[id, owner] as const] : [];
                 })
             )
     );

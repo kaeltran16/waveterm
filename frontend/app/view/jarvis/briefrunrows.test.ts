@@ -59,6 +59,8 @@ describe("sessionLine", () => {
     it.each<[string, RunFacts, boolean, WaitOwner | null, string, string]>([
         ["a held land you have", held, true, null, "land held · waits on you", "asking"],
         ["a held land its conductor has", held, false, "conductor", "land held · conductor has it", "muted"],
+        // the run's wait is yours, but it is a check that holds no run, so the needs-you rows leave the run out
+        ["a held land whose run's wait is yours alone", held, false, "you", "land held · waits on you", "asking"],
         [
             "a failed final stage its lead has",
             { status: "executing", final: { state: "failed", round: 1 } },

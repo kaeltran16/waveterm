@@ -10,7 +10,7 @@ import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import { BRIEFING_FIXTURES, type BriefingFixtureName } from "./briefingfixtures";
-import { missingLegs, SEVEN_DAYS_MS } from "./briefingmodel";
+import { missingLegs, seenThrough, SEVEN_DAYS_MS } from "./briefingmodel";
 
 export interface BriefingSnapshot {
     state: WorkState;
@@ -182,8 +182,8 @@ export function ackBriefingVisit(): void {
     }
 }
 
-// "mark seen" (design L287, L1794): the visit cursor jumps to this snapshot's query start now instead of
-// after the dwell and the hold, and the Brief re-reads so Behind you empties. Returns the undo.
+// "mark seen" (design L287, L1794): the visit cursor jumps past every row this snapshot shows now instead of after
+// the dwell and the hold, and the Brief re-reads so Behind you empties. Returns the undo.
 export function markBriefingSeen(): () => void {
     const prev = readCursor();
     const prevMarks = readMarks();
@@ -191,7 +191,7 @@ export function markBriefingSeen(): () => void {
     if (st.snapshot == null) {
         return () => {};
     }
-    const through = st.snapshot.queryStartedAt;
+    const through = seenThrough(st.snapshot.state, st.snapshot.queryStartedAt, Date.now());
     globalStore.set(briefingCursorAtom, through);
     globalStore.set(
         briefingSeenMarksAtom,

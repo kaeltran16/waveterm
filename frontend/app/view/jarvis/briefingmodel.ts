@@ -567,6 +567,21 @@ export function effectiveCursor(snapshotCursor: number, visitCursor: number | nu
     return visitCursor == null ? snapshotCursor : Math.max(snapshotCursor, visitCursor);
 }
 
+// Where mark seen puts the visit cursor. History keeps every row at or after the cursor, and the server can write a row
+// while the snapshot's query runs, so the cursor passes the newest row the snapshot shows, not only the query's start.
+// Never past now: the next load refuses a cursor ahead of its own start, and the whole week would come back.
+export function seenThrough(state: WorkState, queryStartedAt: number, now: number): number {
+    const { delta, shipped } = projectBriefing({
+        state,
+        agents: [],
+        actualCursor: queryStartedAt,
+        queryStartedAt,
+        sevenDaysAgo: queryStartedAt - SEVEN_DAYS_MS,
+    });
+    const newest = Math.max(...delta.map((r) => r.ts), ...shipped.map((s) => s.completedTs), queryStartedAt - 1);
+    return Math.min(now, newest + 1);
+}
+
 // the rows Acknowledge all settles: exactly the ones whose own button is Acknowledge
 export function ackableRuns(rows: QueueRow[]): { channelId: string; runId: string }[] {
     return rows
