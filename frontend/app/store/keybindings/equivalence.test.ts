@@ -428,7 +428,14 @@ function runGraph(mode: "lanes" | "focus"): void {
 
 // the on-screen Rendered view's transcript draws stops: its nav is published for `agentId`, and its Enter answers `open`
 const transcript = (agentId = id, open: "acted" | "pass" | "none" = "acted") =>
-    set(transcriptNavAtom, { agentId, step() {}, newest() {}, page() {}, open: () => open });
+    set(transcriptNavAtom, {
+        agentId,
+        step() {},
+        newest() {},
+        page() {},
+        open: () => open,
+        passes: () => open === "pass",
+    });
 const zoomedTranscript = (open: "acted" | "pass" | "none" = "acted") => transcript(`zoomed-${id}`, open);
 
 const subagent = () => set(focusSubagentAtom, { parentId: id, agentId: "s1" } as any);
@@ -1686,6 +1693,13 @@ const ROWS: Row[] = [
 
     // added with the zoom's docked question: it and the permission prompt answer from the zoom's transcript side, as
     // the Agent surface's do, and only for the zoomed session
+    [
+        // the view a zoom is leaving stays drawn while it fades, ahead of this one and with a cursor of its own
+        "zoom, docked question: an outgoing view's cursor leaves Enter the question's",
+        () => (zoomAsking(), zoomedTranscript("pass"), present(`${ZOOM_CENTER} [data-transcript-cursor]`)),
+        "Enter",
+        "agent:ask-submit",
+    ],
     [
         "zoom, docked question: Enter with no cursor drawn answers it",
         () => (zoomAsking(), zoomedTranscript("pass")),

@@ -5,11 +5,25 @@ import { globalStore } from "@/app/store/jotaiStore";
 import {
     buildAgentBindings,
     buildCockpitBindings,
+    buildCodeBindings,
     buildFilesBindings,
     buildGlobalBindings,
+    buildJarvisBindings,
     buildListNavBindings,
+    buildMemoryBindings,
+    buildSessionsBindings,
+    buildSettingsBindings,
 } from "@/app/store/keybindings/bindings";
-import { listNavAtom } from "@/app/store/keybindings/listnav";
+import { paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
+import { listNavAtom, type ListNavController } from "@/app/store/keybindings/listnav";
+import type { BrainstormFile } from "@/app/view/agents/brainstormmodel";
+import {
+    attachBrainstorm,
+    detachBrainstorm,
+    setBrainstormMode,
+    setReviewCursor,
+    updateBrainstorm,
+} from "@/app/view/agents/brainstormstore";
 import type { Binding, KeyContext, SurfaceKey } from "@/app/store/keybindings/types";
 import { attachCanvas, detachCanvas, setCanvasMode, setMarking, updateCanvas } from "@/app/view/agents/canvasstore";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
@@ -17,7 +31,9 @@ import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
 import { judgeRecordsAtom, setJudgeMode } from "@/app/view/agents/judgestore";
+import { memoryProjectsAtom, memorySelectedAtom } from "@/app/view/agents/memorystore";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
+import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
 import {
@@ -28,6 +44,8 @@ import {
     setWorkspaceCollapsed,
     stepWorkspace,
 } from "@/app/view/agents/workspacestore";
+import { openNoteTab } from "@/app/view/agents/workspacenotestore";
+import { codeIndexAtom, codeTreeFocusedAtom } from "@/app/view/code/codestore";
 import type { OpenTarget } from "@/app/view/jarvis/address";
 import { openHubTab } from "@/app/view/jarvis/jarvisstore";
 import { atom, type PrimitiveAtom } from "jotai";
@@ -66,6 +84,11 @@ describe("footer hints reference real bindings", () => {
                 ...buildFilesBindings(),
                 ...buildListNavBindings(model),
                 ...buildCockpitBindings(),
+                ...buildJarvisBindings(),
+                ...buildSessionsBindings(),
+                ...buildSettingsBindings(),
+                ...buildCodeBindings(model),
+                ...buildMemoryBindings(),
             ].map((b) => b.id)
         );
         const referenced = [...GLOBAL_HINTS, ...Object.values(SURFACE_HINTS).flat()].flatMap((h) => h.ids);
@@ -128,7 +151,7 @@ describe("Escape chips on Diff", () => {
     });
 
     it("shows one Escape meaning: home, clear filters, or leave compare", () => {
-        expect(escChips()).toEqual(["home"]);
+        expect(escChips()).toEqual(["back"]);
         globalStore.set(historyFiltersAtom, { ...NO_FILTERS, author: "dana" });
         expect(escChips()).toEqual(["clear filters"]);
         globalStore.set(diffScopeAtom, {
@@ -189,12 +212,12 @@ describe("agent canvas mode chips", () => {
         expect(chips().slice(0, 3)).toEqual(["↑↓ move", "i type", "d rail"]);
     });
 
-    it("canvas mode shows the agent switches, then terminal, board and mark before the globals", () => {
+    it("canvas mode shows the agent switches, then close, board and mark before the globals", () => {
         setCanvasMode("a1", "canvas", 1);
         expect(chips()).toEqual([
             "↑↓ move",
             "Ctrl:Tab cycle",
-            "c terminal",
+            "c close",
             "[ ] board",
             "m mark",
             ...globals(),
@@ -208,14 +231,14 @@ describe("agent canvas mode chips", () => {
         expect(chips()).toContain("Ctrl:Shift:b view");
     });
 
-    it("marking shows stop marking, then terminal", () => {
+    it("marking shows stop marking, then close", () => {
         setCanvasMode("a1", "canvas", 1);
         setMarking("a1", true);
         expect(chips()).toEqual([
             "↑↓ move",
             "Ctrl:Tab cycle",
             "m stop marking",
-            "c terminal",
+            "c close",
             ...globals(),
         ]);
     });
@@ -320,7 +343,14 @@ describe("move chips", () => {
             .map((c) => `${c.glyph ?? c.keys} ${c.label}`)
             .filter((c) => c.startsWith("↑↓") || c.startsWith("←→"));
     const publish = () =>
-        globalStore.set(transcriptNavAtom, { agentId: "m1", step() {}, newest() {}, page() {}, open: () => "acted" as const });
+        globalStore.set(transcriptNavAtom, {
+            agentId: "m1",
+            step() {},
+            newest() {},
+            page() {},
+            open: () => "acted" as const,
+            passes: () => false,
+        });
 
     afterEach(() => {
         globalStore.set(transcriptNavAtom, null);
@@ -404,11 +434,306 @@ describe("judge chips", () => {
         setRecords(0);
     });
 
-    it("offers Shift+J judge with a judge, Shift+J terminal while it shows, and neither with none", () => {
+    it("offers Shift+J judge with a judge, Shift+J close while it shows, and neither with none", () => {
         expect(judgeChips()).toEqual([]);
         setRecords(1);
         expect(judgeChips()).toEqual(["⇧J judge"]);
         setJudgeMode("jf", "judge");
-        expect(judgeChips()).toEqual(["⇧J terminal"]);
+        expect(judgeChips()).toEqual(["⇧J close"]);
     });
 });
+
+// each surface and state over the real registry: a chip shows only where its key fires
+describe("chips per surface and state", () => {
+    // what the page draws: the selectors that find an element; and whether the cursor sits on an entry
+    const drawn = new Set<string>();
+    let onEntry = false;
+    const el = () => ({ checkVisibility: () => true });
+    const HOST = "[data-cockpit-surface-wrap]";
+    const ZOOM = "[data-cockpit-zoom-center]";
+    const WORK_ON = '[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]';
+    const ZOOM_BOX = "[data-cockpit-zoom-center] [data-rendered-composer] textarea";
+    const PEEK = { parentId: "c1", taskId: "t1", job: false };
+
+    const model = {
+        focusIdAtom: atom<string | undefined>("c1") as PrimitiveAtom<string | undefined>,
+        surfaceAtom: atom<SurfaceKey>("agent"),
+        terminalsAtom: atom([]),
+        agentsAtom: atom<any[]>([]),
+        answerTabAtom: atom({}),
+    } as any;
+    const registry = () => [
+        ...buildGlobalBindings(model),
+        ...buildAgentBindings(model),
+        ...buildListNavBindings(model),
+        ...buildCockpitBindings(),
+        ...buildJarvisBindings(),
+        ...buildSessionsBindings(),
+        ...buildSettingsBindings(),
+        ...buildFilesBindings(),
+        ...buildCodeBindings(model),
+        ...buildMemoryBindings(),
+    ];
+    const chips = (surface: SurfaceKey) =>
+        visibleHints({ ...rest, surface }, registry(), SURFACE_HINTS[surface] ?? [], GLOBAL_HINTS).map(
+            (c) => `${c.glyph ?? c.keys} ${c.label}`
+        );
+    const escChips = (surface: SurfaceKey) => chips(surface).filter((c) => c.startsWith("esc "));
+
+    const agent = (over: object = {}) =>
+        globalStore.set(model.agentsAtom, [{ id: "c1", state: "idle", agent: "claude", blockId: "blk", ...over }]);
+    const asking = (parts: number) =>
+        agent({
+            state: "asking",
+            ask: {
+                questions: Array.from({ length: parts }, (_, i) => ({
+                    question: `q${i}`,
+                    options: [{ label: "x" }, { label: "y" }],
+                })),
+            },
+        });
+    const transcript = () =>
+        globalStore.set(transcriptNavAtom, {
+            agentId: "c1",
+            step() {},
+            newest() {},
+            page() {},
+            open: () => "acted" as const,
+            passes: () => !onEntry,
+        });
+    const list = (surface: SurfaceKey, over: Partial<ListNavController> = {}) =>
+        globalStore.set(listNavAtom, {
+            surface,
+            navigableIds: ["a", "b"],
+            cursorId: "a",
+            setCursor() {},
+            activate() {},
+            ...over,
+        });
+
+    beforeEach(() => {
+        agent();
+        globalStore.set(viewModeAtom("c1"), "rendered");
+        vi.stubGlobal("document", {
+            activeElement: null,
+            querySelector: (sel: string) => (drawn.has(sel) ? el() : null),
+        });
+    });
+
+    afterEach(() => {
+        drawn.clear();
+        onEntry = false;
+        ["changes", "brainstorm", "note:user:n1"].forEach((key) => closeWorkspaceTab("c1", key));
+        stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
+        setKeyboardSide(null);
+        detachBrainstorm("c1");
+        globalStore.set(cockpitZoomAtom, null);
+        globalStore.set(transcriptNavAtom, null);
+        globalStore.set(listNavAtom, null);
+        globalStore.set(shellTaskPeekAtom, null);
+        globalStore.set(codeTreeFocusedAtom, false);
+        globalStore.set(codeIndexAtom, null);
+        globalStore.set(memoryProjectsAtom, null);
+        globalStore.set(memorySelectedAtom, null);
+        globalStore.set(paletteNotesAtom, null);
+        vi.unstubAllGlobals();
+    });
+
+    it("the pane side shows one esc chip, and the transcript side does too", () => {
+        expect(escChips("agent")).toEqual(["esc back"]);
+        openWorkspaceTab("c1", { kind: "changes", selected: null });
+        expect(escChips("agent")).toEqual(["esc back"]);
+        expect(chips("agent")).toContain("PgUp PgDn scroll");
+    });
+
+    it("Hub's pane side shows its esc chip, and x close only for a tab that closes", () => {
+        openHubTab({ kind: "history" });
+        setKeyboardSide(HUB_PANE);
+        expect(chips("jarvis")).not.toContain("x close");
+        expect(escChips("jarvis")).toEqual(["esc back"]);
+        openHubTab({ kind: "run", runId: "r1", view: "tasks" });
+        expect(chips("jarvis")).toContain("x close");
+    });
+
+    it("a note being read shows e edit, and not once it is gone from the list", () => {
+        const note = { id: "n1", title: "n", body: "b" } as UserNote;
+        globalStore.set(paletteNotesAtom, [note]);
+        openNoteTab("c1", note, false);
+        expect(chips("agent")).toContain("e edit");
+        globalStore.set(paletteNotesAtom, []);
+        expect(chips("agent")).not.toContain("e edit");
+    });
+
+    it.each([
+        { name: "one part", parts: 1, want: ["1…9 pick", "⏎ send"] },
+        { name: "several parts", parts: 2, want: ["1…9 pick", "⏎ send", "⌫ previous"] },
+    ])("a docked question of $name shows its keys, on either host", ({ parts, want }) => {
+        asking(parts);
+        const docked = () => chips("agent").filter((c) => /^(1…9|⏎|⌫) /.test(c));
+        expect(docked()).toEqual([]);
+        transcript();
+        drawn.add(`${HOST} [data-rendered-ask]`);
+        expect(docked()).toEqual(want);
+        // on an entry Enter acts on the entry, not on the question
+        onEntry = true;
+        expect(docked()).toEqual(want.filter((c) => c !== "⏎ send"));
+        globalStore.set(cockpitZoomAtom, "c1");
+        drawn.add(`${ZOOM} [data-rendered-ask]`);
+        expect(chips("cockpit")).toContain("1…9 pick");
+    });
+
+    it("a permission prompt shows its digits alone", () => {
+        drawn.add(`${HOST} [data-permission-band] [data-permission-choice="0"]`);
+        expect(chips("agent").filter((c) => /^(1…9|⏎|⌫) /.test(c))).toEqual(["1…9 pick"]);
+    });
+
+    it("a Brainstorm tab shows its digits and o on a question, and the review's keys in the review", () => {
+        const file: BrainstormFile = {
+            v: 1,
+            title: "Lag",
+            spec: "",
+            canvas: "lag-canvas",
+            question: {
+                n: 1,
+                text: "Which?",
+                part: "layout",
+                options: [{ label: "Rail", detail: "", boards: ["Rail.dc.html"] }],
+            },
+            working: null,
+            parts: [{ id: "layout", title: "Layout", state: "asked", body: "" }],
+            history: [],
+            done: false,
+            check: null,
+            run: null,
+        };
+        attachBrainstorm("c1", { topic: "lag", cwd: "/p" }, 0);
+        updateBrainstorm("c1", (s) => ({
+            ...s,
+            file,
+            boards: [{ name: "Rail.dc.html", x: 0, y: 0, w: 1440, h: 900 }],
+        }));
+        setBrainstormMode("c1", "brainstorm", 1);
+        openWorkspaceTab("c1", { kind: "brainstorm" });
+        const own = () => chips("agent").filter((c) => /^(1…9|o|j k|⏎|y|u) /.test(c));
+        expect(own()).toEqual(["1…9 pick", "o mockups"]);
+        updateBrainstorm("c1", (s) => ({
+            ...s,
+            file: {
+                ...file,
+                question: null,
+                done: true,
+                parts: [{ id: "grain", title: "Grain", state: "guess", was: "Daily.", body: "Hourly." }],
+                check: { yours: [{ q: "Grain?", a: "h", into: ["grain"] }], calls: [], answered: [], touched: ["grain"] },
+            },
+        }));
+        expect(own()).toEqual(["j k decision", "⏎ open"]);
+        setReviewCursor("c1", "grain");
+        expect(own()).toEqual(["j k decision", "⏎ open", "y keep", "u put back"]);
+    });
+
+    it("under a job's peek esc closes it, and nothing says entries or move", () => {
+        transcript();
+        expect(chips("agent")).toContain("↑↓ entries");
+        globalStore.set(shellTaskPeekAtom, PEEK as any);
+        expect(escChips("agent")).toEqual(["esc close"]);
+        expect(chips("agent").filter((c) => c.startsWith("↑↓"))).toEqual([]);
+    });
+
+    it("the zoom shows its own keys, i only with its box drawn", () => {
+        globalStore.set(cockpitZoomAtom, "c1");
+        transcript();
+        expect(chips("cockpit")).not.toContain("i type");
+        drawn.add(ZOOM_BOX);
+        expect(chips("cockpit")).toEqual(
+            expect.arrayContaining([
+                "i type",
+                "↑↓ entries",
+                "esc back",
+                "space all sessions",
+                "Shift:Enter open",
+                "PgUp PgDn scroll",
+            ])
+        );
+    });
+
+    it("the board shows its arrows, Space, Enter and d", () => {
+        expect(chips("cockpit")).toEqual(
+            expect.arrayContaining(["←↑↓→ move", "space zoom", "⏎ open", "d dismiss"])
+        );
+    });
+
+    it("Hub shows its row keys, w only on a row with Work on", () => {
+        list("jarvis");
+        expect(chips("jarvis")).toEqual(expect.arrayContaining(["↑↓ move", "⏎ open", "r new run", "/ filter"]));
+        expect(chips("jarvis")).not.toContain("w work on");
+        drawn.add(WORK_ON);
+        expect(chips("jarvis")).toContain("w work on");
+    });
+
+    it("Sessions, Usage and Settings show their own keys", () => {
+        list("sessions");
+        expect(chips("sessions")).toEqual(expect.arrayContaining(["↑↓ move", "⏎ open", "/ search"]));
+        list("usage", { activate: undefined });
+        expect(chips("usage")).toContain("↑↓ move");
+        expect(chips("usage")).not.toContain("⏎ open");
+        expect(chips("settings")).toContain("/ search");
+    });
+
+    it("Code shows its keys, the tree's with the tree focused, d and b only in a repo", () => {
+        const own = () => chips("code").filter((c) => !/^(g|esc|Ctrl:[png]|\?) /.test(c));
+        expect(own()).toEqual(["r refresh", "d diff", "b blame", "Ctrl:Shift:f search"]);
+        globalStore.set(codeTreeFocusedAtom, true);
+        expect(own().slice(0, 2)).toEqual(["↑↓ move", "⏎ open"]);
+        globalStore.set(codeIndexAtom, { isRepo: false } as any);
+        expect(own()).not.toContain("d diff");
+        expect(own()).not.toContain("b blame");
+    });
+
+    it("Setup's Memory tab shows the buttons the selected row has", () => {
+        const own = () => chips("setup").filter((c) => /^(↑↓|a|x|u) /.test(c));
+        globalStore.set(memoryProjectsAtom, [memoryProject()]);
+        globalStore.set(memorySelectedAtom, null);
+        expect(own()).toEqual(["↑↓ move", "a apply", "x keep"]);
+    });
+});
+
+// one project with one shared-folder change waiting: its row has both buttons
+function memoryProject(): MemHygieneProject {
+    const change = {
+        id: "m1",
+        kind: "move-to-doc",
+        group: "doc",
+        title: "m1",
+        note: "",
+        applylabel: "",
+        effect: "",
+        files: [],
+        evidence: [],
+        diffs: [],
+        indexdelta: { lines: 0, bytes: 0 },
+        ownindexdelta: { lines: 0, bytes: 0 },
+        op: { docpath: "C:/src/mp/CLAUDE.md" } as MemOp,
+        status: "open",
+        conflictfile: "",
+        decidedat: 0,
+        backupuntil: 0,
+        applyid: "",
+    } as MemChange;
+    return {
+        project: "mp",
+        path: "C:\\src\\mp",
+        checkedat: 1,
+        nextcheckat: 2,
+        checking: false,
+        lasterror: "",
+        memories: 0,
+        sessions: 0,
+        folder: "C:/claude/projects/mp/memory",
+        sharedwith: ["other"],
+        ownfolder: "",
+        formershared: "",
+        switchedat: 0,
+        index: { exists: true, lines: 1, bytes: 1 },
+        changes: [change],
+    };
+}

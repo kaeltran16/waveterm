@@ -9,6 +9,7 @@
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { isEditableTarget } from "@/app/store/keybindings/dispatcher";
+import { bumpWhenVersion } from "@/app/store/keybindings/whenstate";
 import { useAtomValue } from "jotai";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { shellTaskPeekAtom } from "./shelltasksstore";
@@ -182,6 +183,7 @@ export function useTranscriptCursor(o: TranscriptCursorOpts): { onClickCapture: 
     latest.current = o;
     // a key stored before this view was on screen is brought into view once, released
     const restoreRef = useRef(true);
+    const drawnAt = useRef<string | null>(null);
 
     const draw = () => {
         const el = scrollRef.current;
@@ -214,6 +216,11 @@ export function useTranscriptCursor(o: TranscriptCursorOpts): { onClickCapture: 
         }
         if (at != null) {
             stops[keys.indexOf(at)].setAttribute(CURSOR_ATTR, "");
+        }
+        // Enter's when() reads where the cursor is drawn
+        if (at !== drawnAt.current) {
+            drawnAt.current = at;
+            bumpWhenVersion();
         }
     };
     const drawRef = useRef(draw);
@@ -265,6 +272,7 @@ export function useTranscriptCursor(o: TranscriptCursorOpts): { onClickCapture: 
         if (held || !hasStops) {
             return null;
         }
+        const drawnCursor = () => scrollRef.current?.querySelector<HTMLElement>(`[${CURSOR_ATTR}]`) ?? null;
         const newest = () => {
             globalStore.set(keyAtom, null);
             latest.current.jumpToBottom();
@@ -294,8 +302,12 @@ export function useTranscriptCursor(o: TranscriptCursorOpts): { onClickCapture: 
                     globalStore.set(keyAtom, null);
                 }
             },
+            passes() {
+                const at = drawnCursor();
+                return openOutcome(at != null ? keyOf(at) : null, false) === "pass";
+            },
             open() {
-                const at = scrollRef.current?.querySelector<HTMLElement>(`[${CURSOR_ATTR}]`) ?? null;
+                const at = drawnCursor();
                 const action = at != null ? ownAction(at) : null;
                 const outcome = openOutcome(at != null ? keyOf(at) : null, action != null);
                 if (outcome === "acted") {

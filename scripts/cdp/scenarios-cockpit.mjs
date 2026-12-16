@@ -3,8 +3,20 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import {
+    agentPage,
+    assistantText,
+    closeTabs,
+    makeTab,
+    pinDefaultView,
+    restoreDefaultView,
+    restoreRoster,
+    setRoster,
+    userText,
+    writeTranscript,
+} from "./agent-page-fixtures.mjs";
 import { SURFACE_LABEL } from "./attach.mjs";
+import { makeCodeRepo, openFolderInCode, removeCodeRepo } from "./scenarios-code-kit.mjs";
 import {
     APP_MOD,
     COCKPIT,
@@ -595,6 +607,351 @@ export const cockpitKeysOnArrival = {
         await restoreRoster(h);
         await h.goto("cockpit");
     },
+};
+
+// --- footer keys ---------------------------------------------------------------------------------
+// `footer-keys`: the hints footer says the keys that act, one step per surface or state. Two fixture agents are backed
+// by real tabs with no controller: A idle, whose pane and docked question the Agent-surface steps use, and B working,
+// so it sits on the Cockpit grid for the board and the zoom. Each step sets its state through the app's own atoms and
+// reads the chips drawn on the footer's one row; a chip wrapped past it is clipped, so it does not count.
+const FOOTER_WAIT_MS = 5000;
+const FOOTER_LOAD_WAIT_MS = 10_000;
+// long enough for a mistaken chip to be drawn before its absence is read
+const FOOTER_SETTLE_MS = 500;
+// Hub index rows j walks before giving up on one that offers Work on
+const FOOTER_MAX_ROWS = 40;
+const FOOTER_CHIPS = `(() => {
+    const row = document.querySelector("[data-footer-chips]");
+    const top = row?.firstElementChild?.offsetTop;
+    return [...(row?.children ?? [])]
+        .filter((c) => c.offsetTop === top)
+        .map((c) => c.firstElementChild.textContent + " " + c.lastChild.textContent);
+})()`;
+const FOOTER_NOTE = { id: "footer-note", title: "Footer note", body: "read me", day: "2026-12-16", rev: "1" };
+const FOOTER_QUESTIONS = [
+    { question: "Which queue first?", header: "Queue", options: [{ label: "Oldest" }, { label: "Newest" }] },
+    { question: "Which runs?", header: "Runs", options: [{ label: "Finals" }, { label: "All" }] },
+];
+const footerBrainstorm = (over) => ({
+    v: 1,
+    title: "Footer keys",
+    spec: "",
+    canvas: "footer-keys",
+    question: null,
+    working: null,
+    parts: [],
+    history: [],
+    done: false,
+    check: null,
+    run: null,
+    ...over,
+});
+const FOOTER_ASKING = footerBrainstorm({
+    question: {
+        n: 1,
+        text: "Which layout?",
+        part: "layout",
+        options: [
+            { label: "Rail", detail: "", boards: ["Rail.dc.html"] },
+            { label: "Strip", detail: "", boards: ["Strip.dc.html"] },
+        ],
+    },
+    parts: [{ id: "layout", title: "Layout", state: "asked", body: "" }],
+});
+const FOOTER_REVIEW = footerBrainstorm({
+    done: true,
+    parts: [{ id: "grain", title: "Grain", state: "guess", was: "Daily.", body: "Hourly." }],
+    check: { yours: [{ q: "Grain?", a: "hourly", into: ["grain"] }], calls: [], answered: [], touched: ["grain"] },
+});
+const FOOTER_MEMORY = {
+    project: "verify-footer",
+    path: "C:\\arc-verify-footer",
+    checkedat: 1,
+    nextcheckat: 2,
+    checking: false,
+    lasterror: "",
+    memories: 0,
+    sessions: 0,
+    folder: "C:/arc-verify-footer/memory",
+    sharedwith: [],
+    ownfolder: "",
+    formershared: "",
+    switchedat: 0,
+    index: { exists: true, lines: 1, bytes: 1 },
+    changes: [
+        {
+            id: "m1",
+            kind: "move-to-doc",
+            group: "doc",
+            title: "Move the rule to the doc",
+            note: "",
+            applylabel: "",
+            effect: "",
+            files: [],
+            evidence: [],
+            diffs: [],
+            indexdelta: { lines: 0, bytes: 0 },
+            ownindexdelta: { lines: 0, bytes: 0 },
+            op: { docpath: "C:/arc-verify-footer/CLAUDE.md" },
+            status: "open",
+            conflictfile: "",
+            decidedat: 0,
+            backupuntil: 0,
+            applyid: "",
+        },
+    ],
+};
+
+// the app's stores a step sets; `id` is the pane or agent the body names
+const footerStore = (h, body) =>
+    agentPage(
+        h,
+        `const model = agentsModel();
+        const W = await mod("app/view/agents/workspacestore.ts");
+        const { EMPTY_WORKSPACE, HUB_PANE } = await mod("app/view/agents/workspacemodel.ts");
+        const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        const clear = (id) => W.stepWorkspace(id, () => EMPTY_WORKSPACE);
+        // keys and chips read the focused element, and a field keeps its own
+        const toHost = (sel) => { document.activeElement?.blur?.(); document.querySelector(sel)?.focus({ preventScroll: true }); };
+        ${body}`
+    );
+
+async function footerArrange(h) {
+    const tag = Date.now().toString(36);
+    const ctx = { tabIds: [], dir: mkdtempSync(join(tmpdir(), "verify-footer-keys-")) };
+    // a throw past this point still returns ctx, so teardown removes whatever was already made
+    try {
+        await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
+        ctx.repo = makeCodeRepo({ "a.ts": "export const a = 1;\n" });
+        await h.goto("agent");
+        await pinDefaultView(h, "rendered");
+        const agent = async (n, over) => {
+            const tab = await makeTab(h, ctx, { label: `footer-${n}-${tag}`, blockMeta: { view: "term", controller: null } });
+            const transcript = writeTranscript(ctx.dir, `footer-${n}-${tag}`, [
+                userText(`Where are the ${n} notes?`),
+                assistantText(`The ${n} notes are in the plan.`),
+            ]);
+            return {
+                id: tab.tabId,
+                name: `footer-${n}-${tag}`,
+                project: "fx-footer",
+                task: "footer keys fixture",
+                state: "idle",
+                agent: "claude",
+                model: "claude-opus-5-5",
+                blockId: tab.blockId,
+                transcriptPath: transcript,
+                ...over,
+            };
+        };
+        ctx.a = await agent("a");
+        ctx.b = await agent("b", { state: "working", activeMs: 60_000 });
+        await setRoster(h, [ctx.a, ctx.b]);
+    } catch (err) {
+        ctx.arrangeError = String(err?.stack ?? err);
+    }
+    return ctx;
+}
+
+async function footerAssert(h, ctx) {
+    const steps = [];
+    const rec = (step, ok, detail) => steps.push({ step, ok: !!ok, detail: JSON.stringify(detail) });
+    if (ctx.arrangeError != null) {
+        rec("0. arrange", false, ctx.arrangeError);
+        return steps;
+    }
+    const A = JSON.stringify(ctx.a.id);
+    const B = JSON.stringify(ctx.b.id);
+    const WRAP = "[data-cockpit-surface-wrap]";
+    // waits for every chip in `want`, then holds that no chip matches `absent`
+    const footer = async (want, absent = null) => {
+        const end = Date.now() + FOOTER_WAIT_MS;
+        let chips = await h.ev(FOOTER_CHIPS);
+        while (!want.every((w) => chips.includes(w)) && Date.now() < end) {
+            await polishNap(100);
+            chips = await h.ev(FOOTER_CHIPS);
+        }
+        await polishNap(FOOTER_SETTLE_MS);
+        chips = await h.ev(FOOTER_CHIPS);
+        const missing = want.filter((w) => !chips.includes(w));
+        const wrong = absent == null ? [] : chips.filter((c) => absent.test(c));
+        return { ok: missing.length === 0 && wrong.length === 0, missing, wrong, chips };
+    };
+    // one throwing step is one FAIL, not the end of the run
+    const step = async (n, name, fn) => {
+        try {
+            const reads = await fn();
+            await h.shot(`cdp-shots/footer-keys-${n}.png`);
+            rec(`${n}. ${name}`, reads.every((r) => r.ok), reads);
+        } catch (err) {
+            rec(`${n}. ${name}`, false, `threw: ${err?.message ?? err}`);
+        }
+    };
+
+    await step(1, "the board shows its arrows, Space, Enter and d", async () => {
+        await footerStore(h, `globalStore.set(cockpitZoomAtom, null); globalStore.set(model.surfaceAtom, "cockpit");
+            await until(() => document.querySelector("[data-cockpit-stop]") != null, ${FOOTER_LOAD_WAIT_MS});
+            toHost("[data-cockpit-surface]"); return true;`);
+        return [await footer(["←↑↓→ move", "space zoom", "⏎ open", "d dismiss"])];
+    });
+
+    await step(2, "the zoom shows i, Esc, Space and ⇧Enter", async () => {
+        await footerStore(h, `globalStore.set(cockpitZoomAtom, ${B});
+            await until(() => document.querySelector("[data-cockpit-zoom-center] [data-rendered-composer] textarea")?.checkVisibility(), ${FOOTER_LOAD_WAIT_MS});
+            toHost("[data-cockpit-surface]"); return true;`);
+        return [await footer(["↑↓ entries", "i type", "esc back", "space all sessions", "⇧⏎ open"])];
+    });
+
+    await step(3, "with the keyboard on the pane an esc chip shows, and a Note in reading shows e edit", async () => {
+        await footerStore(h, `globalStore.set(cockpitZoomAtom, null);
+            globalStore.set(model.focusIdAtom, ${A}); globalStore.set(model.surfaceAtom, "agent");
+            await until(() => document.querySelector("${WRAP} [data-rendered-view]") != null, ${FOOTER_LOAD_WAIT_MS});
+            W.openWorkspaceTab(${A}, { kind: "changes", selected: null });
+            toHost("${WRAP}"); return true;`);
+        const changes = await footer(["esc back", "[ ] tab", "x close"]);
+        // the list is set rather than written, so the vault is not touched; once the tab's own read of it has landed
+        await footerStore(h, `const N = await mod("app/view/agents/workspacenotestore.ts");
+            const P = await mod("app/cockpit/palette-notesstore.ts");
+            await P.loadPaletteNotes();
+            globalStore.set(P.paletteNotesAtom, [${JSON.stringify(FOOTER_NOTE)}]);
+            N.openNoteTab(${A}, ${JSON.stringify(FOOTER_NOTE)}, false);
+            await nap(${FOOTER_SETTLE_MS});
+            globalStore.set(P.paletteNotesAtom, [${JSON.stringify(FOOTER_NOTE)}]);
+            toHost("${WRAP}"); return true;`);
+        return [changes, await footer(["esc back", "e edit"])];
+    });
+
+    await step(4, "under a job's peek the chips show esc, not entries", async () => {
+        await footerStore(h, `clear(${A}); W.setKeyboardSide(null);
+            await until(() => document.querySelector("${WRAP} [data-transcript-stop]") != null, ${FOOTER_LOAD_WAIT_MS});
+            toHost("${WRAP}"); return true;`);
+        const before = await footer(["↑↓ entries"]);
+        const peek = (value) =>
+            footerStore(h, `const S = await mod("app/view/agents/shelltasksstore.ts");
+                globalStore.set(S.shellTaskPeekAtom, ${value}); return true;`);
+        // the atom the job's row sets; a parent no tree row draws, so none of them clears it
+        await peek(`{ parentId: "footer-peek", taskId: "footer-job", job: true }`);
+        const under = await footer(["esc close"], /entries|move/);
+        await peek("null");
+        return [before, under];
+    });
+
+    await step(5, "a docked question shows its digits, Enter and Backspace", async () => {
+        const ask = { ...ctx.a, state: "asking", ask: { questions: FOOTER_QUESTIONS } };
+        await setRoster(h, [ask, ctx.b]);
+        await footerStore(h, `await until(() => document.querySelector("${WRAP} [data-rendered-ask]") != null, ${FOOTER_LOAD_WAIT_MS});
+            toHost("${WRAP}"); return true;`);
+        const docked = await footer(["1…9 pick", "⏎ send", "⌫ previous"]);
+        await setRoster(h, [ctx.a, ctx.b]);
+        return [docked, await footer([], /pick|send|previous/)];
+    });
+
+    await step(6, "a Brainstorm tab shows its digits, o and the review keys, and no chip says terminal in Rendered", async () => {
+        const brainstorm = (body) =>
+            footerStore(h, `const S = await mod("app/view/agents/brainstormstore.ts");
+                ${body}
+                toHost("${WRAP}"); return true;`);
+        const file = (value) =>
+            `S.updateBrainstorm(${A}, (s) => ({ ...s, file: ${JSON.stringify(value)},
+                boards: ["Rail.dc.html", "Strip.dc.html"].map((name) => ({ name, x: 0, y: 0, w: 1440, h: 900 })) }));`;
+        await brainstorm(`S.attachBrainstorm(${A}, { topic: "footer-keys", cwd: ${JSON.stringify(ctx.dir)} }, Date.now());
+            ${file(FOOTER_ASKING)}
+            S.setBrainstormMode(${A}, "brainstorm", Date.now());
+            W.openWorkspaceTab(${A}, { kind: "brainstorm" });`);
+        const asking = await footer(["1…9 pick", "o mockups", "b close"], /terminal/);
+        await brainstorm(`${file(FOOTER_REVIEW)} S.setReviewCursor(${A}, "grain");`);
+        const review = await footer(["j k decision", "⏎ open", "y keep", "u put back"], /terminal/);
+        await brainstorm(`S.detachBrainstorm(${A}); clear(${A});`);
+        return [asking, review];
+    });
+
+    await step(7, "Hub with only History shows no x close, and Hub shows its row keys", async () => {
+        await footerStore(h, `const B = await mod("app/view/jarvis/briefingstore.ts");
+            globalStore.set(B.briefingFixtureAtom, "hub");
+            globalStore.set(model.surfaceAtom, "jarvis");
+            clear(HUB_PANE);
+            const J = await mod("app/view/jarvis/jarvisstore.ts");
+            J.openHubTab({ kind: "history" });
+            W.setKeyboardSide(HUB_PANE);
+            document.activeElement?.blur?.(); return true;`);
+        const history = await footer(["esc back", "d pane"], /x close/);
+        await footerStore(h, `W.setKeyboardSide(null);
+            await until(() => document.querySelector("[data-jarvis-brief-row]") != null, ${FOOTER_LOAD_WAIT_MS});
+            document.activeElement?.blur?.(); return true;`);
+        const rows = await footer(["↑↓ move", "⏎ open", "r new run", "/ filter", "esc back"], /x close/);
+        // j down to a row that offers Work on, where w shows
+        const found = await footerStore(h, `const button = () => document.querySelector('[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]');
+            for (let i = 0; i < ${FOOTER_MAX_ROWS} && button() == null; i++) {
+                document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", bubbles: true, cancelable: true }));
+                await nap(100);
+            }
+            return button() != null;`);
+        return [history, rows, { ok: found, found }, await footer(["w work on"])];
+    });
+
+    await step(8, "Sessions, Usage and Settings show their own keys, and the global esc chip says back", async () => {
+        const on = async (surface, want) => {
+            await h.goto(surface);
+            await footerStore(h, `document.activeElement?.blur?.(); return true;`);
+            return footer(want, /home/);
+        };
+        return [
+            await on("sessions", ["↑↓ move", "⏎ open", "/ search", "esc back"]),
+            await on("usage", ["↑↓ move", "esc back"]),
+            await on("settings", ["/ search", "esc back"]),
+        ];
+    });
+
+    await step(9, "Code shows its keys, the tree's with the tree focused", async () => {
+        const opened = await openFolderInCode(h, ctx.repo);
+        await footerStore(h, `document.activeElement?.blur?.(); return true;`);
+        const resting = await footer(["r refresh", "d diff", "b blame"], /↑↓/);
+        await footerStore(h, `document.querySelector("[data-code-tree]")?.focus(); return true;`);
+        return [{ ok: opened, opened }, resting, await footer(["↑↓ move", "⏎ open"])];
+    });
+
+    await step(10, "Setup's Memory tab shows the selected row's keys", async () => {
+        await footerStore(h, `const S = await mod("app/view/agents/setupstore.ts");
+            const M = await mod("app/view/agents/memorystore.ts");
+            globalStore.set(S.setupTabAtom, "memory");
+            globalStore.set(model.surfaceAtom, "setup");
+            await until(() => globalStore.get(M.memoryProjectsAtom) != null, ${FOOTER_LOAD_WAIT_MS});
+            globalStore.set(M.memoryProjectsAtom, [${JSON.stringify(FOOTER_MEMORY)}]);
+            globalStore.set(M.memorySelectedAtom, null);
+            document.activeElement?.blur?.(); return true;`);
+        return [await footer(["↑↓ move", "a apply", "x keep"], /undo/)];
+    });
+    return steps;
+}
+
+async function footerTeardown(h, ctx) {
+    await footerStore(h, `const S = await mod("app/view/agents/brainstormstore.ts");
+        const P = await mod("app/view/agents/shelltasksstore.ts");
+        const B = await mod("app/view/jarvis/briefingstore.ts");
+        const T = await mod("app/view/agents/setupstore.ts");
+        S.detachBrainstorm(${JSON.stringify(ctx.a?.id ?? "")});
+        clear(${JSON.stringify(ctx.a?.id ?? "")});
+        clear(HUB_PANE);
+        W.setKeyboardSide(null);
+        globalStore.set(P.shellTaskPeekAtom, null);
+        globalStore.set(B.briefingFixtureAtom, null);
+        globalStore.set(T.setupTabAtom, "instructions");
+        globalStore.set(cockpitZoomAtom, null);
+        return true;`);
+    await restoreRoster(h);
+    await restoreDefaultView(h);
+    await closeTabs(h, ctx);
+    await h.goto("cockpit");
+    if (ctx.repo) removeCodeRepo(ctx.repo);
+    rmSync(ctx.dir, { recursive: true, force: true });
+}
+
+export const footerKeys = {
+    name: "footer-keys",
+    surface: "cockpit",
+    arrange: footerArrange,
+    assert: footerAssert,
+    teardown: footerTeardown,
 };
 
 // --- motion gaps ---------------------------------------------------------------------------------

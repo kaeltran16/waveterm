@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { launchPiTab } from "@/app/cockpit/cockpit-actions";
+import { paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
 import {
     confirmResMon,
     dispatchResMon,
@@ -88,8 +89,16 @@ import {
 } from "@/app/view/agents/githistorystore";
 import { anyFilterActive } from "@/app/view/agents/historyquery";
 import { judgeRecordsAtom } from "@/app/view/agents/judgestore";
-import { pressMemoryRow, shownMemoryKey, stepMemorySelection, undoMemoryLine } from "@/app/view/agents/memorystore";
 import {
+    memoryButtonRow,
+    memoryUndoLine,
+    pressMemoryRow,
+    shownMemoryKey,
+    stepMemorySelection,
+    undoMemoryLine,
+} from "@/app/view/agents/memorystore";
+import {
+    closableShownTab,
     closeShownTab,
     keyboardSide,
     moveKeyboard,
@@ -605,6 +614,8 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
     ];
 }
 
+const ZOOM_BOX = "[data-cockpit-zoom-center] [data-rendered-composer] textarea";
+
 // The Cockpit's zoomed view. Performed here, unlike the grid's keys (buildCockpitBindings), and always registered with
 // the global set, so they hold whatever the surface mounts. Esc and Enter stay the composer's while it has focus: Esc
 // there stops the agent, as on the Agent surface.
@@ -627,8 +638,8 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             group: "Cockpit",
             label: "Type in the session's message box",
             paletteHidden: true, // a posture key, pressed while looking at the view
-            when: zoomKeys,
-            run: () => enterInput("[data-cockpit-zoom-center] [data-rendered-composer] textarea"),
+            when: (ctx) => zoomKeys(ctx) && shownInput(ZOOM_BOX) != null,
+            run: () => enterInput(ZOOM_BOX),
         },
         {
             // Shift+Enter, since Enter acts on the zoomed transcript's cursor (transcript:open, in buildAgentBindings)
@@ -805,13 +816,31 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
             shown,
             act((h) => stepPaneTab(h, 1))
         ),
-        pane("pane:close", "x", "Close the pane's shown tab", shown, act(closeShownTab)),
+        pane(
+            "pane:close",
+            "x",
+            "Close the pane's shown tab",
+            (ctx) => {
+                const host = hostFor(ctx);
+                return host != null && closableShownTab(host) != null;
+            },
+            act(closeShownTab)
+        ),
         // in the editor, with the keyboard on the pane outside its fields (hostFor is strict), e types in it again
         pane(
             "pane:edit-note",
             "e",
             "Edit the note in the pane's shown tab, or type in its editor again",
-            (ctx) => shownNote(ctx, "read") != null || (onSide(ctx, "pane") && shownNote(ctx, "edit") != null),
+            (ctx) => {
+                // read whatever the pane shows, so the completeness sweep sees it
+                const listed = globalStore.get(paletteNotesAtom);
+                const read = shownNote(ctx, "read");
+                // a note gone from the list has no editor to open (editNoteTab)
+                return (
+                    (read != null && listed?.some((n) => n.id === read.tab.ref) === true) ||
+                    (onSide(ctx, "pane") && shownNote(ctx, "edit") != null)
+                );
+            },
             (ctx) => {
                 const read = shownNote(ctx, "read");
                 if (read != null) {
@@ -956,7 +985,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
             keys: "Enter",
             group: "Navigation",
             label: "Open / activate item",
-            when: active,
+            when: (ctx) => active(ctx) && globalStore.get(listNavAtom)?.activate != null,
             paletteHidden: true,
             run: activate,
         },
@@ -996,6 +1025,8 @@ const onStage = (ctx: KeyContext) => onJarvis(ctx) && !globalStore.get(graphPeek
 // keyboard, so the pane's keys stand down for it (no binding of either claims these keys, so this is the pane's own
 // domain, not a neighbour's)
 const onPane = (ctx: KeyContext) => onStage(ctx) && globalStore.get(trackerMenuAtom) == null && noEscapeMenuOpen();
+
+const WORK_ON_BUTTON = '[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]';
 
 export function buildJarvisGraphBindings(): Binding[] {
     return [
@@ -1060,8 +1091,9 @@ export function buildJarvisBindings(): Binding[] {
             keys: "w",
             group: "Hub",
             label: "Work on the initiative under the cursor, or go to its open agent",
-            when: onStage,
-            run: () => clickThrough('[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]'),
+            // only a row with a Work on button has one to press
+            when: (ctx) => onStage(ctx) && globalThis.document?.querySelector(WORK_ON_BUTTON) != null,
+            run: () => clickThrough(WORK_ON_BUTTON),
         },
         {
             id: "jarvis:chunk-up",
@@ -1246,21 +1278,28 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         }
         moveReviewCursor(b.agentId, reviewIds(b), delta);
     };
-    // the key picks for the row as its button does; with no row or no pick for it, or while the agent writes (the
-    // row's buttons are locked then too), the key passes on
-    const pickReview = (pickFor: (row: ReviewRow) => PartPick | null) => (ctx: KeyContext) => {
+    // the cursor row's pick for a key, as its button makes it: none with no row or no pick for it, or while the agent
+    // writes (the row's buttons are locked then too)
+    const reviewPick = (ctx: KeyContext, pickFor: (row: ReviewRow) => PartPick | null) => {
         const b = reviewAt(ctx);
         if (b == null || shownBrainstormFile(b.s)?.working != null) {
-            return false;
+            return null;
         }
         const row = reviewRow(b);
         const pick = row == null ? null : pickFor(row);
-        const agent = globalStore.get(model.agentsAtom).find((x) => x.id === b.agentId);
-        if (row == null || pick == null || agent == null) {
-            return false;
-        }
-        pickPart(agent, row.id, pick).catch((e) => reportSendFailure(agent.id, e));
+        return pick == null ? null : { agentId: b.agentId, rowId: row!.id, pick };
     };
+    const reviewPickKey = (pickFor: (row: ReviewRow) => PartPick | null): Pick<Binding, "when" | "run"> => ({
+        when: (ctx) => reviewPick(ctx, pickFor) != null,
+        run: (ctx) => {
+            const chosen = reviewPick(ctx, pickFor);
+            const agent = globalStore.get(model.agentsAtom).find((x) => x.id === chosen?.agentId);
+            if (chosen == null || agent == null) {
+                return false;
+            }
+            pickPart(agent, chosen.rowId, chosen.pick).catch((e) => reportSendFailure(agent.id, e));
+        },
+    });
     // the board the shown brainstorm opens the canvas window on: the focused answer's, else the asked question's first
     // (the judge's wait included), or the review cursor's part's first. null in the design list, while the agent
     // writes, and under the narrow history. The window decides its tabs itself
@@ -1438,12 +1477,31 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // the ask dock draws only for an asking agent, and a host mounts one agent's view, so a dock in the host is its
     // agent's
     const renderedAsker = (host: AskHost): AgentVM | null => {
-        if (host.agentId == null || document.querySelector(`${host.scope} [data-rendered-ask]`) == null) {
+        if (host.agentId == null || globalThis.document?.querySelector(`${host.scope} [data-rendered-ask]`) == null) {
             return null;
         }
         const agent = globalStore.get(model.agentsAtom).find((a) => a.id === host.agentId);
         return agent?.state === "asking" ? agent : null;
     };
+    const permissionButton = (host: AskHost, i: number) =>
+        globalThis.document?.querySelector<HTMLButtonElement>(
+            `${host.scope} [data-permission-band] [data-permission-choice="${i}"]`
+        );
+    // the answer keys are live only with a prompt or a question docked to take them, which is also when the footer
+    // names them. The DOM reads come last, after the atoms the completeness test sweeps for
+    const digitDocked = (ctx: KeyContext, i: number): boolean => {
+        if (!askKeys(ctx)) {
+            return false;
+        }
+        const host = askHost(ctx);
+        return permissionButton(host, i) != null || renderedAsker(host) != null;
+    };
+    // Enter is the question's, not the transcript's, unless the cursor is on an entry and no control of the ask card
+    // has focus
+    const enterAnswers = (ctx: KeyContext): boolean =>
+        askKeys(ctx) &&
+        renderedAsker(askHost(ctx)) != null &&
+        ((transcriptNav(ctx)?.passes() ?? true) || document.activeElement?.closest?.("[data-rendered-ask]") != null);
     const askAnswers = (id: string) => ({
         sel: globalStore.get(model.answerSelAtom)[id] ?? {},
         txt: globalStore.get(model.answerTextAtom)[id] ?? {},
@@ -1763,7 +1821,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             label: "Act on the cursor entry: expand a tool call, open a subagent or a file link",
             paletteHidden: true,
             when: transcriptKeys,
-            // a focused button's Enter is its own press. "pass" (the ask card, or no cursor drawn) goes down to
+            // a focused button's Enter is its own press. "pass" (the ask card, or no cursor drawn) goes on to
             // agent:ask-submit; an entry with no action ends the walk, so a cursor on a message never answers a question
             run: (ctx) => {
                 const t = transcriptNav(ctx);
@@ -1869,8 +1927,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "y",
             group: "Agent",
             label: "Keep the review's change (confirm a guess)",
-            when: inReview,
-            run: pickReview((row) =>
+            ...reviewPickKey((row) =>
                 row.action === "keep-restore" ? "keep" : row.action === "confirm" ? "confirm" : null
             ),
         },
@@ -1880,8 +1937,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "u",
             group: "Agent",
             label: "Put mine back in the review",
-            when: inReview,
-            run: pickReview((row) => (row.action === "keep-restore" ? "restore" : null)),
+            ...reviewPickKey((row) => (row.action === "keep-restore" ? "restore" : null)),
         },
         {
             id: "agent:toggle-rail",
@@ -1965,12 +2021,10 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: `Answer the permission prompt with choice ${i + 1}`,
                 paletteHidden: true,
-                when: askKeys,
+                when: (ctx) => digitDocked(ctx, i),
                 run: (ctx) => {
                     const host = askHost(ctx);
-                    const button = document.querySelector<HTMLButtonElement>(
-                        `${host.scope} [data-permission-band] [data-permission-choice="${i}"]`
-                    );
+                    const button = permissionButton(host, i);
                     if (button == null) {
                         return pickAskDigit(host, i + 1);
                     }
@@ -1982,15 +2036,16 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             })
         ),
         {
-            // under transcript:open, which passes Enter down while the cursor is on the ask card or not drawn
+            // in transcript:open's layer and registered after it, so it takes what that passes on. A layer lower it would
+            // be shadowed, and the footer would never name it
             id: "agent:ask-submit",
-            layer: "surface",
+            layer: "view",
             keys: "Enter",
             group: "Agent",
             label: "Send the answer to the agent's question",
             paletteHidden: true,
             // the Agent surface's dock, or the Cockpit zoom's: its Rendered model is the Agent surface's
-            when: askKeys,
+            when: enterAnswers,
             // Enter on a button outside the dock is that button's own press. No lower layer claims Enter on either
             // host, so a decline reaches the page
             run: (ctx) => {
@@ -2018,7 +2073,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Back to the previous part of the agent's question",
             paletteHidden: true,
-            when: askKeys,
+            when: (ctx) => askKeys(ctx) && (renderedAsker(askHost(ctx))?.ask?.questions?.length ?? 0) > 1,
             run: (ctx) => {
                 const asker = renderedAsker(askHost(ctx));
                 const questions = asker?.ask?.questions ?? [];
@@ -2655,6 +2710,8 @@ export function buildFilesBindings(): Binding[] {
 
 export function buildCodeBindings(model: AgentsViewModel): Binding[] {
     const on = (ctx: KeyContext) => ctx.surface === "code" && !ctx.editable && !ctx.modalOpen;
+    // a plain directory has no history to diff or blame against, as its disabled buttons say
+    const inRepo = (ctx: KeyContext) => on(ctx) && !globalStore.get(codePlainAtom);
     // Live whenever the tree pane holds focus. Focus is read from an atom, not the DOM:
     // store.test.ts evaluates every `when` in vitest's node environment, where document is
     // undefined. !editable matters because the inline name input lives INSIDE the tree — its
@@ -2722,12 +2779,8 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
             keys: "d",
             group: "Code",
             label: "Cycle the diff: HEAD, branch base, off (git repo)",
-            when: on,
+            when: inRepo,
             run: () => {
-                // a plain directory has no history to diff against, as its disabled Diff button says
-                if (globalStore.get(codePlainAtom)) {
-                    return false;
-                }
                 void cycleDiff();
             },
         },
@@ -2737,13 +2790,8 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
             keys: "b",
             group: "Code",
             label: "Toggle the blame column (switches to Source)",
-            when: on,
-            run: () => {
-                // a plain directory has no history, as its disabled Blame button says
-                if (!globalStore.get(codePlainAtom)) {
-                    toggleBlame();
-                }
-            },
+            when: inRepo,
+            run: () => toggleBlame(),
         },
         {
             id: "code:comment",
@@ -3012,13 +3060,19 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
 // enough to keep them off every other tab. a, x and u do what their button does, and nothing while it is disabled.
 export function buildMemoryBindings(): Binding[] {
     const on = (ctx: KeyContext) => ctx.surface === "setup" && !ctx.editable && !ctx.modalOpen;
-    const bind = (id: string, keys: string, label: string, run: () => void | boolean): Binding => ({
+    const bind = (
+        id: string,
+        keys: string,
+        label: string,
+        run: () => void | boolean,
+        can: () => boolean = () => true
+    ): Binding => ({
         id: `memory:${id}`,
         layer: "surface",
         keys,
         group: "Setup · Memory",
         label,
-        when: on,
+        when: (ctx) => on(ctx) && can(),
         run,
     });
     return [
@@ -3026,12 +3080,33 @@ export function buildMemoryBindings(): Binding[] {
         bind("prev", "k", "Previous row or line", () => stepMemorySelection(-1)),
         bind("next-arrow", "ArrowDown", "Next row or line", () => stepMemorySelection(1)),
         bind("prev-arrow", "ArrowUp", "Previous row or line", () => stepMemorySelection(-1)),
-        bind("apply", "a", "Press the selected row's main button", () => pressMemoryRow("primary")),
-        bind("keep", "x", "Press the selected row's keep button", () => pressMemoryRow("keep")),
-        bind("undo", "u", "Undo the selected line", () => {
-            const key = shownMemoryKey();
-            return key != null && undoMemoryLine(key);
-        }),
+        bind(
+            "apply",
+            "a",
+            "Press the selected row's main button",
+            () => pressMemoryRow("primary"),
+            () => memoryButtonRow("primary") != null
+        ),
+        bind(
+            "keep",
+            "x",
+            "Press the selected row's keep button",
+            () => pressMemoryRow("keep"),
+            () => memoryButtonRow("keep") != null
+        ),
+        bind(
+            "undo",
+            "u",
+            "Undo the selected line",
+            () => {
+                const key = shownMemoryKey();
+                return key != null && undoMemoryLine(key);
+            },
+            () => {
+                const key = shownMemoryKey();
+                return key != null && memoryUndoLine(key) != null;
+            }
+        ),
     ];
 }
 

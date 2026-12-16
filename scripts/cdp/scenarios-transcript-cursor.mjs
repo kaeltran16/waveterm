@@ -79,8 +79,6 @@ const KEY = {
     k: { key: "k", code: "KeyK" },
     down: { key: "ArrowDown", code: "ArrowDown" },
     up: { key: "ArrowUp", code: "ArrowUp" },
-    left: { key: "ArrowLeft", code: "ArrowLeft" },
-    right: { key: "ArrowRight", code: "ArrowRight" },
     enter: { key: "Enter", code: "Enter" },
     shiftEnter: { key: "Enter", code: "Enter", shiftKey: true },
     shiftG: { key: "G", code: "KeyG", shiftKey: true },
@@ -677,14 +675,12 @@ export default function (_kit) {
                     ];
                 });
 
-                await step("cursor kept across agent switch: → to B and ← back, then Ctrl+Tab and back, keep A's cursor on the same stop; the keys moved the tree", async () => {
+                await step("cursor kept across agent switch: Ctrl+Tab and back keeps A's cursor on the same stop; the keys moved the tree", async () => {
                     const want = (await probe(h, SURF, aId)).cursor;
                     const order = await focusOrder(h);
-                    const arrows = stepKey(order, aId, bId, [KEY.right, KEY.left], false);
-                    const back = stepKey(order, bId, aId, [KEY.right, KEY.left], false);
                     const tab = stepKey(order, aId, bId, [KEY.ctrlTab, KEY.ctrlShiftTab], true);
                     const tabBack = stepKey(order, bId, aId, [KEY.ctrlTab, KEY.ctrlShiftTab], true);
-                    if (arrows == null || back == null || tab == null || tabBack == null) {
+                    if (tab == null || tabBack == null) {
                         return [false, { reason: "A and B are not neighbours in the focus order", order }];
                     }
                     const hop = async (k, to) => {
@@ -693,15 +689,12 @@ export default function (_kit) {
                         const p = await agentA((q, v) => !v.onA || q.cursor === v.want, { onA: to === aId, want });
                         return { ok: w.ok && (to !== aId || p.ok), focusId: w.focusId, keyA: p.key, cursor: to === aId ? p.cursor : undefined };
                     };
-                    const toB = await hop(arrows, bId);
-                    await h.shot(SHOT(7, "agent-b"));
-                    const toA = await hop(back, aId);
                     const tabB = await hop(tab, bId);
                     const tabA = await hop(tabBack, aId);
                     await h.shot(SHOT(7, "agent-a-back"));
-                    const hops = [toB, toA, tabB, tabA];
+                    const hops = [tabB, tabA];
                     const ok = want != null && hops.every((x) => x.ok && x.keyA === want);
-                    return [ok, { want, keys: [arrows.key, back.key, "Ctrl+Tab", "Ctrl+Shift+Tab"], hops }];
+                    return [ok, { want, keys: ["Ctrl+Tab", "Ctrl+Shift+Tab"], hops }];
                 });
 
                 // on B, which is idle: Esc in a working agent's box is not the way out

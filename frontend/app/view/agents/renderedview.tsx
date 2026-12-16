@@ -10,6 +10,7 @@
 import { composerReveal } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { globalStore } from "@/app/store/jotaiStore";
+import { useDrawnForKeys } from "@/app/store/keybindings/usekeycontext";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget } from "@/util/util";
@@ -99,6 +100,7 @@ function AskCard({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const texts = useAtomValue(model.answerTextAtom)[agent.id] ?? {};
     const activeQuestion = useAtomValue(model.answerTabAtom)[agent.id] ?? 0;
     const sent = useAtomValue(model.sentIdsAtom).has(askSentKey(agent) ?? "");
+    useDrawnForKeys(agent.ask?.questions?.length);
     return (
         <div data-rendered-ask data-transcript-stop={ASK_STOP} className="mt-1 flex flex-col pb-2">
             <NeedsInputPill />

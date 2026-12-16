@@ -196,6 +196,7 @@ import {
     cockpitEmptyState,
     cockpitKeysOnArrival,
     contextMenu,
+    footerKeys,
     motionGaps,
     notificationToasts,
     surfaceHeaders,
@@ -262,6 +263,7 @@ import { searchFields } from "./scenarios-search-fields.mjs";
 
 export const SCENARIOS = [
     cockpitKeysOnArrival,
+    footerKeys,
     codeTreeOnArrival,
     briefContextualMap,
     gitHistory,

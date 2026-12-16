@@ -23,6 +23,9 @@ export interface TranscriptNav extends TranscriptPager {
     // enter: "pass" leaves it to the binding below (the ask card, or no cursor drawn); "none" means the cursor
     // entry has no action
     open(): "acted" | "pass" | "none";
+    // whether open() would pass, asked without acting. Read from this view's own scroller: a zoom that is leaving
+    // stays drawn while it fades, with a cursor of its own
+    passes(): boolean;
 }
 
 // null = following

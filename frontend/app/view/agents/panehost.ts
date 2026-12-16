@@ -16,7 +16,7 @@ import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
 import type { PageMove } from "./transcriptcursormodel";
 import { pageWithin } from "./usetranscriptcursor";
-import { HUB_PANE, paneShape, tabFixed, tabKey, type WorkspaceState } from "./workspacemodel";
+import { HUB_PANE, paneShape, tabFixed, tabKey, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
 import { noteTabCloses } from "./workspacenotestore";
 import {
     activateWorkspaceTab,
@@ -136,17 +136,23 @@ function conductorEffortId(paneKey: string): string | null {
     return conducted != null ? bareEffortId(conducted) : null;
 }
 
-// a fixed tab (tabFixed) has no close, so neither has the key. A note tab with unsaved edits asks for a second press
-export function closeShownTab(host: PaneHost): boolean {
+// the shown tab x closes: a fixed tab (tabFixed) has no close, so neither has the key
+export function closableShownTab(host: PaneHost): WorkspaceTab | null {
     const ws = paneOf(host);
     const shown = ws.tabs.find((t) => tabKey(t) === ws.active);
-    if (shown == null || tabFixed(shown, conductorEffortId(host.paneKey))) {
+    return shown == null || tabFixed(shown, conductorEffortId(host.paneKey)) ? null : shown;
+}
+
+// a note tab with unsaved edits asks for a second press
+export function closeShownTab(host: PaneHost): boolean {
+    const shown = closableShownTab(host);
+    if (shown == null) {
         return false;
     }
     if (shown.kind === "note" && !noteTabCloses(host.paneKey, shown.ref, "key")) {
         return true;
     }
-    closeWorkspaceTab(host.paneKey, ws.active!);
+    closeWorkspaceTab(host.paneKey, tabKey(shown));
     return true;
 }
 

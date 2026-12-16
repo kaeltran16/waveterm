@@ -6,7 +6,7 @@ truth**; when they disagree, the registry is right and this file is stale. Every
 [Keys outside the registry](#keys-outside-the-registry) is a registry binding; that last section lists the keys a
 component handles itself, which the cheat sheet does not show.
 
-Verified against `bindings.ts` on 2026-12-10.
+Verified against `bindings.ts` on 2026-12-16.
 
 Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](superpowers/specs/2026-12-10-hotkey-rethink-design.md).
 
@@ -34,6 +34,8 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
   transcript's tick. `h` / `l` (or `←` / `→`) move it; see [The workspace pane](#the-workspace-pane-agent-cockpit-zoom-hub).
 - **Leader (`g`, "go").** Press `g` outside a field, then a letter, to go to a surface. `Ctrl`+`G` opens the leader
   from inside a field or the terminal. The which-key bar at the bottom lists only the next keys that work here.
+- **Footer.** The bar at the bottom names the keys that act where you are: a chip shows only while its key would fire,
+  and the last chips drop off a narrow window.
 - **Cheat sheet.** `?` outside a field opens a searchable list of every registered binding, by layer. While typing,
   open it from Search (`Ctrl`+`P`) → Commands → "Keyboard shortcuts".
 
@@ -92,7 +94,9 @@ message, a tool call, a subagent row). The cursor is per agent and survives swit
 | `Backspace` | With a question of several parts docked: select the previous part, stopping at the first; a digit there marks it again |
 
 The docked prompt and question answer only from the transcript side; on the pane side the digits and `Enter` belong
-to the shown tab. With no entries to walk (an empty transcript), `j` / `k` step the agent tree as in Terminal.
+to the shown tab. When the focused row leaves the Agent tree and Arc focuses another by itself, digits, `Enter` and
+`Backspace` answer nothing on that row until a click or another key, so a key meant for the row that left is not spent
+on it. With no entries to walk (an empty transcript), `j` / `k` step the agent tree as in Terminal.
 `PgDn`, `PgUp`, `Home` and `End` also scroll a finished worker's transcript and a subagent's view on the Agent
 surface, which have no cursor. In the message box they stay the box's.
 
@@ -207,6 +211,8 @@ review fills it and `↓` / `↑` stand down there; `d`, `f` and `F11` do not do
 | `u` | In the review: put mine back |
 
 ## Cockpit
+
+The board's keys work wherever focus sits outside a field; no click on the board is needed.
 
 | Keys | Action |
 |---|---|
@@ -450,7 +456,8 @@ peeked, and `Ctrl`+click on one peeks it instead of opening it. A link inside an
 | Terminal canvas center, the note under a drawn box | `Enter` / `Esc` | Send the mark to the agent / drop it |
 | Sessions, a session opened from a search hit | `Enter` / `Shift`+`Enter` | Next / previous match in the find bar over its transcript, wrapping |
 | Sessions, the find bar | `Esc` | Close the find bar |
-| Sessions, the list's search field | `Esc` | Clear the query |
+| Hub's Brief filter, Sessions' search, Diff's history filter, Settings' search | `Esc` | Clear the field and leave it; the next `Esc` is the surface's |
+| Brainstorm, the answer field | `Esc` / `Enter` | Leave the field, the text kept and the keyboard still on its side / send the answer |
 | Boards, the ask box | `Enter` | Ask the drawer (`Shift`+`Enter` is a new line) |
 | Boards, an ask form (Ask something new, Ask a board about this, New board from this, New board) | `Ctrl`+`Enter` / `Esc` | Ask / cancel the form |
 | Setup, the Instructions tab's editor | `Ctrl`+`S` | Save the shared doc to every harness |

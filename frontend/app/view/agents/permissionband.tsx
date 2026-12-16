@@ -6,6 +6,7 @@
 // showing would answer the one on screen.
 
 import { globalStore } from "@/app/store/jotaiStore";
+import { useDrawnForKeys } from "@/app/store/keybindings/usekeycontext";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn } from "@/util/util";
@@ -106,6 +107,7 @@ function RequestBand({
     const cwd = useAtomValue(getAgentStatusAtom(request.oref))?.cwd;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    useDrawnForKeys();
     const answer = async (choice: number) => {
         if (busy) {
             return;

@@ -20,10 +20,12 @@ import {
     updateCanvas,
 } from "@/app/view/agents/canvasstore";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
+import { conductorsAtom } from "@/app/view/agents/conductorstore";
 import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
 import { judgeModeAtom, judgeRecordsAtom } from "@/app/view/agents/judgestore";
+import { memoryProjectsAtom } from "@/app/view/agents/memorystore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
@@ -515,6 +517,7 @@ describe("keybinding conflict invariant", () => {
             newest() {},
             page() {},
             open: () => "acted" as const,
+            passes: () => false,
         });
         globalStore.set(cockpitZoomAtom, "a1");
         try {
@@ -560,6 +563,7 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
             ...buildAgentBindings(model),
             ...buildFilesBindings(),
             ...buildCodeBindings(stubModel()),
+            ...buildMemoryBindings(),
         ];
 
         // Neutral so no `&&` chain (e.g. surface:back-home's, subagent:back's) short-circuits before
@@ -573,6 +577,10 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
         // a zoom and Hub's pane with a tab, so the pane keys read the shown pane's workspace and the keyboard side
         globalStore.set(cockpitZoomAtom, "z1");
         openHubTab({ kind: "run", runId: "r1", view: "tasks" });
+        // a waiting memory row, so the Memory keys read what its buttons are drawn from
+        globalStore.set(memoryProjectsAtom, [
+            { project: "p", lasterror: "failed", sharedwith: [], changes: [] } as unknown as MemHygieneProject,
+        ]);
 
         const seen = new Set<unknown>();
         const realGet = globalStore.get;
@@ -612,6 +620,8 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
             judgeModeAtom("a1"),
             workspaceAtom("z1"),
             workspaceAtom(HUB_PANE),
+            // the pane bumps when this changes (workspacepane.tsx): subscribing here would load the initiative list
+            conductorsAtom,
         ]);
         const missing = [...seen].filter((a) => !registered.has(a));
         const unused = PREDICATE_ATOMS.filter((a) => !seen.has(a));

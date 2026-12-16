@@ -19,6 +19,7 @@ import {
 } from "@/app/element/motiontokens";
 import { TickNumber } from "@/app/element/ticknumber";
 import { ViewSwap } from "@/app/element/viewswap";
+import { useDrawnForKeys } from "@/app/store/keybindings/usekeycontext";
 import { cn } from "@/util/util";
 import { atom, useAtom, useAtomValue, type Atom } from "jotai";
 import {
@@ -476,6 +477,8 @@ function TabStrip({
     const fit = useStripFit(tablist, measureRow);
     const conducted = useAtomValue(conductorsAtom)[paneKey]?.oref;
     const conductorEffortId = conducted != null ? bareEffortId(conducted) : null;
+    // pane:close reads which tabs are the conductor's own, which never close
+    useDrawnForKeys(conductorEffortId);
     const keys = ws.tabs.map(tabKey);
     const shown = keys.indexOf(ws.active ?? "");
     const iconOnly = iconOnlyTabs(

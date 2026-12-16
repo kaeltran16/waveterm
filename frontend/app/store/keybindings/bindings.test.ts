@@ -237,6 +237,7 @@ describe("layer placement", () => {
                 "shelltask:back",
                 /^transcript:/,
                 /^agent:permission-choice-/,
+                "agent:ask-submit",
                 "agent:toggle-view",
                 "agent:fullscreen",
                 "agent:fullscreen-chord",
@@ -2788,6 +2789,11 @@ describe("Agent keys, stepping and toggles", () => {
             openWorkspaceTab("r", { kind: "changes", selected: null });
             expect(claiming("1")).toEqual([]);
             setKeyboardSide(null);
+            expect(claiming("1")).toEqual([]);
+            vi.stubGlobal("document", {
+                activeElement: null,
+                querySelector: (sel: string) => (sel.includes("[data-permission-choice=") ? {} : null),
+            });
             expect(claiming("1")).toEqual(["agent:permission-choice-1"]);
             expect(claiming("d")).toEqual(["pane:toggle"]);
             setWorkspaceCollapsed("r", true);
@@ -3363,11 +3369,10 @@ describe("Code keys, posture and the tree", () => {
         }
     });
 
-    it("code:diff lets the key pass in a plain folder", () => {
+    it("code:diff and code:blame are off in a plain folder", () => {
         globalStore.set(codeIndexAtom, { paths: [], isRepo: false, truncated: false });
-        globalStore.set(codeViewModeAtom, "source");
-        expect(find("code:diff").run(code)).toBe(false);
-        expect(globalStore.get(codeViewModeAtom)).toBe("source");
+        expect(find("code:diff").when!(code)).toBe(false);
+        expect(find("code:blame").when!(code)).toBe(false);
     });
 
     it("save is bound to the Code surface alone, whatever focus holds", () => {
@@ -3533,6 +3538,8 @@ describe("brainstorm check review keys", () => {
     });
 
     it("in the review, j k Enter y u are the review's; Ctrl+Tab still moves agents", () => {
+        // y and u are live only on a row with that pick
+        setReviewCursor("a1", "grain");
         for (const id of REVIEW_KEYS) {
             expect(active(id), id).toBe(true);
         }
@@ -4024,7 +4031,7 @@ describe("the Cockpit's zoomed view", () => {
 
     it("l puts the keyboard on the pane; Esc there returns it to the transcript, focus on the host, and the next Esc leaves the zoom", () => {
         const focus = vi.fn();
-        const surface = { focus };
+        const surface = { focus, checkVisibility: () => false };
         const inPane = { closest: (sel: string) => (sel === "[data-workspace-pane]" ? {} : null) };
         vi.stubGlobal("document", { activeElement: null, body: {}, querySelector: () => surface });
         expect(press("l")).toBe("pane:to-pane");
@@ -4062,7 +4069,14 @@ describe("the Cockpit's zoomed view", () => {
 
     it("PgDn pages the side holding the keyboard: the transcript, then the pane's shown tab", () => {
         const page = vi.fn();
-        globalStore.set(transcriptNavAtom, { agentId: ZOOMED, step: vi.fn(), newest: vi.fn(), open: vi.fn(), page });
+        globalStore.set(transcriptNavAtom, {
+            agentId: ZOOMED,
+            step: vi.fn(),
+            newest: vi.fn(),
+            open: vi.fn(),
+            passes: () => false,
+            page,
+        });
         // the shown tab's scroller: 2000 tall in a 500 view, 20 px lines
         const scroller = { scrollTop: 0, clientHeight: 500, scrollHeight: 2000 };
         const pane = { checkVisibility: () => true, querySelector: () => null, querySelectorAll: () => [scroller] };
@@ -4100,7 +4114,14 @@ describe("the Cockpit's zoomed view", () => {
 
     it("an open output peek holds j and k, and Esc or Enter closes it, the zoom staying", () => {
         const step = vi.fn();
-        globalStore.set(transcriptNavAtom, { agentId: ZOOMED, step, newest: vi.fn(), open: vi.fn(), page: vi.fn() });
+        globalStore.set(transcriptNavAtom, {
+            agentId: ZOOMED,
+            step,
+            newest: vi.fn(),
+            open: vi.fn(),
+            passes: () => false,
+            page: vi.fn(),
+        });
         vi.stubGlobal("document", { activeElement: null, querySelector: () => null });
         const withTranscript = [...all(), ...buildAgentBindings(model)];
         const pressAll = (k: string) => {
@@ -4150,6 +4171,7 @@ describe("transcript keys", () => {
         newest: vi.fn(),
         page: vi.fn(),
         open: vi.fn(() => open),
+        passes: () => open === "pass",
     };
 
     beforeEach(() => {

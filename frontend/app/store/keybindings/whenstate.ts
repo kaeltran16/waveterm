@@ -24,6 +24,7 @@
 // globalStore.get instrumented, and fails if a predicate reads an atom this list doesn't have, or if
 // this list has an atom no predicate reads. Keep that test passing rather than trusting this comment.
 
+import { paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { brainstormAtom } from "@/app/view/agents/brainstormstore";
@@ -34,6 +35,13 @@ import { compareOnAtom } from "@/app/view/agents/comparestore";
 import { fallbackFocusAtom } from "@/app/view/agents/focusfallback";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { judgeModeAtom, judgeRecordsAtom } from "@/app/view/agents/judgestore";
+import {
+    memoryApplyingAtom,
+    memoryBusyAtom,
+    memoryProjectsAtom,
+    memoryRowResultsAtom,
+    memorySelectedAtom,
+} from "@/app/view/agents/memorystore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
@@ -44,7 +52,7 @@ import { HUB_PANE } from "@/app/view/agents/workspacemodel";
 import { keyboardSideAtom, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
 import { boardOwnsEscapeAtom } from "@/app/view/boards/boardstore";
-import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
+import { codePlainAtom, codeTreeFocusedAtom } from "@/app/view/code/codestore";
 import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
 import { chunkMoveAtom, graphPeekOpenAtom, trackerMenuAtom } from "@/app/view/jarvis/jarvisstore";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
@@ -80,6 +88,13 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     transcriptNavAtom, // buildAgentBindings: the transcript:* keys
     transcriptPagerAtom, // buildAgentBindings: transcript:page-* on a view with no cursor
     fallbackFocusAtom, // buildAgentBindings: the answer keys stand down on the row the fallback focused
+    paletteNotesAtom, // pane:edit-note: only a listed note can be edited
+    codePlainAtom, // code:diff and code:blame: a plain directory has no history
+    memoryProjectsAtom, // buildMemoryBindings: a, x and u are live only with their button
+    memorySelectedAtom,
+    memoryApplyingAtom,
+    memoryBusyAtom,
+    memoryRowResultsAtom,
 ];
 
 // also for a when() that reads the DOM (agent:insert's drawn input): its owner bumps once the DOM it reads has committed
@@ -97,8 +112,8 @@ for (const predicateAtom of PREDICATE_ATOMS) {
 // bindings read its workspace, view mode and picker flip the same way, and paneShown and Shift+J read its judge
 // records and judge mode (judgestore). This follows the focus and re-subscribes them, and watches the terminal roster
 // agent:toggle-rail reads; the completeness test counts these atoms and the roster as covered here. The pane keys read
-// the shown pane's workspace the same way: the focused agent's, the zoomed session's (followed like the focus) and
-// Hub's. Returns the unsubscribe.
+// the shown pane's workspace the same way: the focused agent's, the zoomed session's (followed like the focus, with its
+// brainstorm) and Hub's. Returns the unsubscribe.
 export function watchFocusedCanvas(model: AgentsViewModel): () => void {
     let unsub = () => {};
     const follow = () => {
@@ -124,7 +139,9 @@ export function watchFocusedCanvas(model: AgentsViewModel): () => void {
     const followZoom = () => {
         unsubZoom();
         const zoomed = globalStore.get(cockpitZoomAtom);
-        unsubZoom = zoomed ? globalStore.sub(workspaceAtom(zoomed), bumpWhenVersion) : () => {};
+        const zoomedAtoms = zoomed ? [workspaceAtom(zoomed), brainstormAtom(zoomed)] : [];
+        const zoomedUnsubs = zoomedAtoms.map((a: Atom<unknown>) => globalStore.sub(a, bumpWhenVersion));
+        unsubZoom = () => zoomedUnsubs.forEach((u) => u());
     };
     const unsubs = [
         globalStore.sub(model.focusIdAtom, follow),
