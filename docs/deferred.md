@@ -14,6 +14,34 @@ where it would plug in, and how to pick it back up. Append new entries at the to
 > with no trigger moved to "Declined 2026-10-16" below, and history paragraphs were cut to their recovery
 > lines. The full pre-prune text of every entry: `git show db067efe:docs/deferred.md`.
 
+## Memory and CPU initiative: five follow-ups (deferred 2026-12-17)
+
+Left out of `effort:cbaba883-40da-4057-b1bc-27bb7509b3d2` (Arc memory and CPU: leaks and fork-proven
+optimizations, finished and archived 2026-12-17), whose kickoff ruled out new cost hunts and changes that are not a
+memory or CPU cost. Its final report and profiles were in `%LOCALAPPDATA%\arc-work\tmp\cbaba-remeasure-20261217`
+(scratch, not kept). Nothing was built for any of them, so there is nothing to recover.
+
+- **`GetChannelRunChanges` leads wavesrv allocation.** In the 12-17 re-measure of the installed app (95 min,
+  115.5 GB allocated) it was 20.3%: `wstore.GetChannelRunChanges` (`pkg/wstore/wstore_channel.go`) already decodes
+  only runs whose version changed, but live runs bump their version constantly and each is re-decoded whole
+  (`selectRuns` 17.7 GB, `waveobj.FromJson` plus mapstructure). Callers: `channelsstore.ts` and
+  `cockpitsessionstore.ts`. Next were agentsessions warmup (10.8%) and GetAttention (6.8%). **Revive when** wavesrv
+  memory or allocation is a complaint again; profile with pprof on localhost:6060 first.
+- **WebGL contexts run out with 16 or more terminals open.** Each open terminal keeps a context (about 20 MB of
+  GPU memory); the 16th passes Chromium's limit, and 20 open gave 23 context losses. The avatar and other terminals
+  lose theirs; the terminal on screen kept drawing. Not a leak: closing them frees the contexts. Fix if wanted:
+  release WebGL for off-screen terminals in `TermWrap.setTermRenderer` (`frontend/app/view/term/termwrap.ts`).
+  **Revive when** lost terminal or avatar rendering is reported with many terminals open.
+- **Restarting an agent in place closes its tab about 2 s later.** Seen in run ead51dfa with a resumed Claude.
+  `checkCloseOnExit` (`pkg/blockcontroller/shellcontroller.go`) deletes the block after its 2 s wait without
+  checking that the block was started again in that time. **Revive when** it is seen in use.
+- **Keys typed one by one can swap on a busy machine.** "hello again" arrived as "ehllo again" in two runs at about
+  99% CPU; each `ControllerInputCommand` call runs on its own goroutine, so order is not kept (cause read from the
+  code). Direct console writes kept the order 50 of 50. **Revive when** swapped input is seen in use.
+- **A Final can fail when the dev app's wavesrv prints nothing for 2 minutes at boot.** Seen once, in run
+  2a900f35's third Final; the same commit passed on a rerun, and no changed code runs there. **Revive when** it
+  recurs: keep that run's `waveapp.log`.
+
 ## A fresh Claude at its empty prompt reads "working" (deferred 2026-12-16)
 
 UX scan W3-14. A newly launched Claude waiting at its prompt shows "Starting Claude" and a Stop button until the first

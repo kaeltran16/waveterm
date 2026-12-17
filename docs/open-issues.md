@@ -98,6 +98,18 @@ Performance (audit 2026-12-01):
   stalls, `GetAllRunsShared` memory growing with run history, and 0.6-3 s agentedits calls right after an
   agent edits (added 12-02); each revives on its own trigger.
 
+Memory and CPU initiative follow-ups (2026-12-17):
+
+- **`GetChannelRunChanges` leads wavesrv allocation at 20%** (2026-12-17) — each changed run is decoded whole;
+  revive when wavesrv memory is a complaint again.
+- **WebGL contexts run out with 16 or more terminals open** (2026-12-17) — the avatar and off-screen terminals lose
+  theirs; revive when lost rendering is reported.
+- **Restarting an agent in place closes its tab about 2 s later** (2026-12-17) — `checkCloseOnExit` misses the
+  restart; revive when seen in use.
+- **Keys typed one by one can swap on a busy machine** (2026-12-17) — revive when swapped input is seen in use.
+- **A Final can fail when the dev app's wavesrv is silent for 2 minutes at boot** (2026-12-17) — seen once; revive
+  when it recurs.
+
 Orchestrator:
 
 - **Plan-skill bench: `arc:plan` stays the default** (2026-11-16, decided 12-15) — the bench's rule picks
