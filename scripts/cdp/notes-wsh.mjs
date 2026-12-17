@@ -17,7 +17,7 @@ const DRIVER_WAIT_MS = 60_000;
 const POLL_MS = 200;
 
 // the wsh the dev app's build wrote, never PATH's: that one may be the installed Arc's
-function builtWsh() {
+export function builtWsh() {
     const { version } = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
     const os = process.platform === "win32" ? "windows" : process.platform;
     const ext = process.platform === "win32" ? ".exe" : "";

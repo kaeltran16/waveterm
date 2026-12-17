@@ -20,8 +20,10 @@ What it does with a message, in this order:
 | The message holds | It does |
 |---|---|
 | ``Wait until the file `<path>` exists`` | waits for the file, and answers with what it holds |
-| a fenced block with lines that start with `wsh ` | runs each of those lines, and no other |
+| a ` ```bash ` fenced block | runs it as one bash script (Git Bash), for up to Claude's 10-minute maximum; a failure is recorded with `Exit code <n>` |
+| another fenced block with lines that start with `wsh ` | runs each of those lines, and no other |
 | `read its answer with wsh agents read <tab>` (Arc's worker notice) | runs that read |
+| a call whose output names `` `wsh job wait <id>` `` | runs that wait next, in the same turn, for up to 5 minutes (as the Arc mod raises a lone wait) |
 | ``answer with exactly `<text>` `` | answers with that text |
 | none of these | answers `Noted.` |
 
