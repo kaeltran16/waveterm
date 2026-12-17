@@ -217,7 +217,13 @@ func isConhost(name string) bool {
 // isAgentCtl is the arc mod's `wsh agentctl`, the engine's prompt channel into the agent: killing it would
 // silently put the engine back to typing into the terminal.
 func isAgentCtl(p proc) bool {
-	return strings.EqualFold(p.Name, imageWsh) && slices.Contains(strings.Fields(p.Command), argAgentCtl)
+	return IsAgentCtl(p.Name, p.Command)
+}
+
+// IsAgentCtl is isAgentCtl for a process known by its image name and command line. Both agent harnesses Arc runs
+// (claude's arc mod, pi's control extension) hold one for the session's life, so its parent is the agent.
+func IsAgentCtl(name, cmdline string) bool {
+	return strings.EqualFold(name, imageWsh) && slices.Contains(strings.Fields(cmdline), argAgentCtl)
 }
 
 // coreTags names the agent's core processes in one job, which are never killed. In an agent block it is the

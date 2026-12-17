@@ -21,30 +21,45 @@ const jobsSupported = true
 // Attach puts proc in a new job object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so closing the
 // handle (Close) terminates the entire process tree rooted at proc, not just proc itself.
 func Attach(proc *os.Process) (uintptr, error) {
+	return attach(proc.Pid, windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+}
+
+// AttachForAccounting puts pid in a new job with no limits, so closing the handle leaves its processes running. The
+// job's accounting (JobCPU) then covers pid and every process it starts afterwards, exited ones included.
+func AttachForAccounting(pid int) (uintptr, error) {
+	return attach(pid, 0)
+}
+
+func attach(pid int, limitFlags uint32) (uintptr, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0, fmt.Errorf("CreateJobObject: %w", err)
 	}
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
-		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
-			LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-		},
+	if limitFlags != 0 {
+		info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
+			BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{LimitFlags: limitFlags},
+		}
+		if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+			windows.CloseHandle(job)
+			return 0, fmt.Errorf("SetInformationJobObject: %w", err)
+		}
 	}
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
-		windows.CloseHandle(job)
-		return 0, fmt.Errorf("SetInformationJobObject: %w", err)
-	}
-	procHandle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_INFORMATION, false, uint32(proc.Pid))
+	procHandle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_INFORMATION, false, uint32(pid))
 	if err != nil {
 		windows.CloseHandle(job)
-		return 0, fmt.Errorf("OpenProcess(%d): %w", proc.Pid, err)
+		return 0, fmt.Errorf("OpenProcess(%d): %w", pid, err)
 	}
 	defer windows.CloseHandle(procHandle)
 	if err := windows.AssignProcessToJobObject(job, procHandle); err != nil {
 		windows.CloseHandle(job)
-		return 0, fmt.Errorf("AssignProcessToJobObject(%d): %w", proc.Pid, err)
+		return 0, fmt.Errorf("AssignProcessToJobObject(%d): %w", pid, err)
 	}
 	return uintptr(job), nil
+}
+
+// JobCPU is the processor time every process the job has held used, exited ones included.
+func JobCPU(job uintptr) (time.Duration, error) {
+	return jobCPU(windows.Handle(job))
 }
 
 // KillTree terminates every process in the job, i.e. the whole descendant tree.

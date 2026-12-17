@@ -274,7 +274,7 @@ describe("parseTestOutput final-verify", () => {
         "  PASS  L1. the rail draws",
         "",
         "2/3 steps passed, 1 skipped",
-        "final-verify timing: slot wait 0s, prep 41s, app 33s, verify 22s",
+        "final-verify timing: slot wait 0s 0cpu-s 0.0GB, prep 41s 120cpu-s 2.1GB, app 33s 40cpu-s 2.4GB, verify 22s 30cpu-s 2.6GB; agents (polled) 12cpu-s 0.5GB",
     ].join("\n");
 
     it("counts the step lines and names a failure by its scenario, step and detail", () => {

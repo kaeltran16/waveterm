@@ -26,6 +26,33 @@ export function jobShows(job: Job): boolean {
     return !job.end || jobUnread(job);
 }
 
+// jobWaitSlice in cmd/wsh/cmd/wshcmd-job.go: an attached job's first wait starts with the job and lasts this long
+export const JOB_WAIT_SLICE_MS = 270_000;
+
+// a running job its worker waits on, whose first wait shows in the worker's own call
+const attachedRunning = (job: Job) => !job.end && !!job.owned && !!job.attached;
+
+/** Pure: a job has a row now: as jobShows has it, except a worker's attached job, which gets one once its first wait
+ *  is over (the server cannot see that wait end, so it is read from the elapsed time). */
+export function jobHasRow(job: Job, now: number): boolean {
+    if (attachedRunning(job)) {
+        return now - job.startedts >= JOB_WAIT_SLICE_MS;
+    }
+    return jobShows(job);
+}
+
+/** Pure: the next time a job without a row gains one, if any will. */
+export function nextRowAt(jobs: readonly Job[], now: number): number | undefined {
+    let next: number | undefined;
+    for (const job of jobs) {
+        const at = job.startedts + JOB_WAIT_SLICE_MS;
+        if (attachedRunning(job) && at > now && (next == null || at < next)) {
+            next = at;
+        }
+    }
+    return next;
+}
+
 /** Pure: a job:update upserted into the store's map. An older version (an event the list read overtook) is ignored,
  *  and a job that no longer shows leaves. */
 export function mergeJob(map: Readonly<Record<string, Job>>, job: Job): Record<string, Job> {

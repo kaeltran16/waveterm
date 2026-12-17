@@ -197,13 +197,13 @@ function jobCommand(command: string): string {
 }
 
 /** Pure: a tab's jobs outlive its close, so its dialog names the live ones it started (`wsh job start` from that
- *  tab: its tabid, never a parent's). */
+ *  tab: its tabid, never a parent's). Its owned jobs (`wsh job run`) stop with it, so they are left out. */
 export function withLiveJobs(
     copy: CloseSessionCopy,
     tabId: string,
-    jobs: readonly Pick<Job, "tabid" | "command" | "end">[]
+    jobs: readonly Pick<Job, "tabid" | "command" | "end" | "owned">[]
 ): CloseSessionCopy {
-    const live = jobs.filter((j) => j.tabid === tabId && !j.end);
+    const live = jobs.filter((j) => j.tabid === tabId && !j.end && !j.owned);
     if (live.length === 0) {
         return copy;
     }

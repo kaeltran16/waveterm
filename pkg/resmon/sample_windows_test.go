@@ -52,3 +52,15 @@ func TestReadListenPortsSeesOwnListener(t *testing.T) {
 		t.Fatalf("ports for pid %d = %v, want %d among them", os.Getpid(), got, port)
 	}
 }
+
+func TestReadProcEntryMatchesTheSnapshot(t *testing.T) {
+	table, err := readTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := table[os.Getpid()]
+	got, ok := ReadProcEntry(os.Getpid())
+	if !ok || got != (ProcEntry{Pid: want.Pid, Ppid: want.Ppid, Name: want.Name}) {
+		t.Fatalf("ReadProcEntry = %+v, %v; the snapshot has %+v", got, ok, want)
+	}
+}

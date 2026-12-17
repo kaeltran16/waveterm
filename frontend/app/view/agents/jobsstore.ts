@@ -1,9 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The jobs agents started (`wsh job start`) that have a row: seeded once from JobListCommand and kept by the
-// job:update event, whose payload is the whole record, so progress needs no re-read. Subscribed in the always-mounted
-// cockpit shell, so a job ending while another surface shows is never missed.
+// The jobs agents started (`wsh job start`, `wsh job run`) that have a row: seeded once from JobListCommand and kept
+// by the job:update event, whose payload is the whole record, so progress needs no re-read. Subscribed in the
+// always-mounted cockpit shell, so a job ending while another surface shows is never missed.
 
 import { pushToast } from "@/app/cockpit/notificationstore";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -11,11 +11,35 @@ import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
-import { mergeJob } from "./jobsmodel";
+import { jobHasRow, mergeJob, nextRowAt } from "./jobsmodel";
 
 const jobsByIdAtom = atom<Record<string, Job>>({}) as PrimitiveAtom<Record<string, Job>>;
 
-export const jobsAtom: Atom<Job[]> = atom((get) => Object.values(get(jobsByIdAtom)));
+// bumped when a held job gains its row, so jobsAtom re-derives then rather than on every clock tick
+const rowTickAtom = atom(0);
+
+/** The jobs with a row now: the held jobs, less a worker's attached job still in its first wait. */
+export const jobsAtom: Atom<Job[]> = atom((get) => {
+    get(rowTickAtom);
+    const now = Date.now();
+    return Object.values(get(jobsByIdAtom)).filter((j) => jobHasRow(j, now));
+});
+
+let rowTimer: ReturnType<typeof setTimeout> | undefined;
+
+// a timer fired early finds the job still without its row and sets itself again for the rest
+function scheduleNextRow(): void {
+    clearTimeout(rowTimer);
+    const now = Date.now();
+    const at = nextRowAt(Object.values(globalStore.get(jobsByIdAtom)), now);
+    rowTimer =
+        at == null
+            ? undefined
+            : setTimeout(() => {
+                  globalStore.set(rowTickAtom, (n) => n + 1);
+                  scheduleNextRow();
+              }, at - now);
+}
 
 // the tabs whose jobs the user folded in the tree; open by default, as the shell-task fold is
 export const jobsFoldedAtom = atom<ReadonlySet<string>>(new Set<string>()) as PrimitiveAtom<ReadonlySet<string>>;
@@ -30,7 +54,10 @@ export function toggleJobsFolded(tabId: string): void {
     });
 }
 
-const upsert = (job: Job) => globalStore.set(jobsByIdAtom, mergeJob(globalStore.get(jobsByIdAtom), job));
+const upsert = (job: Job) => {
+    globalStore.set(jobsByIdAtom, mergeJob(globalStore.get(jobsByIdAtom), job));
+    scheduleNextRow();
+};
 
 async function seedJobs(): Promise<void> {
     try {

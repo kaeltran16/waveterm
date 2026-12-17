@@ -677,6 +677,20 @@ describe("a conductor's tile", () => {
         expect(tile()).toBe("turn");
     });
 
+    it("never reads Your turn for a run of its that landed unverified, which is yours to acknowledge at once", () => {
+        globalStore.set(devMockEffortsAtom, auto as EffortSummary[]);
+        const { model } = fakeModel([{ ...det("idle"), id: "con" }]);
+        loaded({ c1: [run("r1", { status: "done", conductoreffort: "e1" })] });
+        const ack = item({ kind: "run-unverified", key: "run-unverified:r1", runid: "r1", action: "Acknowledge" });
+        globalStore.set(attentionAtom, [ack]);
+        const start = Date.now();
+        stepCockpit(model, start);
+        stepCockpit(model, start + 5 * 60_000);
+        expect(globalStore.get(cockpitViewAtomFor(model)).sessions[0]?.state).toBe("watching");
+        expect(globalStore.get(runWaitAtom("r1"))).toBeNull();
+        expect(globalStore.get(needsYouAtomFor(model)).map((i) => i.key)).toEqual([ack.key]);
+    });
+
     it("counts the agents it started that are at work, and leaves the board only when dismissed", () => {
         globalStore.set(devMockEffortsAtom, auto as EffortSummary[]);
         const helper = (id: string, over: Partial<AgentVM>) => ({ ...det("working"), id, parentTabId: "con", ...over });

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"slices"
 	"unsafe"
 
@@ -35,6 +36,26 @@ func readTable() (map[int]proc, error) {
 		return nil, fmt.Errorf("Process32Next: %w", err)
 	}
 	return table, nil
+}
+
+const imagePathLen = 1024
+
+func readEntry(pid int) (ProcEntry, bool) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return ProcEntry{}, false
+	}
+	defer windows.CloseHandle(h)
+	var pbi windows.PROCESS_BASIC_INFORMATION
+	if err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&pbi), uint32(unsafe.Sizeof(pbi)), nil); err != nil {
+		return ProcEntry{}, false
+	}
+	buf := make([]uint16, imagePathLen)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
+		return ProcEntry{}, false
+	}
+	return ProcEntry{Pid: pid, Ppid: int(pbi.InheritedFromUniqueProcessId), Name: filepath.Base(windows.UTF16ToString(buf[:n]))}, true
 }
 
 // mirrors PROCESS_MEMORY_COUNTERS
@@ -69,10 +90,12 @@ func readStat(pid int) procStat {
 	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
 		return procStat{}
 	}
-	s := procStat{ok: true, createTs: created.Nanoseconds() / 1e6, cpuTime: filetime100ns(kernel) + filetime100ns(user), mem: -1}
+	s := procStat{ok: true, createTs: created.Nanoseconds() / 1e6, cpuTime: filetime100ns(kernel) + filetime100ns(user), mem: -1, private: -1}
 	pmc := processMemoryCounters{cb: uint32(unsafe.Sizeof(processMemoryCounters{}))}
 	if r, _, _ := procGetProcessMemoryInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&pmc)), uintptr(pmc.cb)); r != 0 {
 		s.mem = int64(pmc.workingSetSize)
+		// PagefileUsage is the process's commit charge, what Task Manager calls its private bytes
+		s.private = int64(pmc.pagefileUsage)
 	}
 	return s
 }

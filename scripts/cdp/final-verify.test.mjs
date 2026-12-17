@@ -14,6 +14,7 @@ import {
     acquireBuildSlot,
     acquireTreeLock,
     buildLockPath,
+    checkLogEntry,
     closeMainWindow,
     finalManifest,
     finalOutcome,
@@ -23,6 +24,7 @@ import {
     pickVitePort,
     prebuiltExe,
     releaseDevApp,
+    runIdOf,
     stubClaudeEnv,
     sweepStaleStores,
     tauriSourceKey,
@@ -81,7 +83,8 @@ const EXITING_FAKE_BOOT_MS = "20000";
 function run(env, args = [], cwd, timeout = STAGE_CHILD_MS) {
     const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), "final-verify-cwd-"));
     return new Promise((resolve) => {
-        const opts = { env: { ...env, ARC_FINAL_POLL_MS: String(TEST_POLL_MS) }, cwd: cwd ?? scratch, timeout };
+        // no meter: its go build would run cold under each test's own LOCALAPPDATA, where go keeps its build cache
+        const opts = { env: { ...env, ARC_FINAL_POLL_MS: String(TEST_POLL_MS), ARC_FINAL_METER: "off" }, cwd: cwd ?? scratch, timeout };
         execFile(process.execPath, [SCRIPT, ...args], opts, (err, stdout) => {
             if (scratch) rmSync(scratch, CHILD_DIR_RM);
             const lines = stdout.trim().split(/\r?\n/);
@@ -337,14 +340,65 @@ describe("stubClaudeEnv", () => {
 
 // the line a transcript or run log is measured from: which part of a stage took its time
 describe("timingLine", () => {
-    it("names each phase in whole seconds", () => {
-        expect(timingLine({ slot: 0, prep: 41_400, app: 32_600, verify: 22_000 })).toBe(
-            "final-verify timing: slot wait 0s, prep 41s, app 33s, verify 22s"
-        );
+    const GB = 2 ** 30;
+    const phase = (name, cpuSec, peakWorkingSet, agentCpuSec = 0, agentPeakWorkingSet = 0) => ({
+        phase: name,
+        cpuSec,
+        peakWorkingSet,
+        agentCpuSec,
+        agentPeakWorkingSet,
+    });
+    const metered = { phases: [phase("slot", 0, 0), phase("prep", 119.6, 2.1 * GB), phase("setup", 3, GB)] };
+    it.each([
+        ["names each phase in whole seconds", { slot: 0, prep: 41_400, app: 32_600, verify: 22_000 }, undefined,
+            "final-verify timing: slot wait 0s, prep 41s, app 33s, verify 22s"],
+        ["leaves out a phase the stage never reached", { slot: 1_000, prep: 5_000 }, undefined,
+            "final-verify timing: slot wait 1s, prep 5s"],
+        // setup is the meter's own phase, kept out of the line; app has no report, so it shows its time alone
+        ["adds the app's cpu and peak memory to each metered phase", { slot: 0, prep: 41_000, app: 3_000 }, metered,
+            "final-verify timing: slot wait 0s 0cpu-s 0.0GB, prep 41s 120cpu-s 2.1GB, app 3s"],
+        ["closes with the agents' polled totals: cpu summed, memory the highest peak", { app: 3_000, verify: 9_000 },
+            { phases: [phase("app", 4, GB, 2, 0.5 * GB), phase("verify", 6, GB, 10.4, 0.3 * GB)] },
+            "final-verify timing: app 3s 4cpu-s 1.0GB, verify 9s 6cpu-s 1.0GB; agents (polled) 12cpu-s 0.5GB"],
+        ["says why the meter is missing", { slot: 0 }, { error: "go build failed: x" },
+            "final-verify timing: slot wait 0s; meter unavailable: go build failed: x"],
+    ])("%s", (_, timing, meter, want) => {
+        expect(timingLine(timing, meter)).toBe(want);
+    });
+});
+
+describe("checkLogEntry", () => {
+    it("carries the meter's phases under the stage's start, tree, run and scenarios", () => {
+        const phases = [{ phase: "slot", ms: 10 }];
+        expect(checkLogEntry({ start: Date.UTC(2026, 11, 17, 3, 4, 5), root: "C:\\t", runId: null, scenarios: ["a"], report: { phases, meterCpuSec: 0.2 } })).toEqual({
+            start: "2026-12-17T03:04:05.000Z",
+            tree: "C:\\t",
+            runId: null,
+            scenarios: ["a"],
+            phases,
+            meterCpuSec: 0.2,
+        });
+    });
+});
+
+describe("runIdOf", () => {
+    const id = "0f34227c-1111-4222-8333-444455556666";
+    let trees;
+    afterEach(() => trees && rmSync(trees, { recursive: true, force: true }));
+    it.each([
+        ["a run's own tree, by its prefix marker", "0f34227c", id],
+        ["a task tree, by the same marker", "0f34227c-t-2", id],
+        ["a tree named by the full run id", `${id}-t-1`, id],
+        ["a tree whose marker is missing", "abcdef12", null],
+        ["a folder that is no run's", "scratch", null],
+    ])("%s", (_, name, want) => {
+        trees = mkdtempSync(join(tmpdir(), "run-trees-"));
+        writeFileSync(join(trees, "0f34227c.run"), id);
+        expect(runIdOf(join(trees, name), trees)).toBe(want);
     });
 
-    it("leaves out a phase the stage never reached", () => {
-        expect(timingLine({ slot: 1_000, prep: 5_000 })).toBe("final-verify timing: slot wait 1s, prep 5s");
+    it("is null for a tree outside the run trees", () => {
+        expect(runIdOf(join(tmpdir(), "0f34227c"), join(tmpdir(), "elsewhere"))).toBeNull();
     });
 });
 

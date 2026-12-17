@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
-import { jobEtaMs, jobPlacement, jobShows, jobSucceeded, mergeJob, parkedOn, transcriptJob } from "./jobsmodel";
+import {
+    jobEtaMs,
+    jobHasRow,
+    jobPlacement,
+    jobShows,
+    jobSucceeded,
+    mergeJob,
+    nextRowAt,
+    parkedOn,
+    transcriptJob,
+} from "./jobsmodel";
 import { parseWshCalls } from "./wshcall";
 
 function job(over: Partial<Job> = {}): Job {
@@ -70,6 +80,58 @@ describe("jobShows", () => {
         ["ended with its line still owed", job({ end: "exited", linestate: "owed" }), false],
     ] as const)("%s", (_name, j, want) => {
         expect(jobShows(j)).toBe(want);
+    });
+});
+
+describe("jobHasRow", () => {
+    const slice = 270_000; // jobWaitSlice in cmd/wsh/cmd/wshcmd-job.go: 4m30s
+    const at = (ms: number) => 1_000 + ms; // startedts is 1_000
+    const attached = { owned: true, attached: true };
+    it.each([
+        ["an attached owned job in its first wait", job(attached), at(slice - 1), false],
+        ["an attached owned job at the end of its first wait", job(attached), at(slice), true],
+        ["an attached owned job past its first wait", job(attached), at(slice + 60_000), true],
+        ["an owned job not attached, at once", job({ owned: true }), at(0), true],
+        ["a plain job, at once", job(), at(0), true],
+        ["a chunk job, at once", job({ effortoid: "e1", chunk: "c" }), at(0), true],
+        [
+            "an owned job ended with its line awaited",
+            job({ ...attached, end: "exited", linestate: "awaited" }),
+            at(slice),
+            false,
+        ],
+        [
+            "an owned job ended with its line delivered",
+            job({ owned: true, end: "exited", linestate: "delivered" }),
+            at(slice),
+            false,
+        ],
+        [
+            "an owned job stopped with its worker",
+            job({ owned: true, end: "stopped", linestate: "delivered" }),
+            at(slice),
+            false,
+        ],
+        ["an owned job ended with its line held", job({ owned: true, end: "exited", linestate: "held" }), at(0), true],
+    ] as const)("%s", (_name, j, now, want) => {
+        expect(jobHasRow(j, now)).toBe(want);
+    });
+});
+
+describe("nextRowAt", () => {
+    const attached = (oid: string, startedts: number) => job({ oid, startedts, owned: true, attached: true });
+    it.each([
+        ["no job waits for a row", [job(), job({ oid: "j2", owned: true })], 5_000, undefined],
+        ["the earliest crossing still ahead", [attached("a", 3_000), attached("b", 2_000)], 5_000, 272_000],
+        ["a crossing already passed is not ahead", [attached("a", 1_000), attached("b", 9_000)], 271_000, 279_000],
+        [
+            "an ended attached job never crosses",
+            [job({ owned: true, attached: true, end: "exited", linestate: "awaited" })],
+            5_000,
+            undefined,
+        ],
+    ] as const)("%s", (_name, jobs, now, want) => {
+        expect(nextRowAt(jobs, now)).toBe(want);
     });
 });
 

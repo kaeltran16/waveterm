@@ -35,11 +35,17 @@
 // Those stages run in different trees: a second stage in a tree one already runs in is refused (acquireTreeLock).
 //
 // The user's packaged Arc shares the dev app's image names, so only the PID this script spawned is ever killed.
+//
+// The check meter (scripts/cdp/checkmeter) measures what the stage costs the machine: CPU-seconds and peak memory of
+// every process it starts, per phase, with agents in their own column. They go on the timing line and, one JSON line
+// per stage, into <final base>/checks.jsonl, which scripts/cdp/checkmeter-summary.mjs reads. ARC_FINAL_METER=off
+// turns it off for the test. A meter that fails is reported on the timing line and changes no result.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { LEGACY, SCRATCH, legacyScratchDir, scratchDir } from "../scratchroot.mjs";
 import { attach } from "./attach.mjs";
@@ -74,6 +80,18 @@ const STORE_ID_LEN = 8;
 // a store's files can stay held for seconds after its dev app is killed; up to 10s before leaving it to the sweep
 const STORE_DROP_RETRIES = 20;
 const STORE_DROP_RETRY_MS = 500;
+
+// what the check meter is built from: its own source and the packages it calls into
+const METER_SOURCES = ["scripts/cdp/checkmeter", "pkg/util/jobobject", "pkg/resmon", "pkg/memgate"];
+const METER_EXE = /^checkmeter-[0-9a-f]+\.exe$/;
+const METER_KEY_LEN = 12;
+// beside the build slots: one JSON line per stage, and a marker per running stage the meters count each other by
+export const CHECKS_LOG = "checks.jsonl";
+const METER_LIVE_DIR = "live";
+// how long the meter gets to answer ready and to report, and to exit after its report
+const METER_ANSWER_MS = 10_000;
+const METER_STOP_MS = 5_000;
+const GB = 2 ** 30;
 
 // slot 0 keeps the names a checkout's older copy of this script uses, so that copy and this one still exclude each
 // other there
@@ -529,30 +547,190 @@ const TIMING_PHASES = [
     ["verify", "verify"],
 ];
 
+function gb(bytes) {
+    return `${(bytes / GB).toFixed(1)}GB`;
+}
+
 // where a stage's time went, in ms per phase; a phase it never reached is left out. Printed so worker checks and
-// Finals can be measured from their transcripts and run logs
-export function timingLine(timing) {
-    const parts = TIMING_PHASES.filter(([key]) => timing[key] != null).map(
-        ([key, label]) => `${label} ${Math.round(timing[key] / 1000)}s`
-    );
-    return `final-verify timing: ${parts.join(", ")}`;
+// Finals can be measured from their transcripts and run logs. With the meter's report, each phase adds the app's
+// CPU-seconds and peak working set, and the agents' (polled) totals close the line; with its error, the reason does
+export function timingLine(timing, meter) {
+    const phases = new Map((meter?.phases ?? []).map((p) => [p.phase, p]));
+    const parts = TIMING_PHASES.filter(([key]) => timing[key] != null).map(([key, label]) => {
+        const p = phases.get(key);
+        const cost = p ? ` ${Math.round(p.cpuSec)}cpu-s ${gb(p.peakWorkingSet)}` : "";
+        return `${label} ${Math.round(timing[key] / 1000)}s${cost}`;
+    });
+    let line = `final-verify timing: ${parts.join(", ")}`;
+    if (meter?.error) return `${line}; meter unavailable: ${meter.error}`;
+    const agentCpu = [...phases.values()].reduce((sum, p) => sum + p.agentCpuSec, 0);
+    const agentPeak = Math.max(0, ...[...phases.values()].map((p) => p.agentPeakWorkingSet));
+    if (agentCpu > 0 || agentPeak > 0) line += `; agents (polled) ${Math.round(agentCpu)}cpu-s ${gb(agentPeak)}`;
+    return line;
+}
+
+// the run a tree belongs to, or null for a tree no run made. A run tree is <run trees>/<8 hex of the run id><suffix>
+// with <8 hex>.run beside it naming the run, or <run id><suffix> when another run held the prefix
+// (pkg/orchestrate/worktreeroot.go shortWorktreeDir)
+export function runIdOf(root, treesDir = scratchDir(SCRATCH.runTrees)) {
+    const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+    if (!same(dirname(resolve(root)), resolve(treesDir))) return null;
+    const name = basename(root);
+    const full = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(name);
+    if (full) return full[0];
+    const prefix = /^[0-9a-f]{8}/i.exec(name)?.[0];
+    if (!prefix) return null;
+    try {
+        const id = readFileSync(join(treesDir, `${prefix}.run`), "utf8").trim();
+        return id.startsWith(prefix) ? id : null;
+    } catch {
+        return null;
+    }
+}
+
+// the stage's line in checks.jsonl
+export function checkLogEntry({ start, root, runId, scenarios, report }) {
+    return { start: new Date(start).toISOString(), tree: root, runId, scenarios, phases: report.phases, meterCpuSec: report.meterCpuSec };
+}
+
+// best-effort, like dropStore: the log must never change the stage's result
+function appendCheckLog(base, entry) {
+    const path = join(base, CHECKS_LOG);
+    try {
+        appendFileSync(path, JSON.stringify(entry) + "\n");
+    } catch (e) {
+        console.log(`could not append to ${path}: ${e.message}`);
+    }
+}
+
+// the meter's source key: what its exe's name carries, so a changed source builds a new one
+function meterSourceKey(repo) {
+    const hash = createHash("sha1");
+    for (const dir of METER_SOURCES) {
+        for (const f of readdirSync(join(repo, dir)).filter((f) => f.endsWith(".go") && !f.endsWith("_test.go")).sort()) {
+            hash.update(`\0${dir}/${f}\0`).update(readFileSync(join(repo, dir, f)));
+        }
+    }
+    return hash.digest("hex").slice(0, METER_KEY_LEN);
+}
+
+// the meter's exe in base, built from this script's own checkout when its source changed. Built under a temp name and
+// renamed, since another stage may be building the same one
+function buildMeter(base) {
+    const repo = fileURLToPath(new URL("../..", import.meta.url));
+    const exe = join(base, `checkmeter-${meterSourceKey(repo)}.exe`);
+    if (existsSync(exe)) return exe;
+    console.log("building the check meter");
+    const tmp = `${exe}.${process.pid}.tmp`;
+    try {
+        execFileSync("go", ["build", "-o", tmp, "./scripts/cdp/checkmeter"], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+        rmSync(tmp, { force: true });
+        throw new Error(`go build failed: ${String(e.stderr ?? e.message).trim().split("\n")[0]}`);
+    }
+    try {
+        renameSync(tmp, exe);
+    } catch (e) {
+        rmSync(tmp, { force: true });
+        if (!existsSync(exe)) throw e;
+    }
+    for (const name of readdirSync(base)) {
+        if (!METER_EXE.test(name) || join(base, name) === exe) continue;
+        try {
+            rmSync(join(base, name), { force: true });
+        } catch {
+            // a meter another stage still runs: a later build drops it
+        }
+    }
+    return exe;
+}
+
+function failedMeter(reason) {
+    return { mark() {}, end: async () => ({ error: reason }) };
+}
+
+function within(promise, ms, fallback) {
+    let timer;
+    const late = new Promise((r) => (timer = setTimeout(r, ms, fallback)));
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+// starts the meter on pid and resolves { mark(phase), end() }: end resolves its report ({ phases, meterCpuSec }) or
+// { error }. Neither throws, and end leaves no handle open, so the meter never holds the stage past its result
+export async function startMeter(exe, pid, liveDir, answerMs = METER_ANSWER_MS) {
+    let child;
+    try {
+        child = spawn(exe, [String(pid), liveDir], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    } catch (e) {
+        return failedMeter(e.message);
+    }
+    let problem = "";
+    child.on("error", (e) => (problem = e.message));
+    child.stderr.on("data", (d) => (problem = String(d).trim().split("\n").pop()));
+    // the meter exits by itself once it reports or its stdin closes
+    child.stdin.on("error", () => {});
+    const closed = new Promise((r) => child.once("close", r));
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const next = () => within(lines.next().then((r) => (r.done ? null : r.value), () => null), answerMs, null);
+    const stop = async () => {
+        child.stdin.end();
+        if ((await within(closed, METER_STOP_MS, "late")) !== "late") return;
+        child.kill();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+    };
+    const first = await next();
+    if (first !== "ready") {
+        await stop();
+        return failedMeter(first?.replace(/^error /, "") || problem || `no answer within ${answerMs / 1000}s`);
+    }
+    return {
+        mark: (phase) => child.stdin.write(`mark ${phase}\n`),
+        end: async () => {
+            child.stdin.write("end\n");
+            const line = await next();
+            await stop();
+            try {
+                const report = JSON.parse(line);
+                if (Array.isArray(report?.phases)) return report;
+            } catch {
+                // reported below with what came instead
+            }
+            return { error: line ? `unreadable report: ${line.slice(0, 200)}` : `no report${problem ? `: ${problem}` : ""}` };
+        },
+    };
+}
+
+// the meter for this stage, or one that reports why there is none
+async function openMeter() {
+    if (process.env.ARC_FINAL_METER === "off") return null;
+    if (process.platform !== "win32") return failedMeter("windows only");
+    try {
+        return await startMeter(buildMeter(FINAL_BASE), process.pid, join(FINAL_BASE, METER_LIVE_DIR));
+    } catch (e) {
+        return failedMeter(e.message);
+    }
 }
 
 // starts the dev app: ARC_FINAL_DEV_CMD when set, else the build steps, then the slot's exe when it was built from this
 // source, else `cargo tauri dev`. Resolves { dev, vite?, stamp?, reason? }: dev is the process whose exit and CDP
 // port the stage watches (the build steps' when they failed), stamp the key to record once cargo's exe answers, and
-// prepMs how long the build steps took
-async function startApp({ start, root, configPath, configText, targetDir, vitePort, port, deadline }) {
+// prepMs how long the build steps took. mark(phase) tells the meter where the app phase starts
+async function startApp({ start, root, configPath, configText, targetDir, vitePort, port, deadline, mark }) {
     const override = process.env.ARC_FINAL_DEV_CMD;
     if (override) {
         console.log(`starting \`${override}\` on :${port}, vite :${vitePort}`);
+        mark("app");
         return { dev: start(override) };
     }
+    mark("prep");
     console.log(`building with \`${PREP_CMD}\``);
     const prepStart = Date.now();
     const prep = start(PREP_CMD);
     const prepCode = await exitWithin(prep, deadline - Date.now());
     const prepMs = Date.now() - prepStart;
+    mark("app");
     if (prepCode === null) return { dev: prep, prepMs, reason: `\`${PREP_CMD}\` did not finish within the boot budget` };
     if (prepCode !== 0) return { dev: prep, prepMs, reason: `\`${PREP_CMD}\` exited with code ${prepCode}` };
 
@@ -585,10 +763,16 @@ async function main() {
     // refused, not waited for: two stages in one tree are a caller's mistake, and the second would only redo the first
     const treeLock = await acquireTreeLock(FINAL_BASE, root);
     if (!treeLock) unverified(`another final-verify is running in ${root}; run one at a time per tree`);
+    // before the slot wait, so every process the stage starts joins the meter's job
+    const meter = await openMeter();
+    const mark = (phase) => meter?.mark(phase);
     const slotStart = Date.now();
+    mark("slot");
     const held = await acquireBuildSlot(FINAL_BASE, lockWaitMs, BUILD_SLOTS, LOCK_BASE);
     if (!held) unverified(`other final stages held every build slot for ${Math.round(lockWaitMs / 1000)}s`);
     const timing = { slot: Date.now() - slotStart };
+    // ports, config and the store sweep, which can take seconds
+    mark("setup");
     const { slot, lock } = held;
     // two stages started together would otherwise pick the same free ports
     const portOffset = slot * SLOT_PORT_STRIDE;
@@ -662,7 +846,7 @@ async function main() {
     let app;
     const bootStart = Date.now();
     try {
-        app = await startApp({ start, root, configPath, configText, targetDir, vitePort, port, deadline });
+        app = await startApp({ start, root, configPath, configText, targetDir, vitePort, port, deadline, mark });
         timing.prep = app.prepMs;
         reason = app.reason;
         const answered = !reason && (await waitForCdp(port, app.dev, deadline - Date.now()));
@@ -676,8 +860,10 @@ async function main() {
             // answering, so cargo finished building the exe from this source
             if (app.stamp) writeExeStamp(targetDir, app.stamp);
             const verifyStart = Date.now();
+            mark("verify");
             code = await runVerify(port, scenarios);
             timing.verify = Date.now() - verifyStart;
+            mark("teardown");
             if (existsSync(SHOTS_DIR)) {
                 cpSync(SHOTS_DIR, join(out, SHOTS_DIR), { recursive: true });
                 writeFinalManifest(SHOTS_DIR, out);
@@ -699,8 +885,10 @@ async function main() {
         await new Promise((r) => treeLock.close(r));
     }
     const outcome = reason ? { code: EXIT_UNVERIFIED, line: reason } : finalOutcome(code, close);
+    const report = await meter?.end();
+    if (report?.phases) appendCheckLog(FINAL_BASE, checkLogEntry({ start: slotStart, root, runId: runIdOf(root), scenarios, report }));
     // before the outcome line: the engine reads the last stdout line as the unverified reason
-    console.log(timingLine(timing));
+    console.log(timingLine(timing, report));
     if (outcome.line) console.log(outcome.line);
     // not process.exit: the loop drains by itself now that the stage let go of everything
     process.exitCode = outcome.code;
