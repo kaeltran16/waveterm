@@ -6,6 +6,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -55,11 +56,17 @@ var (
 )
 
 var jobRunCmd = &cobra.Command{
-	Use:   "run [--timeout <duration>] [--background] -- <command>",
+	Use:   "run [--timeout <duration>] [--background] [-- <command>]",
 	Short: "run a command as this worker's own Arc job and wait for it, printing its output and exiting with its code",
 	Long: `Run a command as this worker's own Arc job: Arc runs it under bash in this directory, with this environment,
-outside this agent's process, and stops it when the worker is stopped or closed. The command after -- is read as by
-wsh job start.
+outside this agent's process, and stops it when the worker is stopped or closed.
+
+The command comes one of two ways. After --, it is read as by wsh job start. With no --, all of stdin is one bash
+script, run exactly as written, which needs no quoting under a quoted heredoc:
+
+  wsh job run <<'ARC_JOB_EOF'
+  make && make test
+  ARC_JOB_EOF
 
 It waits up to 4m30s. A command that ends by then prints its whole output and exits with its exit code: 124 when it
 reached --timeout (a Go duration such as 10m), 137 when it was killed or stopped with its worker. One still running
@@ -132,6 +139,28 @@ func commandAfterDash(args []string, dashAt int, form string) (string, error) {
 	command := bashCommand(args[dashAt:])
 	if strings.TrimSpace(command) == "" {
 		return "", errors.New("no command after --")
+	}
+	return command, nil
+}
+
+// jobRunCommand is the command of a job run: the args after `--`, or with no `--` the script on stdin, verbatim.
+func jobRunCommand(args []string, dashAt int) (string, error) {
+	if dashAt < 0 && len(args) == 0 {
+		script, err := io.ReadAll(WrappedStdin)
+		if err != nil {
+			return "", fmt.Errorf("reading the command from stdin: %w", err)
+		}
+		if strings.TrimSpace(string(script)) == "" {
+			return "", errors.New("no command: put it after --, or give a script on stdin")
+		}
+		return string(script), nil
+	}
+	command, err := commandAfterDash(args, dashAt, "wsh job run [--timeout <duration>] [--background] -- <command>")
+	if err != nil {
+		return "", err
+	}
+	if dashAt > 0 {
+		return "", fmt.Errorf("unexpected %q before --: the command goes after it", args[0])
 	}
 	return command, nil
 }
@@ -233,12 +262,9 @@ func exitWith(code int, err error) error {
 // jobRun starts command as the worker's owned job and waits on it, or runs it here when Arc cannot start it. It
 // returns the exit code, or an error for a usage mistake, which runs nothing.
 func jobRun(args []string, dashAt int, timeoutStr string, background bool) (int, error) {
-	command, err := commandAfterDash(args, dashAt, "wsh job run [--timeout <duration>] [--background] -- <command>")
+	command, err := jobRunCommand(args, dashAt)
 	if err != nil {
 		return 0, err
-	}
-	if dashAt > 0 {
-		return 0, fmt.Errorf("unexpected %q before --: the command goes after it", args[0])
 	}
 	timeout, err := parseJobTimeout(timeoutStr, background)
 	if err != nil {
