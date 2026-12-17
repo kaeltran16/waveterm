@@ -11,7 +11,7 @@ import { displayAgeMs, formatAgeShort, projectOf, type AgentVM } from "./agentsv
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalRowFocusId, finalStageView } from "./finalstage";
 import { bareEffortId } from "./initiativecards";
-import { jobPlacement } from "./jobsmodel";
+import { jobPlacement, jobUnread } from "./jobsmodel";
 import {
     allEndedPlanReviewers,
     BRAINSTORM_JUDGE_ROLE,
@@ -742,19 +742,18 @@ function agentRowLevel(r: AgentTreeRow): number | undefined {
     }
 }
 
-/** Pure: the tree's rows with each shown job's row placed by jobPlacement: right under its agent's row, a level
- *  deeper (beside that agent's background tasks, above its workers), in start order. A job at the top level, or
- *  whose agent has no row here (a fold hides it), leads the tree, so a running job is never out of sight; a chunk
- *  job with no open tab of its own shows only on its chunk. */
-export function withJobRows(
-    rows: AgentTreeRow[],
+export interface PlacedJobs {
+    byAgent: ReadonlyMap<string, Job[]>;
+    top: Job[];
+}
+
+/** Pure: the jobs jobPlacement nests under each agent's tab, and those it puts at the top level, in start order; a
+ *  chunk job with no open tab of its own is in neither. */
+export function placeJobs(
     jobs: readonly Job[],
     open: ReadonlySet<string>,
     conductorTabs: Readonly<Record<string, string>>
-): AgentTreeRow[] {
-    if (jobs.length === 0) {
-        return rows;
-    }
+): PlacedJobs {
     const byAgent = new Map<string, Job[]>();
     const top: Job[] = [];
     for (const job of [...jobs].sort((a, b) => a.startedts - b.startedts)) {
@@ -765,6 +764,23 @@ export function withJobRows(
             top.push(job);
         }
     }
+    return { byAgent, top };
+}
+
+/** Pure: the jobs an agent's jobs fold hides: all but the unread, whose line waits on the user. */
+export function foldableJobs(jobs: readonly Job[]): Job[] {
+    return jobs.filter((j) => !jobUnread(j));
+}
+
+/** Pure: the tree's rows with each placed job's row right under its agent's row, a level deeper (beside that agent's
+ *  background tasks, above its workers), unless that agent's jobs are folded. A job at the top level, or whose agent
+ *  has no row here (a fold hides it), leads the tree, so a running job is never out of sight. */
+export function withJobRows(rows: AgentTreeRow[], placed: PlacedJobs, folded: ReadonlySet<string>): AgentTreeRow[] {
+    const { top } = placed;
+    if (top.length === 0 && placed.byAgent.size === 0) {
+        return rows;
+    }
+    const byAgent = new Map(placed.byAgent);
     const out: AgentTreeRow[] = [];
     for (const r of rows) {
         out.push(r);
@@ -773,7 +789,8 @@ export function withJobRows(
         if (level == null || id == null || !byAgent.has(id)) {
             continue;
         }
-        for (const job of byAgent.get(id)) {
+        const shown = folded.has(id) ? byAgent.get(id).filter(jobUnread) : byAgent.get(id);
+        for (const job of shown) {
             out.push({ kind: "job", job, project: r.project, depth: level + 1, under: id });
         }
         byAgent.delete(id);

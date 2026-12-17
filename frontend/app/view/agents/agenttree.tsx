@@ -51,6 +51,8 @@ import type { AgentsViewModel } from "./agents";
 import { stoppedView } from "./agentstateview";
 import {
     doneFoldLabel,
+    foldableJobs,
+    placeJobs,
     rowFocusKey,
     runRowLine,
     stageRowAge,
@@ -75,13 +77,14 @@ import { isUnseen } from "./canvasmodel";
 import { canvasStateAtom } from "./canvasstore";
 import { nextSnap, type AgentSnap } from "./cockpitevents";
 import { needsYouAtomFor, runWaitAtom } from "./cockpitsessionstore";
+import { plural } from "./cockpitsurfacemodel";
 import { CommitTick, useCommitMark } from "./committick";
 import { conductorFoldLabel, ConductorLine, ConductorWord } from "./conductorrow";
 import { conductorRow } from "./conductorrowmodel";
 import { conductorsAtom } from "./conductorstore";
 import { JobRow } from "./jobrow";
 import { conductorTabsByEffort, parkedOn } from "./jobsmodel";
-import { jobsAtom } from "./jobsstore";
+import { jobsAtom, jobsFoldedAtom, toggleJobsFolded } from "./jobsstore";
 import { loadRecentSessions, recentSessionsAtom } from "./recentsessionsstore";
 import { renamingRowAtom } from "./rowrenameatom";
 import { RuntimeMark } from "./runtimemark";
@@ -692,6 +695,7 @@ function ParentRow({
     lead,
     conductor,
     depth = 0,
+    jobs = [],
 }: {
     model: AgentsViewModel;
     agent: AgentVM;
@@ -699,6 +703,7 @@ function ParentRow({
     // a session driving an autonomous initiative, with what nests under it (AgentTreeRow "conductor")
     conductor?: { effort: EffortSummary; open: boolean; runs: number; agents: number; attn: number; runsLive: boolean };
     depth?: number;
+    jobs?: Job[]; // the jobs nested under this row (placeJobs)
 }) {
     const focusId = useAtomValue(model.focusIdAtom);
     const branch = useAtomValue(agentBranchesAtom)[agent.id];
@@ -820,6 +825,18 @@ function ParentRow({
                 ariaHide={`Hide ${shellTasksNoun(tasks)}`}
             />
         ) : null;
+    const jobsFolded = useAtomValue(jobsFoldedAtom).has(agent.id);
+    const foldable = foldableJobs(jobs).length;
+    const jobsChip =
+        foldable > 0 ? (
+            <FoldChip
+                label={plural(foldable, "job")}
+                open={!jobsFolded}
+                onToggle={() => toggleJobsFolded(agent.id)}
+                ariaShow="Show jobs"
+                ariaHide="Hide jobs"
+            />
+        ) : null;
 
     // The animating motion.div wrapper lives in AgentTree (direct AnimatePresence child, required for
     // popLayout to pop an exiting row out of flow). This is just the row body + subagent reveal.
@@ -890,6 +907,7 @@ function ParentRow({
                                     under it) so its title keeps the room */}
                                 {lead ? subsChip : null}
                                 {lead ? tasksChip : null}
+                                {lead ? jobsChip : null}
                             </>
                         )}
                         {/* a conductor's pane opens from its transcript header */}
@@ -951,12 +969,14 @@ function ParentRow({
                                     turn
                                 />
                             ) : null}
+                            {jobsChip}
                             <ConductorLine model={model} agentId={agent.id} effort={conductor.effort} line={cview.line} />
                         </div>
                     ) : (
                         <div className="mt-[3px] flex min-w-0 items-center gap-[6px]">
                             {subsChip}
                             {tasksChip}
+                            {jobsChip}
                             {brainstormFile != null ? (
                                 <BrainstormTreeLine
                                     model={model}
@@ -1646,10 +1666,12 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
     const treeRows = useAtomValue(model.treeRowsAtom);
     const jobs = useAtomValue(jobsAtom);
     const conductors = useAtomValue(conductorsAtom);
-    const rows = useMemo(
-        () => withJobRows(treeRows, jobs, new Set(agents.map((a) => a.id)), conductorTabsByEffort(conductors)),
-        [treeRows, jobs, agents, conductors]
+    const jobsFolded = useAtomValue(jobsFoldedAtom);
+    const placed = useMemo(
+        () => placeJobs(jobs, new Set(agents.map((a) => a.id)), conductorTabsByEffort(conductors)),
+        [jobs, agents, conductors]
     );
+    const rows = useMemo(() => withJobRows(treeRows, placed, jobsFolded), [treeRows, placed, jobsFolded]);
     // the avatar at bottom-left sits over the tree's foot: the list ends with its reach of room
     const avatarOverTree = useAtomValue(petCornerAtom) === "bottom-left";
     // the project group only earns a row when several projects are live: with one, its name and count
@@ -1726,7 +1748,14 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                         switch (r.kind) {
                             case "parent":
                                 key = r.agent.id;
-                                body = <ParentRow model={model} agent={r.agent} depth={r.depth} />;
+                                body = (
+                                    <ParentRow
+                                        model={model}
+                                        agent={r.agent}
+                                        depth={r.depth}
+                                        jobs={placed.byAgent.get(r.agent.id)}
+                                    />
+                                );
                                 break;
                             case "check":
                                 key = r.agent.id;
@@ -1755,6 +1784,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                             attn: r.attn,
                                             runsLive: r.runsLive,
                                         }}
+                                        jobs={placed.byAgent.get(r.agent.id)}
                                     />
                                 );
                                 break;
@@ -1777,6 +1807,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                         agent={r.agent}
                                         lead={{ run: r.run, open: r.open, live: r.live }}
                                         depth={r.depth}
+                                        jobs={placed.byAgent.get(r.agent.id)}
                                     />
                                 );
                                 break;

@@ -17,6 +17,19 @@ const jobsByIdAtom = atom<Record<string, Job>>({}) as PrimitiveAtom<Record<strin
 
 export const jobsAtom: Atom<Job[]> = atom((get) => Object.values(get(jobsByIdAtom)));
 
+// the tabs whose jobs the user folded in the tree; open by default, as the shell-task fold is
+export const jobsFoldedAtom = atom<ReadonlySet<string>>(new Set<string>()) as PrimitiveAtom<ReadonlySet<string>>;
+
+export function toggleJobsFolded(tabId: string): void {
+    globalStore.set(jobsFoldedAtom, (prev) => {
+        const next = new Set(prev);
+        if (!next.delete(tabId)) {
+            next.add(tabId);
+        }
+        return next;
+    });
+}
+
 const upsert = (job: Job) => globalStore.set(jobsByIdAtom, mergeJob(globalStore.get(jobsByIdAtom), job));
 
 async function seedJobs(): Promise<void> {

@@ -306,6 +306,17 @@ export const jobsScenario = {
             return [met && state === "running" && closed, { met, state, closed }];
         });
 
+        await step("jobs: the agent's jobs chip folds its running job's row away and unfolds it back", async () => {
+            const chip = (label) =>
+                `document.querySelector('[data-agent-tree] [data-tree-agent="${P}"] button[aria-label="${label}"]')`;
+            const folded = await h.ev(`(() => { const b = ${chip("Hide jobs")}; b?.click(); return b != null; })()`);
+            const hidden = folded && (await waitJob(h, ctx.counted, `j == null`));
+            await h.shot(SHOT(2, "jobs-folded"));
+            const unfolded = await h.ev(`(() => { const b = ${chip("Show jobs")}; b?.click(); return b != null; })()`);
+            const back = unfolded && (await waitJob(h, ctx.counted, `j != null && j.under === ${JSON.stringify(P)}`));
+            return [hidden && back, { folded, hidden, unfolded, back }];
+        });
+
         await step("jobs: a kill from the row leaves it with the held unread line, and dismiss removes it", async () => {
             const clicked = await clickIn(h, ctx.counted, "[data-job-kill]");
             const held = await waitJob(h, ctx.counted, `j != null && j.state === "held" && j.unread && j.line.includes("killed from its row")`);

@@ -3,6 +3,7 @@ import type { AgentVM } from "./agentsviewmodel";
 import {
     buildAgentTree,
     doneFoldLabel,
+    placeJobs,
     rowFocusKey,
     runRowLine,
     stageOutcome,
@@ -2017,8 +2018,14 @@ describe("withJobRows", () => {
                   ? `job:${r.job.oid}@${r.depth}`
                   : `${r.agent.id}@${r.depth ?? 0}`
         );
-    const place = (agents: AgentVM[], jobs: Job[], folds?: TreeFolds) =>
-        shape(withJobRows(buildAgentTree(agents, undefined, folds), jobs, new Set(agents.map((a) => a.id)), {}));
+    const place = (agents: AgentVM[], jobs: Job[], folds?: TreeFolds, jobsFolded = new Set<string>()) =>
+        shape(
+            withJobRows(
+                buildAgentTree(agents, undefined, folds),
+                placeJobs(jobs, new Set(agents.map((a) => a.id)), {}),
+                jobsFolded
+            )
+        );
 
     it("puts a job right under the agent that started it, a level deeper and above that agent's workers", () => {
         const agents = [vm("p", "idle", WAVE), worker("w1", "p"), worker("w2", "w1")];
@@ -2036,5 +2043,15 @@ describe("withJobRows", () => {
     it("leaves a chunk job with no open tab of its own to its chunk", () => {
         const chunk = job("j1", { effortoid: "e1", chunk: "c" });
         expect(place([vm("other", "idle", WAVE)], [chunk])).toEqual(["waveterm", "other@0"]);
+    });
+
+    it("hides a folded agent's jobs but the unread, whose line waits on the user", () => {
+        const unread = job("j2", { end: "exited", linestate: "held", startedts: 2_000 });
+        const jobs = [job("j1"), unread];
+        expect(place([vm("p", "idle", WAVE)], jobs, undefined, new Set(["p"]))).toEqual([
+            "waveterm",
+            "p@0",
+            "job:j2@1",
+        ]);
     });
 });
