@@ -456,11 +456,14 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 
 // StartIdleSweep stops, each minute, every running worker idle for its prompt cache's lifetime with no notice owed
 // (unless it is parked on its job) and no worker of its own running: past that a resume costs no more than staying
-// alive. Before that, an agent waiting on its job is compacted (compactWaitingLocked).
+// alive. Before that, an agent waiting on a plain job is compacted (compactWaitingLocked), and one waiting on its
+// background owned job hears its progress (sweepProgress, on its own shorter tick).
 func StartIdleSweep(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(idleSweepEvery)
 		defer ticker.Stop()
+		progress := time.NewTicker(progressSweepEvery)
+		defer progress.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -468,6 +471,8 @@ func StartIdleSweep(ctx context.Context) {
 			case <-ticker.C:
 				sweepIdle(ctx)
 				sweepStopped(ctx)
+			case <-progress.C:
+				sweepProgress(ctx)
 			}
 		}
 	}()
@@ -535,7 +540,8 @@ func idleTooLong(ctx context.Context, tab *waveobj.Tab) bool {
 		return false
 	}
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
-	if err != nil || block == nil || backgroundTasksRunning(tab, block) || hasRunningChild(ctx, tab.OID) {
+	// a worker waiting on its background owned job is kept while its progress lines run, then parked
+	if err != nil || block == nil || backgroundTasksRunning(tab, block) || hasRunningChild(ctx, tab.OID) || lineDueLocked(ctx, tab.OID, block) {
 		return false
 	}
 	// a parked worker's notice stays owed while its process stops
