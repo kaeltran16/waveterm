@@ -8,6 +8,8 @@ package jobs
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 )
 
 func shellCommand(command string) (*exec.Cmd, error) {
@@ -19,7 +21,8 @@ type procTree struct {
 	pid int
 }
 
-func startTree(c *exec.Cmd) (*procTree, error) {
+// no job objects here, so o is not registered
+func startTree(c *exec.Cmd, _ jobobject.Owner) (*procTree, error) {
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
 		return nil, err

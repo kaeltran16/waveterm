@@ -67,6 +67,9 @@ func seedWorkerRun(t *testing.T, channelId, tabORef string, run waveobj.Run) wav
 func TestResMonResolverLabels(t *testing.T) {
 	ctx := context.Background()
 	blockOwner := func(id string) jobobject.Owner { return jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: id} }
+	ownedJob := func(id string) jobobject.Owner {
+		return jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: id, Job: "job-1"}
+	}
 
 	agentBlock, _ := seedResMonTab(t, "waveterm", "claude")
 	shellBlock, _ := seedResMonTab(t, "scratch", "")
@@ -128,6 +131,8 @@ func TestResMonResolverLabels(t *testing.T) {
 		{"worker of a conductor's worker", blockOwner(nestedWorkerBlock), resmon.OwnerInfo{Kind: wshrpc.ResMonOwner_AgentTab, Label: "Cache rework", EffortId: initiative.OID, Role: "Read the old reader", Runtime: "pi", Agent: true}},
 		{"conductor of a gone initiative", blockOwner(lostBlock), resmon.OwnerInfo{Kind: wshrpc.ResMonOwner_AgentTab, Label: "Autonomous initiative", EffortId: goneEffort, Role: "Conductor", Runtime: "claude", Agent: true}},
 		{"unresolvable block", blockOwner(uuid.NewString()), resmon.OwnerInfo{Kind: wshrpc.ResMonOwner_AgentTab, Label: "Closed tab"}},
+		{"owned job of an agent tab", ownedJob(agentBlock), resmon.OwnerInfo{Kind: wshrpc.ResMonOwner_AgentTab, Label: "waveterm", Role: "Job", Runtime: "claude"}},
+		{"owned job of a run worker", ownedJob(workerBlock), resmon.OwnerInfo{Kind: wshrpc.ResMonOwner_RunWorker, Label: "cache-miss notice", RunId: lead.ID, Role: "Job", Runtime: "pi"}},
 	}
 	for _, c := range cases {
 		if got := resolveResMonOwner(ctx, c.owner); got != c.want {

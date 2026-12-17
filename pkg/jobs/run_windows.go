@@ -25,13 +25,15 @@ func shellCommand(command string) (*exec.Cmd, error) {
 	return exec.Command(bash, "-c", command), nil
 }
 
-// procTree is a started job's process and everything it starts, held in a job object of its own. It has no Resource
-// Manager owner: a job is read and killed from its row.
+// procTree is a started job's process and everything it starts, held in a job object of its own. An owned job's is
+// registered under its worker's owner, so the memory gate and the Resource Manager count it as the worker's; a plain
+// job's has no owner and is read and killed from its row.
 type procTree struct {
 	job uintptr
 }
 
-func startTree(c *exec.Cmd) (*procTree, error) {
+// startTree starts c in a new job object, registered for o unless o is the zero owner.
+func startTree(c *exec.Cmd, o jobobject.Owner) (*procTree, error) {
 	if err := c.Start(); err != nil {
 		return nil, err
 	}
@@ -41,6 +43,9 @@ func startTree(c *exec.Cmd) (*procTree, error) {
 		c.Process.Kill()
 		c.Wait()
 		return nil, fmt.Errorf("putting the job in a job object: %w", err)
+	}
+	if o != (jobobject.Owner{}) {
+		jobobject.Register(job, c.Process.Pid, o)
 	}
 	return &procTree{job: job}, nil
 }

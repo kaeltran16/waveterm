@@ -98,9 +98,10 @@ func StartLoop(ctx context.Context) {
 func tick() {
 	use := make(map[jobobject.Owner]uint64)
 	jobCPU := make(map[jobobject.Owner]time.Duration)
+	// an owned job runs its worker's command outside the worker's job: it counts as the worker's
 	for _, u := range liveUsage() {
-		use[u.Owner] += u.Current
-		jobCPU[u.Owner] += u.CPU
+		use[u.Owner.Base()] += u.Current
+		jobCPU[u.Owner.Base()] += u.CPU
 	}
 	t := now()
 	if cands, avail, low := reconcile(use, jobCPU, t); low {
@@ -376,6 +377,18 @@ func resumeOldestLocked(avail uint64, t time.Time) {
 	}
 }
 
+// withJobs is a worker's stats with its owned jobs': their largest peak on top of its own, their CPU over its wall.
+// A stat the worker's own read failed stays 0, since the jobs alone would understate it.
+func withJobs(s jobobject.JobStats, ref *ownerKey) jobobject.JobStats {
+	if s.Peak > 0 {
+		s.Peak += ref.jobPeak
+	}
+	if s.CPU > 0 {
+		s.CPU += ref.jobCPU
+	}
+	return s
+}
+
 // millicores is the average cores the closed job used, 0 when either time is unknown.
 func millicores(s jobobject.JobStats) uint64 {
 	if s.CPU <= 0 || s.Wall <= 0 {
@@ -398,10 +411,23 @@ func endPauseLocked(c *Claim, reason string, avail uint64, t time.Time) {
 }
 
 // onJobClosed records the closed job's peak and average cores under its owner's key, releases a block-owned claim and ends its pause.
-// Close has already released the suspended handles; a plan command's claim is its caller's to release.
+// Close has already released the suspended handles; a plan command's claim is its caller's to release. A worker's
+// owned job only folds its stats into the worker's next record.
 func onJobClosed(o jobobject.Owner, s jobobject.JobStats) {
 	book.mu.Lock()
 	defer book.mu.Unlock()
+	if o.Job != "" {
+		// a job closing after its worker has no record to join
+		if ref := book.ownerKeys[o.Base()]; ref != nil {
+			ref.jobPeak = max(ref.jobPeak, s.Peak)
+			ref.jobCPU += s.CPU
+		}
+		return
+	}
+	if ref := book.ownerKeys[o]; ref != nil {
+		s = withJobs(s, ref)
+		ref.jobPeak, ref.jobCPU = 0, 0
+	}
 	if k, ok := takeKeyLocked(o); ok {
 		// Close runs on a block's exit path or plancmd's cleanup: never hold it on the file write
 		enqueue(func() { record(k, s.Peak, millicores(s)) })
