@@ -213,9 +213,13 @@ export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
     )
 );
 
-// a workflow scan names a run but waits on its own agent, not on the run
+// a workflow scan names a run but waits on its own agent, not on the run. An unverified run is done: acknowledging it
+// is the user's, and it never holds the run, so it never makes the run's conductor or lead wait on you (Hub's
+// HOLDS_NO_RUN)
+const NOT_RUN_WAITS = new Set(["workflow-scan", "run-unverified"]);
+
 function isRunWait(item: AttentionItem): boolean {
-    return !!item.runid && item.kind !== "workflow-scan";
+    return !!item.runid && !NOT_RUN_WAITS.has(item.kind);
 }
 
 export interface WaitEntry {

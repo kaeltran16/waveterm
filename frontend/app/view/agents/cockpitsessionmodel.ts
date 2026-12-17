@@ -717,8 +717,6 @@ export function waitShort(item: AttentionItem, run: Run | undefined): string {
             return sentence(RUN_WORDS[FINAL_FAILED_TEXT.test(item.text) ? "final-failed" : "blocked"].text);
         case "run-land-held":
             return sentence(RUN_WORDS["land-held"].text);
-        case "run-unverified":
-            return "Unverified";
     }
     return item.action;
 }
