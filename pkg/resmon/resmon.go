@@ -57,6 +57,39 @@ type procStat struct {
 	createTs int64  // epoch ms
 	cpuTime  uint64 // kernel + user, 100ns units
 	mem      int64  // working set bytes; -1 if unavailable
+	private  int64  // committed private bytes; -1 if unavailable
+}
+
+// ProcEntry is one process of a table read.
+type ProcEntry struct {
+	Pid, Ppid int
+	Name      string // image name
+}
+
+// ReadProcEntry reads one process's parent and image name from the process itself: for a few known pids it is far
+// cheaper than readTable's whole-machine snapshot (~16 ms at ~330 processes). Not ok when it cannot be opened, and
+// always off Windows.
+func ReadProcEntry(pid int) (ProcEntry, bool) {
+	return readEntry(pid)
+}
+
+// ProcUsage is a process's create time (epoch ms), cumulative CPU time and memory now. Ok is false when it could
+// not be opened; a memory figure it could not read is -1.
+type ProcUsage struct {
+	Ok                  bool
+	CreateTs            int64
+	CPU                 time.Duration
+	WorkingSet, Private int64
+}
+
+func ReadProcUsage(pid int) ProcUsage {
+	s := readStat(pid)
+	return ProcUsage{Ok: s.ok, CreateTs: s.createTs, CPU: time.Duration(s.cpuTime) * 100, WorkingSet: s.mem, Private: s.private}
+}
+
+// ReadCmdline is pid's command line, "" when it cannot be read.
+func ReadCmdline(pid int) string {
+	return readCmdline(pid)
 }
 
 // procId names a process across pid reuse.

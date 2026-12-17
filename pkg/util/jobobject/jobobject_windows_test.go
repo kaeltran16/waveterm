@@ -28,6 +28,7 @@ const (
 	helperLifetime = 60 * time.Second
 	exitTimeout    = 10 * time.Second
 	allocBytes     = 256 << 20
+	briefSpinCPU   = 300 * time.Millisecond
 )
 
 // TestHelperProcess is not a test: it is the child process the other tests start.
@@ -66,6 +67,37 @@ func TestHelperProcess(t *testing.T) {
 		time.Sleep(helperLifetime)
 		runtime.KeepAlive(buf)
 		os.Exit(0)
+	case "spinchild":
+		// waits for the go-ahead so the parent attaches the job first, then runs a spinner to its exit and idles
+		if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		child, err := helperCmd("spinbrief")
+		if err == nil {
+			err = child.Run()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("done")
+		time.Sleep(helperLifetime)
+		os.Exit(0)
+	case "spinbrief":
+		// spins until it has used briefSpinCPU of its own, so the amount does not depend on the machine's load
+		self := windows.CurrentProcess()
+		for {
+			var created, exited, kernel, user windows.Filetime
+			if err := windows.GetProcessTimes(self, &created, &exited, &kernel, &user); err != nil {
+				os.Exit(1)
+			}
+			// the times are durations in 100 ns units, not instants: Filetime.Nanoseconds would shift them by the epoch
+			ticks := (uint64(kernel.HighDateTime)<<32 | uint64(kernel.LowDateTime)) + (uint64(user.HighDateTime)<<32 | uint64(user.LowDateTime))
+			if time.Duration(ticks)*filetimeUnit >= briefSpinCPU {
+				os.Exit(0)
+			}
+		}
 	case "spin":
 		deadline := time.Now().Add(helperLifetime)
 		for time.Now().Before(deadline) {
@@ -586,5 +618,49 @@ func TestKillSuspendedTree(t *testing.T) {
 	}
 	if n, err := Suspend(o); !errors.Is(err, ErrNotMember) || n != 0 {
 		t.Fatalf("Suspend after Close = %d, %v; want 0, ErrNotMember", n, err)
+	}
+}
+
+// the reason AttachForAccounting exists: a process the member starts after the attach, and that exits before anyone
+// reads the job, still has its CPU counted
+func TestAccountingJobCountsAnExitedLaterChild(t *testing.T) {
+	cmd, err := helperCmd("spinchild")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting spinchild: %v", err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	job, err := AttachForAccounting(cmd.Process.Pid)
+	if err != nil {
+		t.Fatalf("AttachForAccounting: %v", err)
+	}
+	t.Cleanup(func() { Close(job) })
+	fmt.Fprintln(stdin, "go")
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || strings.TrimSpace(line) != "done" {
+		t.Fatalf("spinchild said %q, %v; want done", line, err)
+	}
+	cpu, err := JobCPU(job)
+	if err != nil {
+		t.Fatalf("JobCPU: %v", err)
+	}
+	if cpu < briefSpinCPU {
+		t.Fatalf("job cpu = %v, want at least the exited child's %v", cpu, briefSpinCPU)
+	}
+	Close(job)
+	if !isRunning(cmd.Process.Pid) {
+		t.Fatal("closing an accounting job killed its member")
 	}
 }

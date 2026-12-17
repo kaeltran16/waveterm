@@ -12,6 +12,10 @@ func readTable() (map[int]proc, error) {
 	return map[int]proc{}, nil
 }
 
+func readEntry(pid int) (ProcEntry, bool) {
+	return ProcEntry{}, false
+}
+
 func readStat(pid int) procStat {
 	return procStat{}
 }
