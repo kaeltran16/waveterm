@@ -59,7 +59,7 @@ type progressSpan struct {
 	first time.Time
 }
 
-// jobRunning reports whether a plain job the agent in tabId started still runs.
+// jobRunning reports whether a job the agent in tabId started still runs, plain or owned.
 func jobRunning(ctx context.Context, tabId string) bool {
 	return len(jobs.RunningStartedBy(ctx, tabId)) > 0
 }

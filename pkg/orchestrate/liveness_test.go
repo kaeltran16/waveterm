@@ -811,15 +811,16 @@ func stubOwnedJob(t *testing.T, running *bool) {
 }
 
 // a worker waiting on its own background command is idle at its prompt and silent by design until the end line
-// comes; once the job is gone it is judged as any other worker
+// comes; once the job is gone its clocks run from the last tick that saw it, so the end line has time to land
 func TestWorkerWaitingOnItsOwnedJobIsNotStalled(t *testing.T) {
 	cases := []struct {
 		name      string
 		lastWrite time.Duration
 		turnEnded bool
+		clock     time.Duration // the clock that stalls this worker once nothing holds it
 	}{
-		{"turn ended past the grace", 4 * time.Minute, true},
-		{"silent past the stall threshold", StallThreshold + time.Minute, false},
+		{"turn ended past the grace", 4 * time.Minute, true, TurnEndedGrace},
+		{"silent past the stall threshold", StallThreshold + time.Minute, false, StallThreshold},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -833,13 +834,27 @@ func TestWorkerWaitingOnItsOwnedJobIsNotStalled(t *testing.T) {
 			stubOwnedJob(t, &running)
 
 			for i := range 2 {
-				if task := tick(t, ctx, g); task.State != TaskState_Running || len(wakeLines(f)) != 0 {
+				before := time.Now().UnixMilli()
+				task := tick(t, ctx, g)
+				if task.State != TaskState_Running || len(wakeLines(f)) != 0 {
 					t.Fatalf("tick %d: a worker with a running owned job stays running, got %s and wakes %q", i+1, task.State, f.sends)
+				}
+				if task.AskTs < before {
+					t.Fatalf("tick %d: a tick that finds a running owned job restarts the silence clock, got ts %d (before %d)", i+1, task.AskTs, before)
 				}
 			}
 			running = false
+			if task := tick(t, ctx, g); task.State != TaskState_Running || len(wakeLines(f)) != 0 {
+				t.Fatalf("a job that just ended leaves the worker its end line to react to, got %s and wakes %q", task.State, f.sends)
+			}
+			if err := wstore.UpdateDag(ctx, g.OID, func(cur *waveobj.TaskGroup) error {
+				cur.Tasks[0].AskTs -= (tc.clock + time.Second).Milliseconds()
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 			if task := tick(t, ctx, g); task.State != TaskState_Stalled {
-				t.Fatalf("with its owned job gone the worker stalls as any other, got %s", task.State)
+				t.Fatalf("with its owned job gone and the clock run out the worker stalls as any other, got %s", task.State)
 			}
 		})
 	}

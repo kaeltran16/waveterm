@@ -518,7 +518,7 @@ var workerTurnEndedAt = func(ctx context.Context, run *waveobj.Run) int64 {
 }
 
 // turnEndedPast reports a worker whose turn ended at endedAt (workerTurnEndedAt) idle at its prompt for longer than
-// TurnEndedGrace, and as long since it last waited on an ask.
+// TurnEndedGrace, and as long since it last waited on an ask or its owned job.
 func turnEndedPast(t *waveobj.TaskNode, endedAt, now int64) bool {
 	if now-t.AskTs <= TurnEndedGrace.Milliseconds() {
 		return false
