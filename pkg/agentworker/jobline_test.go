@@ -341,6 +341,7 @@ func TestResourceManagerKillMarksTheAgentItEnded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fakeLife(t)
 			tabId, blockId := f.agent(t, "", false)
+			oid, release := ownedJob(t, tabId, false)
 			if tc.killed {
 				forget := NoteUserKill(blockId)
 				if tc.forget {
@@ -353,6 +354,11 @@ func TestResourceManagerKillMarksTheAgentItEnded(t *testing.T) {
 
 			if got := blockMeta(t, blockId).GetBool(MetaUserKilled, false); got != tc.want {
 				t.Errorf("%s = %v, want %v", MetaUserKilled, got, tc.want)
+			}
+			// the kill that ended the agent stops its owned jobs too
+			release()
+			if got := settledJob(t, oid).End == jobs.EndStopped; got != tc.want {
+				t.Errorf("owned job stopped %v, want %v", got, tc.want)
 			}
 		})
 	}

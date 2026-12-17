@@ -59,8 +59,9 @@ func NoteUserKill(blockId string) (forget func()) {
 	}
 }
 
-// markUserKilledLocked marks the block of an agent whose process exited just after a Resource Manager kill.
-func markUserKilledLocked(ctx context.Context, blockId string) {
+// markUserKilledLocked marks the block of an agent whose process exited just after a Resource Manager kill, and stops
+// the owned jobs of its tab: the user ended the agent they ran for.
+func markUserKilledLocked(ctx context.Context, tabId, blockId string) {
 	at, noted := userKills[blockId]
 	if !noted {
 		return
@@ -72,6 +73,7 @@ func markUserKilledLocked(ctx context.Context, blockId string) {
 	if err := setBlockMeta(ctx, blockId, MetaUserKilled, true); err != nil {
 		logErr("marking agent block %s killed by the user: %v", blockId, err)
 	}
+	jobs.StopOwned(ctx, tabId)
 }
 
 // deliverJobLine is jobs.ToAgent: the line goes to the starting agent's tab while it is open, else to its parent's

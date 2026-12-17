@@ -14,6 +14,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -399,5 +400,19 @@ func TestConductorsCloseOwesItsWorkersNoticesToTheInitiative(t *testing.T) {
 				t.Errorf("held %v, owed %v, armed %v after its notice", meta.GetBool(MetaNoticeHeld, false), meta.GetBool(MetaNoticeOwed, false), armed(t, workerBlock))
 			}
 		})
+	}
+}
+
+func TestTabCloseStopsItsOwnedJobs(t *testing.T) {
+	f := fakeLife(t)
+	parentTab, _ := f.agent(t, "", false)
+	tabId, _ := f.agent(t, parentTab, false)
+	oid, release := ownedJob(t, tabId, false)
+
+	f.closeTab(t, tabId)
+	release()
+
+	if got := settledJob(t, oid); got.End != jobs.EndStopped {
+		t.Errorf("owned job ended %q, want stopped with its closed tab", got.End)
 	}
 }

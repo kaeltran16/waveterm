@@ -10,6 +10,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -31,8 +32,9 @@ var ConductorTabClosed func(ctx context.Context, tabId string)
 // onTabClose leaves the workers of a closing tab without their parent: each one idle with its notice owed or held owes
 // it to its initiative or raises its answer as an orphan, and stops; one mid-turn does when its turn settles. A job line
 // waiting on the tab's prompt is routed again, past it. The conductor's close is heard first, so a notice its workers then
-// owe finds the initiative as the close leaves it.
+// owe finds the initiative as the close leaves it. The tab's owned jobs stop with it.
 func onTabClose(ctx context.Context, tabId string) {
+	jobs.StopOwned(ctx, tabId)
 	markClosing(tabId)
 	if ConductorTabClosed != nil {
 		ConductorTabClosed(ctx, tabId)
