@@ -17,6 +17,7 @@ import {
     outputTail,
     redirectTarget,
     shellKillNote,
+    shellTaskRowsShown,
     shellTasksLabel,
     shellTasksNoun,
     type ShellTask,
@@ -879,5 +880,60 @@ describe("outputTail", () => {
         expect(tail.join("\n").length).toBeLessThanOrEqual(64 * 1024);
         expect(tail.length).toBeLessThan(lines.length);
         expect(tail.at(-1)).toBe(lines.at(-1));
+    });
+});
+
+describe("shellTaskRowsShown", () => {
+    const task = (command?: string): ShellTask => ({ id: "b1", kind: "shell", description: "d", command });
+    const job = (over: Partial<Job> = {}): Job => ({
+        otype: "job",
+        oid: "j1",
+        version: 1,
+        meta: {},
+        command: "make",
+        cwd: "",
+        outputpath: "",
+        tabid: "tab-a",
+        startedts: 0,
+        owned: true,
+        ...over,
+    });
+    const shown = (command: string, jobs: Job[]) => shellTaskRowsShown([task(command)], jobs, "tab-a").length === 1;
+
+    it.each([
+        "wsh job run -- make",
+        "wsh job run --background -- npm run dev",
+        "wsh.exe job run -- make",
+        "cd x && wsh job run -- make",
+        '"C:\\Program Files\\Arc\\wsh.exe" job run -- make',
+        "/c/Users/k/.arc/bin/wsh job run -- make",
+        "'/opt/arc bin/wsh' job run -- make",
+    ])("drops %s while its agent has a running owned job", (command) => {
+        expect(shown(command, [job()])).toBe(false);
+    });
+
+    it.each([
+        "wsh job start -- make",
+        "wsh job wait 1234abcd",
+        "wsh jarvis complete",
+        "mywsh job run -- make",
+        "wsh job runner",
+        "npm run dev",
+    ])("keeps %s", (command) => {
+        expect(shown(command, [job()])).toBe(true);
+    });
+
+    it.each([
+        ["no job", []],
+        ["another tab's owned job", [job({ tabid: "tab-b" })]],
+        ["an ended owned job", [job({ end: "exited" })]],
+        ["a job that is not owned", [job({ owned: false })]],
+    ])("keeps a wsh job run task with %s", (_, jobs) => {
+        expect(shown("wsh job run -- make", jobs)).toBe(true);
+    });
+
+    it("keeps the other tasks, and a monitor with no command", () => {
+        const tasks = [task("wsh job run -- make"), task("npm run dev"), { ...task(), kind: "monitor" as const }];
+        expect(shellTaskRowsShown(tasks, [job()], "tab-a")).toStrictEqual(tasks.slice(1));
     });
 });

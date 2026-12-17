@@ -142,6 +142,7 @@ import {
     monitorExpiresAt,
     monitorSubline,
     monitorTimeLeft,
+    shellTaskRowsShown,
     shellTasksLabel,
     shellTasksNoun,
     type ShellTask,
@@ -723,7 +724,10 @@ function ParentRow({
         ? brainstormWaitOf(brainstorm, agent, autonomy)
         : null;
     const tasks = useAtomValue(shellTasksByIdAtom)[agent.id] ?? [];
-    const parked = parkedOn(agent, useAtomValue(jobsAtom));
+    const allJobs = useAtomValue(jobsAtom);
+    const parked = parkedOn(agent, allJobs);
+    // standing by still counts every task: one shown as its job's row is still work the agent waits on
+    const rowTasks = shellTaskRowsShown(tasks, allJobs, agent.id);
     const standing = useStanding(model, agent.id);
     // its turn has not finished while a shell task or subagent of its own runs
     const standingBy = isStandingBy(agent.state, tasks, allSubs);
@@ -753,11 +757,11 @@ function ParentRow({
     const runDone = agentRunDone(agent, standingBy);
     // undefined until the user folds: open while a task runs, as the subagent fold defaults
     const [tasksOverride, setTasksOverride] = useState<boolean>();
-    const tasksOpen = tasks.length > 0 && (tasksOverride ?? true);
+    const tasksOpen = rowTasks.length > 0 && (tasksOverride ?? true);
     // a peek whose row went away (its task ended, or the fold closed) must not come back when the fold
     // reopens, nor hold Esc while nothing shows
     const peek = useAtomValue(shellTaskPeekAtom);
-    const peekShown = peek?.parentId === agent.id && tasksOpen && tasks.some((t) => t.id === peek.taskId);
+    const peekShown = peek?.parentId === agent.id && tasksOpen && rowTasks.some((t) => t.id === peek.taskId);
     useEffect(() => {
         if (peek?.parentId === agent.id && !peekShown) {
             globalStore.set(shellTaskPeekAtom, null);
@@ -816,13 +820,13 @@ function ParentRow({
             />
         ) : null;
     const tasksChip =
-        tasks.length > 0 ? (
+        rowTasks.length > 0 ? (
             <FoldChip
-                label={shellTasksLabel(tasks)}
+                label={shellTasksLabel(rowTasks)}
                 open={tasksOpen}
                 onToggle={() => setTasksOverride(!tasksOpen)}
-                ariaShow={`Show ${shellTasksNoun(tasks)}`}
-                ariaHide={`Hide ${shellTasksNoun(tasks)}`}
+                ariaShow={`Show ${shellTasksNoun(rowTasks)}`}
+                ariaHide={`Hide ${shellTasksNoun(rowTasks)}`}
             />
         ) : null;
     const jobsFolded = useAtomValue(jobsFoldedAtom).has(agent.id);
@@ -1053,7 +1057,7 @@ function ParentRow({
                             model={model}
                             parentId={agent.id}
                             blockId={agent.blockId}
-                            tasks={tasks}
+                            tasks={rowTasks}
                             depth={depth + 1}
                         />
                     </motion.div>

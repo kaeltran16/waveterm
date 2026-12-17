@@ -20,12 +20,26 @@ import { closeTabs, makeTab, offIdleLine, pinDefaultView, restoreDefaultView } f
 // with lines, an empty output, an output path that does not exist, output redirected to a /tmp log) and one failed,
 // which is not listed: a task that ended is gone however it ended. Finishing the four running tasks ends its standing
 // by. A second agent, idle a minute, holds one failed task and nothing running: its tree row has no chip. A third
-// agent starts working with no tasks: steps 7-9 start a task and turn it idle right behind it, as a Stop does.
+// agent starts working with no tasks: steps 7-9 start a task and turn it idle right behind it, as a Stop does. A fourth,
+// named by its real tab since a job sits under the tab that started it, is the last step's: a `wsh job run` task.
 // the fixture agents' project, which the agent details rail draws under Details
 const SHELL_PROJECT = "verify-shell-tasks";
 const SHELL_AGENT = { id: "fx-shell-tasks", name: "shell-tasks agent" };
 const SHELL_FAILED_AGENT = { id: "fx-shell-failed", name: "shell-failed agent" };
 const SHELL_STOP_AGENT = { id: "fx-shell-stop", name: "shell-stop agent" };
+const SHELL_JOB_AGENT_NAME = "shell-job agent";
+// runs far longer than the scenario, so only the teardown ends it
+const SHELL_JOB_COMMAND = "for i in $(seq 1 900); do echo tick $i; sleep 1; done";
+const SHELL_JOB_TASKS = [
+    {
+        id: "bshjobrun",
+        description: "bench the parser as a job",
+        command: `wsh job run --background -- '${SHELL_JOB_COMMAND}'`,
+        output: [],
+    },
+    { id: "bshjobplain", description: "serve the docs", output: ["docs on :4000"] },
+];
+const SHELL_JOB_END_WAIT_MS = 15_000;
 const SHELL_STOP_TASKS = [
     { id: "bshserve", description: "serve the preview", output: ["preview on :4173"] },
     { id: "bshwatch", description: "watch the preview build", output: [] },
@@ -100,9 +114,11 @@ function shellRedirectFile(task, outDir) {
 
 function shellTaskStart(task, outDir, timestamp) {
     const toolUseId = `toolu_${task.id}`;
-    const command = task.redirect
-        ? `./${task.id}.sh > ${shellRedirectFile(task, outDir).shellPath} 2>&1`
-        : `./${task.id}.sh${task.pipe ? ` ${task.pipe}` : ""}`;
+    const command =
+        task.command ??
+        (task.redirect
+            ? `./${task.id}.sh > ${shellRedirectFile(task, outDir).shellPath} 2>&1`
+            : `./${task.id}.sh${task.pipe ? ` ${task.pipe}` : ""}`);
     const use = {
         type: "assistant",
         timestamp,
@@ -176,6 +192,17 @@ function writeShellTranscript(cwd, name, tasks) {
     return transcript;
 }
 
+// kills the job and dismisses its end line, until it is listed no more
+async function endShellJob(h, jobId) {
+    for (const end = Date.now() + SHELL_JOB_END_WAIT_MS; ; ) {
+        const job = ((await h.rpc("joblist", null)) ?? []).find((j) => j.oid === jobId);
+        if (job == null) return;
+        if (Date.now() > end) throw new Error(`job ${jobId} still listed: ${job.end || "running"} ${job.linestate ?? ""}`);
+        await h.rpc(job.end ? "jobdismiss" : "jobkill", { jobid: jobId }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 250));
+    }
+}
+
 export const shellTasksScenario = {
     name: "shell-tasks",
     surface: "cockpit",
@@ -186,12 +213,16 @@ export const shellTasksScenario = {
             ctx.transcript = writeShellTranscript(cwd, "shell-tasks", SHELL_TASKS);
             const failedTranscript = writeShellTranscript(cwd, "shell-failed", [SHELL_ONLY_FAILED]);
             ctx.stopTranscript = writeShellTranscript(cwd, "shell-stop", []);
+            ctx.jobTranscript = writeShellTranscript(cwd, "shell-job", []);
             // the Agent surface mounts the focused agent's terminal, whose controller resync fails on a made-up block
             // and reads failed to start; a real block with no controller resyncs without starting anything
             const blockIds = {};
             for (const a of [SHELL_AGENT, SHELL_FAILED_AGENT, SHELL_STOP_AGENT]) {
                 blockIds[a.id] = (await makeTab(h, ctx, { label: `verify-${a.id}`, blockMeta: { view: "term", controller: null } })).blockId;
             }
+            const jobTab = await makeTab(h, ctx, { label: "verify-fx-shell-job", blockMeta: { view: "term", controller: null } });
+            ctx.jobAgent = { id: jobTab.tabId, name: SHELL_JOB_AGENT_NAME };
+            blockIds[jobTab.tabId] = ctx.jobAgent.blockId = jobTab.blockId;
             const now = Date.now();
             const agent = (a, transcriptPath, idleSince, task) => ({
                 id: a.id,
@@ -215,6 +246,7 @@ export const shellTasksScenario = {
                         agent(SHELL_AGENT, ctx.transcript, now - 8 * 60_000, "start the dev server and stand by"),
                         agent(SHELL_FAILED_AGENT, failedTranscript, now - 60_000, "lint the changed files"),
                         { ...agent(SHELL_STOP_AGENT, ctx.stopTranscript, undefined, "build the preview"), state: "working" },
+                        { ...agent(ctx.jobAgent, ctx.jobTranscript, undefined, "bench the parser"), state: "working" },
                     ],
                     null,
                     2
@@ -503,13 +535,13 @@ export const shellTasksScenario = {
             JSON.stringify(empty)
         );
 
-        // 5. a missing output file reads as no output, not an error
+        // 5. a missing output file reads as gone, not as an error
         await clickRow("bshgone");
-        const gone = await peekState("bshgone", "No output yet.");
+        const gone = await peekState("bshgone", "The output file is gone.");
         await h.shot("cdp-shots/shell-tasks-peek-missing.png");
         rec(
-            "5. the task whose output file does not exist reads No output yet., with no error text",
-            gone?.text.includes("No output yet.") === true && !/error|enoent|no such file|cannot|failed/i.test(gone.text),
+            "5. the task whose output file does not exist reads The output file is gone., with no error text",
+            gone?.text.includes("The output file is gone.") === true && !/error|enoent|no such file|cannot|failed/i.test(gone.text),
             JSON.stringify(gone)
         );
 
@@ -685,12 +717,56 @@ export const shellTasksScenario = {
                 treeStop.pill === "watching",
             JSON.stringify(treeStop)
         );
+
+        // 10. A swapped command: its job's row is all that shows it, beside the agent's other task
+        const [runTask, plainTask] = SHELL_JOB_TASKS;
+        for (const t of SHELL_JOB_TASKS) {
+            writeFileSync(join(ctx.cwd, `${t.id}.output`), t.output.map((l) => l + "\n").join(""));
+        }
+        const jobRecords = SHELL_JOB_TASKS.flatMap((t) => shellTaskStart(t, ctx.cwd, new Date().toISOString()));
+        appendFileSync(ctx.jobTranscript, jobRecords.map((r) => JSON.stringify(r) + "\n").join(""));
+        ctx.jobId = (
+            await h.rpc("jobstart", { blockid: ctx.jobAgent.blockId, cwd: ctx.cwd, command: SHELL_JOB_COMMAND, owned: true })
+        ).jobid;
+        const swapped = await h.ev(`(async () => {
+            ${SHELL_LIB}
+            const id = ${JSON.stringify(ctx.jobAgent.id)};
+            const jobRow = () => tree()?.querySelector('[data-job-row="' + ${JSON.stringify(ctx.jobId)} + '"]') ?? null;
+            // turning idle is what reads the two new records at once
+            window.__cockpitRosterFixture?.patch(id, { state: "idle", idleSince: Date.now() });
+            const shown = await until(() => jobRow() != null && taskRow(${JSON.stringify(plainTask.id)}) != null, 60);
+            await new Promise((r) => setTimeout(r, 600));
+            let prev = jobRow()?.closest("[data-tree-row]")?.previousElementSibling;
+            while (prev && prev.getAttribute("data-tree-row") === "job") prev = prev.previousElementSibling;
+            jobRow()?.scrollIntoView({ block: "center" });
+            return {
+                shown,
+                underAgent: prev?.querySelector("[data-tree-agent]")?.getAttribute("data-tree-agent") === id,
+                plain: taskRow(${JSON.stringify(plainTask.id)}) != null,
+                run: taskRow(${JSON.stringify(runTask.id)}) != null,
+                chip: text(tasksChip(${JSON.stringify(SHELL_JOB_AGENT_NAME)})),
+            };
+        })()`);
+        await h.shot("cdp-shots/shell-tasks-job-run.png");
+        rec(
+            "shell-tasks: a background `wsh job run` shows only as its job's row while its owned job runs",
+            swapped.shown === true &&
+                swapped.underAgent === true &&
+                swapped.plain === true &&
+                swapped.run === false &&
+                swapped.chip.includes("1 shell task"),
+            JSON.stringify(swapped)
+        );
         return steps;
     },
     async teardown(h, ctx) {
         // teardownFixtureRun removes the fixture roster, reloads onto the live roster and deletes the temp dir with
         // the transcripts and output files; a redirect task's log sits outside it
         for (const t of SHELL_TASKS.filter((t) => t.redirect)) rmSync(shellRedirectFile(t, ctx.cwd).path, { force: true });
+        // before the tab closes and the temp dir goes, which the job runs in
+        if (ctx.jobId) {
+            await endShellJob(h, ctx.jobId).catch((e) => console.error(`shell-tasks teardown: ${e?.message ?? e}`));
+        }
         await closeTabs(h, ctx);
         await teardownFixtureRun(h, ctx, "shell-tasks", {
             what: "restore the rail's visibility and the default view",
