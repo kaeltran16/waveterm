@@ -16,13 +16,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -82,7 +82,7 @@ type sessionKind struct {
 	busy       string // the refusal while one is reading
 	role       string
 	labelHead  string
-	reportFile string // the session's report file in the temp dir, a Sprintf pattern for a uuid
+	reportFile string // the session's report file in the scratch temp dir, a Sprintf pattern for its tab and start
 	route      func(ch *waveobj.Channel, agent string) waveobj.RoutePin
 	prompt     func(s brainstormSession, reportPath string) (string, error)
 	// decide judges the run; on Deliver it returns the bytes to write to resultPath
@@ -425,6 +425,7 @@ func failBrainstormSession(ctx context.Context, s brainstormSession, reason stri
 // watchBrainstormSession launches s's session when it has none yet, then judges its run until it is delivered,
 // failed, or its record is no longer its own.
 func watchBrainstormSession(ctx context.Context, s brainstormSession) {
+	defer removeBrainstormReport(s)
 	if s.RunId == "" {
 		if err := launchSessionRun(ctx, &s); err != nil {
 			s.Kind.mu.Lock()
@@ -437,6 +438,19 @@ func watchBrainstormSession(ctx context.Context, s brainstormSession) {
 	}
 	for !tickBrainstormSession(ctx, s, time.Now().UnixMilli()) {
 		time.Sleep(brainstormPollEvery)
+	}
+}
+
+// reportPath is where s's session writes its report. It comes from the record, not a random name, so a watcher
+// re-armed after a restart removes the same file.
+func (s brainstormSession) reportPath() string {
+	return filepath.Join(wavebase.ScratchTempDir(), fmt.Sprintf(s.Kind.reportFile, fmt.Sprintf("%s-%d", s.TabId, s.StartedTs)))
+}
+
+// removeBrainstormReport removes s's report once its session is settled: the run already holds its text.
+func removeBrainstormReport(s brainstormSession) {
+	if err := os.Remove(s.reportPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("%s: removing its report: %v", s.Kind.what, err)
 	}
 }
 
@@ -463,8 +477,7 @@ func launchSessionRun(ctx context.Context, s *brainstormSession) error {
 	if workspaceId == "" {
 		return fmt.Errorf("tab %s is in no workspace", s.TabId)
 	}
-	reportPath := filepath.Join(os.TempDir(), fmt.Sprintf(k.reportFile, uuid.NewString()))
-	prompt, err := k.prompt(*s, reportPath)
+	prompt, err := k.prompt(*s, s.reportPath())
 	if err != nil {
 		return err
 	}
@@ -592,5 +605,7 @@ func resumeBrainstormSession(ctx context.Context, tab *waveobj.Tab, k *sessionKi
 		failBrainstormSession(ctx, s, brainstormDetachedReason)
 	default:
 		armBrainstormSession(s)
+		return
 	}
+	removeBrainstormReport(s)
 }

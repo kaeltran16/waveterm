@@ -119,11 +119,11 @@ exclusion, which the user already has.
 - Temp files agents make themselves (`mktemp` names like `arc-report-*`, `arc-lead-notes`): an agent picks those,
   and Arc sets no `TMPDIR` for agents. Setting one would move every tool's temp in agent shells (Python honours
   `TMPDIR`), a wider change than this goal.
-- Arc's own temp files without an `arc-` prefix (`builder-check-*.md` and `brainstorm-judge-*.json` from
-  `wshserver_brainstorm.go`, `waveterm-attach-*`, `agentedits-*`, `wave-consult-stderr-*`) stay in `%TEMP%`: each is
-  small, so it costs Defender nothing measurable, and moving the attachment sweep would add a second legacy root for
-  no gain. The others are removed by their maker or their own sweep; the builder-check and judge reports are not
-  removed by anything, a small leak left as an open issue. The goal named the `arc-*` scratch; this keeps to it.
+- Arc's own temp files without an `arc-` prefix (`waveterm-attach-*`, `agentedits-*`, `wave-consult-stderr-*`) stay
+  in `%TEMP%`: each is small, so it costs Defender nothing measurable, and moving the attachment sweep would add a
+  second legacy root for no gain. Each is removed by its maker or its own sweep. The builder-check and judge reports
+  (`builder-check-*.md`, `brainstorm-judge-*.json`), which nothing removed, moved to `tmp` in a follow-up, named from
+  the session's record so its watcher removes them once the session settles.
 - `%LOCALAPPDATA%\arc-jv`, `arc-snap-target`, `arc-verify` and `arc-wt-backup-*` have no creator in the repo:
   sessions made them by hand for second dev apps and backups. The docs for a second dev app now put its
   `CARGO_TARGET_DIR` and `ARC_DEV_DATA_DIR` under `arc-work`, so the next one lands under the exclusion.

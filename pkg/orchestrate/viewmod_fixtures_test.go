@@ -13,6 +13,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/workflowscan"
 )
@@ -23,10 +24,13 @@ import (
 const (
 	viewModFixtureDir = "../../claude/arc-view-mod/testdata"
 	updateFixturesEnv = "ARC_UPDATE_VIEWMOD_FIXTURES"
+	// the scratch root the files name: the real one is this machine's cache dir
+	fixtureScratchRoot = "C:/work/arc-work"
 )
 
 func checkViewModFixture(t *testing.T, name, text string) {
 	t.Helper()
+	text = strings.ReplaceAll(text, filepath.ToSlash(wavebase.ScratchRoot()), fixtureScratchRoot)
 	path := filepath.Join(viewModFixtureDir, name+".txt")
 	if os.Getenv(updateFixturesEnv) == "1" {
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
@@ -71,6 +75,7 @@ func fixtureGroup() *waveobj.TaskGroup {
 }
 
 func TestViewModFixtures(t *testing.T) {
+	t.Cleanup(wavebase.UseScratchRootForTest(filepath.Join(t.TempDir(), "arc-work")))
 	quick := jarvis.BuildQuickPrompt("fix the flaky parser test", fixturePrinciples, "claude", false)
 	checkViewModFixture(t, "quick", quick)
 

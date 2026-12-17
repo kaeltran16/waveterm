@@ -17,6 +17,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -285,6 +286,37 @@ func TestBuilderCheckDeliversTheReport(t *testing.T) {
 	if meta.GetString(waveobj.MetaKey_BrainstormCheckState, "") != brainstormAnswered ||
 		meta.GetString(waveobj.MetaKey_BrainstormCheckRun, "") != "run-1" || meta.HasKey(waveobj.MetaKey_BrainstormCheckReason) {
 		t.Fatalf("record = %v, want answered for run-1 with no reason", meta)
+	}
+}
+
+// the session writes its report under the scratch root, at a path its watcher can rebuild, and the watcher removes
+// it once the session settles
+func TestBrainstormWatcherRemovesTheReport(t *testing.T) {
+	ctx := context.Background()
+	armed := stubArmBrainstormSession(t)
+	launched := stubLaunchBrainstormSession(t, "run-1", nil)
+	_, file := seedBrainstorm(t, testSpecRel, true)
+	_, blockId := seedAgentTab(t, ctx, nil)
+	if err := (&WshServer{}).BrainstormCheckCommand(ctx, wshrpc.CommandBrainstormCheckData{BlockId: blockId, File: file}); err != nil {
+		t.Fatalf("BrainstormCheckCommand: %v", err)
+	}
+	c := (*armed)[0]
+	if err := launchSessionRun(ctx, &c); err != nil {
+		t.Fatalf("launchSessionRun: %v", err)
+	}
+	report := c.reportPath()
+	if !strings.Contains((*launched)[0].Prompt, report) || !strings.HasPrefix(report, wavebase.ScratchRoot()) {
+		t.Fatalf("prompt does not name the report %s under the scratch root %s", report, wavebase.ScratchRoot())
+	}
+	if err := os.WriteFile(report, []byte("1. Should a paused consumer page?"), 0o644); err != nil {
+		t.Fatalf("writing the report: %v", err)
+	}
+	stubReadBrainstormRun(t, &waveobj.Run{ID: "run-1", Status: jarvis.RunStatus_Done, Report: "1. Should a paused consumer page?"})
+	stubDeliver(t)
+
+	watchBrainstormSession(ctx, c)
+	if _, err := os.Stat(report); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("report %s after the session settled: %v, want it removed", report, err)
 	}
 }
 

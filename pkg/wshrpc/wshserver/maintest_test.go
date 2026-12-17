@@ -61,6 +61,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	wavebase.ConfigHome_VarCache = configDir
+	wavebase.UseScratchRootForTest(filepath.Join(dir, "arc-work"))
 	// the config is read only when the watcher starts; without it VaultRoot falls back to ~/.waveterm/vault
 	wconfig.GetWatcher().Start()
 	if err := wstore.InitWStore(); err != nil {
