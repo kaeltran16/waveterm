@@ -40,13 +40,18 @@ const EXITS = `echo checking the fixture; sleep 1; echo fixture failure; exit ${
 const SUCCEEDS = "echo checked $((6 * 7)); sleep 1";
 const SUCCEEDS_OUTPUT = "checked 42";
 
-// P is a top-level agent with two workers, W (running) and S (stopped between turns), and T a second top-level agent
+// P is a top-level agent with three workers, W (running), S (stopped between turns) and O (whose own jobs, `wsh job run`,
+// stop with its tab), and T a second top-level agent
 const AGENTS = {
     p: { name: "jobs parent" },
     w: { name: "jobs worker", parent: "p" },
     s: { name: "jobs parked worker", parent: "p", stopped: true },
+    o: { name: "jobs owning worker", parent: "p" },
     t: { name: "jobs solo" },
 };
+const KEYS_OPEN = Object.keys(AGENTS);
+// past a row's first draw after its job starts, so a job with no row has had the time to show one
+const NO_ROW_MS = 4_000;
 
 const LIB = `
     const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
@@ -239,7 +244,7 @@ export const jobsScenario = {
         // a throw past this point still returns ctx, so teardown removes whatever was already made
         try {
             await h.goto("agent");
-            for (const key of ["p", "w", "s", "t"]) {
+            for (const key of KEYS_OPEN) {
                 const parent = AGENTS[key].parent;
                 ctx.tabs[key] = await makeTab(h, ctx, {
                     label: `verify-jobs-${key}`,
@@ -247,7 +252,7 @@ export const jobsScenario = {
                     tabMeta: parent ? { "agent:parenttab": ctx.tabs[parent].tabId } : {},
                 });
             }
-            ctx.open = ["p", "w", "s", "t"];
+            ctx.open = [...KEYS_OPEN];
             await setRoster(h, rosterOf(ctx, ctx.open));
             await focusAgent(h, ctx.tabs.p.tabId);
             const shown = await polishWaitFor(
@@ -327,6 +332,47 @@ export const jobsScenario = {
             const gone = await waitJob(h, ctx.counted, `j == null`);
             await h.shot(SHOT(3, "dismissed"));
             return [clicked && held && j.line.startsWith(`job ${id} killed from its row after`) && j.under === P && gone, { clicked, held, j, gone }];
+        });
+
+        const O = ctx.tabs.o.tabId;
+        await step("jobs: a worker's own background job shows at once under its worker with its newest line, elapsed and, with a total, its bar", async () => {
+            ctx.ownedJob = await startJob(h, ctx, "o", COUNTED, { owned: true, total: COUNTED_TOTAL, count: "step" });
+            const met = await waitJob(h, ctx.ownedJob, `j != null && j.bar && j.lastline.startsWith("step ")`);
+            const j = await readJob(h, ctx.ownedJob);
+            await h.shot(SHOT(14, "owned-row"));
+            const ok = met && j.state === "running" && j.under === O && j.above === O && j.elapsed !== "" && j.kill;
+            return [ok, { met, j }];
+        });
+
+        await step("jobs: a worker's attached job has no row while its first wait runs", async () => {
+            ctx.attachedJob = await startJob(h, ctx, "o", LONG, { owned: true, attach: true });
+            await polishNap(NO_ROW_MS);
+            const listed = ((await h.rpc("joblist", null)) ?? []).find((j) => j.oid === ctx.attachedJob);
+            const j = await readJob(h, ctx.attachedJob);
+            // the background job beside it still shows, so the tree drew in the meantime
+            const other = await readJob(h, ctx.ownedJob);
+            await h.shot(SHOT(15, "attached-no-row"));
+            const ok = listed != null && !listed.end && listed.attached === true && j == null && other?.under === O;
+            return [ok, { listed: listed != null, end: listed?.end, attached: listed?.attached, j, otherUnder: other?.under }];
+        });
+
+        await step("jobs: a worker's own job stops with its tab, and no row is left for it", async () => {
+            await closeAgent(h, ctx, "o");
+            const owned = [ctx.ownedJob, ctx.attachedJob];
+            const stopped = await (async () => {
+                for (const end = Date.now() + WAIT_MS; Date.now() < end; await polishNap(SETTLE_POLL_MS)) {
+                    const recs = await Promise.all(owned.map((oid) => waveService(h, "object", "GetObject", [`job:${oid}`])));
+                    if (recs.every((r) => r?.end === "stopped")) return recs.map((r) => r.linestate);
+                }
+                return null;
+            })();
+            const agentGone = await polishWaitFor(h, `document.querySelector('[data-agent-tree] [data-tree-agent="${O}"]') == null`, WAIT_MS);
+            // a row that moved to the parent, or an unread one, would show by now
+            await polishNap(NO_ROW_MS);
+            const rows = await Promise.all(owned.map((oid) => readJob(h, oid)));
+            await h.shot(SHOT(16, "owned-stopped"));
+            const ok = stopped != null && agentGone && rows.every((r) => r == null);
+            return [ok, { stopped, agentGone, rows }];
         });
 
         await step("jobs: a worker's tab closed with its job running, the row shows under the parent", async () => {

@@ -92,6 +92,17 @@ describe("withLiveJobs", () => {
             'End it? Its job "go vet" keeps running.',
         ],
         ["another tab's jobs are left out", [job("npm test", { tabid: "tab-2" })], "End it?"],
+        // owned jobs stop with the tab
+        [
+            "a tab whose only live jobs are owned",
+            [job("npm test", { owned: true }), job("go vet", { owned: true, attached: true })],
+            "End it?",
+        ],
+        [
+            "owned jobs are left out beside one that keeps running",
+            [job("npm test", { owned: true }), job("go vet")],
+            'End it? Its job "go vet" keeps running.',
+        ],
         // the starter is the tab that ran wsh job start; its parent did not start it
         [
             "a job only parented by the tab is left out",
