@@ -252,8 +252,14 @@ export function sessionState(
     if (inTurn(agent)) {
         return "working";
     }
-    return isStandingBy(agent.state, tasks, subagents) || arcWakes(bound) ? "watching" : "turn";
+    return isStandingBy(agent.state, tasks, subagents) || arcWakes(bound) || brainstormAway(agent)
+        ? "watching"
+        : "turn";
 }
+
+// a brainstorm's judge or builder check at work: Arc delivers its result to the agent as its next line
+const brainstormAway = (agent: AgentVM): boolean =>
+    agent.brainstormJudge?.state === "reading" || agent.builderCheck?.state === "reading";
 
 const onYou = (state: SessionState) => state === "asks" || state === "turn";
 
