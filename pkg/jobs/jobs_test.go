@@ -321,15 +321,30 @@ func TestRunningStartedByAndOwnedBy(t *testing.T) {
 	plain := seed(t, func(j *waveobj.Job) { j.TabId = tab })
 	owned := seed(t, func(j *waveobj.Job) { j.TabId = tab; j.Owned = true; j.Attached = true })
 	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.End = EndExited; j.LineState = LineDelivered })
-	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.Owned = true; j.End = EndExited; j.LineState = LineAwaited })
+	seed(t, func(j *waveobj.Job) {
+		j.TabId = tab
+		j.Owned = true
+		j.End = EndExited
+		j.EndedTs = 5000
+		j.LineState = LineAwaited
+	})
+	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.Owned = true; j.End = EndStopped; j.EndedTs = 3000 })
+	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.End = EndExited; j.EndedTs = 9000 })
 	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.EffortOID = "eff-1"; j.Chunk = "c1" })
 	seed(t, func(j *waveobj.Job) { j.TabId = "tab-other"; j.Owned = true })
+	seed(t, func(j *waveobj.Job) { j.TabId = "tab-other"; j.Owned = true; j.End = EndExited; j.EndedTs = 9000 })
 
 	if got, want := oidSet(RunningStartedBy(ctx, tab)), map[string]bool{plain.OID: true, owned.OID: true}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("running non-chunk jobs of the tab: %v, want %v", got, want)
 	}
 	if got, want := oidSet(OwnedBy(ctx, tab)), map[string]bool{owned.OID: true}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("running owned jobs of the tab: %v, want %v", got, want)
+	}
+	if got := OwnedEndedAt(ctx, tab); got != 5000 {
+		t.Fatalf("latest end of the tab's owned jobs: %d, want 5000", got)
+	}
+	if got := OwnedEndedAt(ctx, uuid.NewString()); got != 0 {
+		t.Fatalf("a tab with no ended owned job: %d, want 0", got)
 	}
 }
 

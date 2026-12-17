@@ -187,6 +187,22 @@ func OwnedBy(ctx context.Context, tabId string) []*waveobj.Job {
 	return slices.DeleteFunc(RunningStartedBy(ctx, tabId), func(j *waveobj.Job) bool { return !j.Owned })
 }
 
+// OwnedEndedAt is when the latest ended owned job of the worker in tabId ended, 0 for none.
+func OwnedEndedAt(ctx context.Context, tabId string) int64 {
+	all, err := All(ctx)
+	if err != nil {
+		log.Printf("jobs: listing the owned jobs tab %s ended: %v", tabId, err)
+		return 0
+	}
+	var at int64
+	for _, j := range all {
+		if j.TabId == tabId && j.Owned && j.End != "" {
+			at = max(at, j.EndedTs)
+		}
+	}
+	return at
+}
+
 // Wait waits up to max on an owned job of the worker in tabId. A job that ended attached comes back with its awaited
 // line taken, so its worker hears its end from this wait and from nothing else; a stopped one comes back as it is;
 // one still running comes back at max with its output's tail. A job that went background is refused with

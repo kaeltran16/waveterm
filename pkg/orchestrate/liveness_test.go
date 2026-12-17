@@ -904,15 +904,39 @@ func TestOwnedJobDoesNotHoldALostWorker(t *testing.T) {
 	})
 }
 
-// reviewerLost and the stage session's lost check read an idle session as one that ended without its verdict
+// reviewerLost and the stage session's lost check read an idle session as one that ended without its verdict; one that
+// waits on its owned job, or whose job ended too recently for its end line to have landed, has not
 func TestSessionIdlePastGraceOnItsOwnedJobIsNotIdle(t *testing.T) {
-	stubTurnEnded(t, time.Now().Add(-TurnEndedGrace-time.Minute).UnixMilli())
-	run := &waveobj.Run{ID: "r"}
-	for _, running := range []bool{false, true} {
-		stubOwnedJob(t, &running)
-		if got := idlePastGrace(context.Background(), run, time.Now().UnixMilli()); got == running {
-			t.Fatalf("owned job running=%v: idlePastGrace = %v", running, got)
-		}
+	past, within := TurnEndedGrace+time.Minute, TurnEndedGrace-time.Minute
+	cases := []struct {
+		name      string
+		turnEnded time.Duration
+		running   bool
+		jobEnded  time.Duration // 0: no ended owned job
+		want      bool
+	}{
+		{"no owned jobs", past, false, 0, true},
+		{"owned job running", past, true, 0, false},
+		{"owned job ended within the grace", past, false, within, false},
+		{"owned job ended past the grace", past, false, past + time.Minute, true},
+		{"turn ended within the grace", within, false, past, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			stubTurnEnded(t, now.Add(-tc.turnEnded).UnixMilli())
+			stubOwnedJob(t, &tc.running)
+			var jobEnded int64
+			if tc.jobEnded > 0 {
+				jobEnded = now.Add(-tc.jobEnded).UnixMilli()
+			}
+			prev := workerOwnedJobEndedAt
+			workerOwnedJobEndedAt = func(context.Context, *waveobj.Run) int64 { return jobEnded }
+			t.Cleanup(func() { workerOwnedJobEndedAt = prev })
+			if got := idlePastGrace(context.Background(), &waveobj.Run{ID: "r"}, now.UnixMilli()); got != tc.want {
+				t.Fatalf("idlePastGrace = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

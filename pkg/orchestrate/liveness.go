@@ -527,9 +527,15 @@ func turnEndedPast(t *waveobj.TaskNode, endedAt, now int64) bool {
 }
 
 // idlePastGrace reports a session idle at its prompt for longer than TurnEndedGrace, not counting one that waits on its
-// owned job: it ended its turn to wait for the job's end line, not without its verdict.
+// owned job: it ended its turn to wait for the job's end line, not without its verdict. Sessions have no TaskNode to
+// hold an AskTs, so once the job ends the clock runs from the later of the turn's end and the job's, giving the end
+// line the grace a task worker's gets.
 func idlePastGrace(ctx context.Context, run *waveobj.Run, now int64) bool {
-	return endedPastGrace(workerTurnEndedAt(ctx, run), now) && !workerOwnedJob(ctx, run)
+	endedAt := workerTurnEndedAt(ctx, run)
+	if endedAt == 0 || workerOwnedJob(ctx, run) {
+		return false
+	}
+	return endedPastGrace(max(endedAt, workerOwnedJobEndedAt(ctx, run)), now)
 }
 
 func endedPastGrace(endedAt, now int64) bool {
@@ -584,6 +590,19 @@ var workerOwnedJob = func(ctx context.Context, run *waveobj.Run) bool {
 	}
 	tabId := RunTabID(run)
 	return tabId != "" && len(jobs.OwnedBy(ctx, tabId)) > 0
+}
+
+// workerOwnedJobEndedAt is when the latest ended owned job of a worker's tab ended, 0 for none. A var so tests can
+// script it.
+var workerOwnedJobEndedAt = func(ctx context.Context, run *waveobj.Run) int64 {
+	if run == nil {
+		return 0
+	}
+	tabId := RunTabID(run)
+	if tabId == "" {
+		return 0
+	}
+	return jobs.OwnedEndedAt(ctx, tabId)
 }
 
 // failRunIfLeadGone ends an autonomous dag run that nothing can move any more: its lead's process is gone, no task
