@@ -108,10 +108,10 @@ func progressDue(t *waveobj.TaskNode, now int64) bool {
 }
 
 // probeTreeProgress fingerprints a running task's tree when its progress check is due, as part of the worker reading
-// taken before the dag lock: git status takes seconds in a busy tree. A worker on an ask is not checked, so its tree is
-// not read.
-func probeTreeProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, asking bool, now int64) *progressProbe {
-	if run == nil || run.ProjectPath == "" || asking || !progressDue(t, now) {
+// taken before the dag lock: git status takes seconds in a busy tree. A worker waiting on an ask or its owned job is not
+// checked, so its tree is not read.
+func probeTreeProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, waiting bool, now int64) *progressProbe {
+	if run == nil || run.ProjectPath == "" || waiting || !progressDue(t, now) {
 		return nil
 	}
 	fp, err := progressFingerprint(ctx, run.ProjectPath)
@@ -120,14 +120,14 @@ func probeTreeProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Ru
 
 // checkProgress flags a running task whose worker is active but not progressing: its worktree unchanged for
 // StagnationThreshold while active. It fires once per episode and re-arms on a tree change. A worker waiting on an
-// ask is the question queue's, and its unchanged-tree clock restarts while it waits. The fingerprint is the task's
-// reading from before the lock, already matched to this attempt; without one for this tree the check waits for the
-// next tick. detail is the task-suspect row's.
+// ask is the question queue's, and one waiting on its owned job edits nothing until the job ends: the unchanged-tree
+// clock of either restarts while it waits. The fingerprint is the task's reading from before the lock, already matched
+// to this attempt; without one for this tree the check waits for the next tick. detail is the task-suspect row's.
 func checkProgress(t *waveobj.TaskNode, run *waveobj.Run, r workerReading, now int64) (reason string, detail map[string]any, flagged bool) {
 	if run == nil || run.ProjectPath == "" || !progressDue(t, now) {
 		return "", nil, false
 	}
-	if r.asking {
+	if r.asking || r.ownedJob {
 		// the wait is not stagnation: without this, a worker answered after a long ask is flagged at once
 		t.ProgressTs = now
 		return "", nil, false

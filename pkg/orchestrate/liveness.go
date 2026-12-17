@@ -16,6 +16,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -370,6 +371,7 @@ type workerReading struct {
 	turnEndedAt    int64
 	stuckStarting  bool
 	asking         bool
+	ownedJob       bool
 	failure        agentsessions.Failure
 	told           []agentsessions.HumanPrompt
 	progress       *progressProbe
@@ -420,6 +422,7 @@ func readWorker(ctx context.Context, channelId string, t *waveobj.TaskNode, run 
 	r.turnEndedAt = workerTurnEndedAt(ctx, run)
 	r.stuckStarting = workerStuckStarting(ctx, run)
 	r.asking = workerAsking(ctx, run)
+	r.ownedJob = workerOwnedJob(ctx, run)
 	// a stalled worker's refusal keeps it from reviving; a running one's is read only once it has stopped retrying
 	if t.State == TaskState_Stalled || refusalSettled(r.activity, now) {
 		r.failure = sessionFailure(run)
@@ -428,7 +431,7 @@ func readWorker(ctx context.Context, channelId string, t *waveobj.TaskNode, run 
 		r.told = toldSince(run, t.ToldTs)
 	}
 	if t.State == TaskState_Running {
-		r.progress = probeTreeProgress(ctx, t, run, r.asking, now)
+		r.progress = probeTreeProgress(ctx, t, run, r.asking || r.ownedJob, now)
 	}
 	return r
 }
@@ -523,9 +526,10 @@ func turnEndedPast(t *waveobj.TaskNode, endedAt, now int64) bool {
 	return endedPastGrace(endedAt, now)
 }
 
-// idlePastGrace reports a session idle at its prompt for longer than TurnEndedGrace.
+// idlePastGrace reports a session idle at its prompt for longer than TurnEndedGrace, not counting one that waits on its
+// owned job: it ended its turn to wait for the job's end line, not without its verdict.
 func idlePastGrace(ctx context.Context, run *waveobj.Run, now int64) bool {
-	return endedPastGrace(workerTurnEndedAt(ctx, run), now)
+	return endedPastGrace(workerTurnEndedAt(ctx, run), now) && !workerOwnedJob(ctx, run)
 }
 
 func endedPastGrace(endedAt, now int64) bool {
@@ -536,15 +540,16 @@ func endedPastGrace(endedAt, now int64) bool {
 // `dag tell` lands there as typed input) or its process tree sampled busy. Only the stall's state is undone; every
 // stall clock already runs from the newest activity, so a revived worker that goes quiet stalls and wakes the lead
 // again. A worker that cannot be running, one whose route still refuses it, and one still idle at its prompt stay
-// stalled; the last also keeps the turn-ended check from stalling a revived task again in the same tick.
+// stalled; the last also keeps the turn-ended check from stalling a revived task again in the same tick. A worker with
+// a running owned job is working through it, idle at its prompt or not.
 func revived(t *waveobj.TaskNode, r workerReading, wrote bool, verdict cpuVerdict, now int64) bool {
-	if t.State != TaskState_Stalled || (!wrote && verdict != cpuBusy) {
+	if t.State != TaskState_Stalled || (!wrote && verdict != cpuBusy && !r.ownedJob) {
 		return false
 	}
 	if r.controllerGone || r.stuckStarting || r.failure.Refused() {
 		return false
 	}
-	return !turnEndedPast(t, r.turnEndedAt, now)
+	return r.ownedJob || !turnEndedPast(t, r.turnEndedAt, now)
 }
 
 // workerStuckStarting reports whether a child's worker block has a controller whose shell never came up.
@@ -569,6 +574,16 @@ func workerAsking(ctx context.Context, run *waveobj.Run) bool {
 	}
 	_, asking := agentask.GlobalRegistry.Get(waveobj.MakeORef(waveobj.OType_Block, blockId).String())
 	return asking
+}
+
+// workerOwnedJob reports a worker whose tab has a running owned job, attached or in the background. A var so tests
+// can script it.
+var workerOwnedJob = func(ctx context.Context, run *waveobj.Run) bool {
+	if run == nil {
+		return false
+	}
+	tabId := RunTabID(run)
+	return tabId != "" && len(jobs.OwnedBy(ctx, tabId)) > 0
 }
 
 // failRunIfLeadGone ends an autonomous dag run that nothing can move any more: its lead's process is gone, no task

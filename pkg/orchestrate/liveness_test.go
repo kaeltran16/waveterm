@@ -802,6 +802,105 @@ func TestStalledTaskWhoseControllerIsGoneStaysStalled(t *testing.T) {
 	}
 }
 
+// stubOwnedJob scripts whether the worker's tab has a running owned job, read through *running on every call.
+func stubOwnedJob(t *testing.T, running *bool) {
+	t.Helper()
+	prev := workerOwnedJob
+	workerOwnedJob = func(context.Context, *waveobj.Run) bool { return *running }
+	t.Cleanup(func() { workerOwnedJob = prev })
+}
+
+// a worker waiting on its own background command is idle at its prompt and silent by design until the end line
+// comes; once the job is gone it is judged as any other worker
+func TestWorkerWaitingOnItsOwnedJobIsNotStalled(t *testing.T) {
+	cases := []struct {
+		name      string
+		lastWrite time.Duration
+		turnEnded bool
+	}{
+		{"turn ended past the grace", 4 * time.Minute, true},
+		{"silent past the stall threshold", StallThreshold + time.Minute, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, g, f := seedChildWrittenAt(t, "owned-job-"+strings.ReplaceAll(tc.name, " ", "-"), time.Now().Add(-tc.lastWrite))
+			noCPUThrottle(t)
+			if tc.turnEnded {
+				stubTurnEnded(t, time.Now().Add(-tc.lastWrite).UnixMilli())
+			}
+			stubChildCPU(t, func(int) (int64, bool) { return 5_000, true })
+			running := true
+			stubOwnedJob(t, &running)
+
+			for i := range 2 {
+				if task := tick(t, ctx, g); task.State != TaskState_Running || len(wakeLines(f)) != 0 {
+					t.Fatalf("tick %d: a worker with a running owned job stays running, got %s and wakes %q", i+1, task.State, f.sends)
+				}
+			}
+			running = false
+			if task := tick(t, ctx, g); task.State != TaskState_Stalled {
+				t.Fatalf("with its owned job gone the worker stalls as any other, got %s", task.State)
+			}
+		})
+	}
+}
+
+// a worker the lead's stall left idle at its prompt, waiting on its owned job, is not lost: it is working through the job
+func TestStalledTaskWithARunningOwnedJobRunsAgain(t *testing.T) {
+	ctx, g, f := stallQuietChild(t, "owned-job-revived")
+	stubTurnEnded(t, time.Now().Add(-4*time.Minute).UnixMilli())
+	running := true
+	stubOwnedJob(t, &running)
+	if task := tick(t, ctx, g); task.State != TaskState_Running {
+		t.Fatalf("a stalled worker with a running owned job runs again, got %s", task.State)
+	}
+	if got := wakeLines(f); len(got) != 1 {
+		t.Fatalf("a revival wakes nobody, got wakes %q", got)
+	}
+}
+
+// a gone controller and a refused route are not waits on a job: nothing will read the job's end line
+func TestOwnedJobDoesNotHoldALostWorker(t *testing.T) {
+	t.Run("controller gone", func(t *testing.T) {
+		ctx, g, _ := seedChildWrittenAt(t, "owned-job-gone", time.Now().Add(-time.Minute))
+		running := true
+		stubOwnedJob(t, &running)
+		t.Cleanup(SetWorkerGoneForTest(func(context.Context, *waveobj.Run) bool { return true }))
+		for i := range 2 {
+			if task := tick(t, ctx, g); task.State != TaskState_Stalled {
+				t.Fatalf("tick %d: a worker whose controller is gone stalls, got %s", i+1, task.State)
+			}
+		}
+	})
+	t.Run("route refused", func(t *testing.T) {
+		lastWrite := time.Now().Add(-RefusedQuiet - time.Second)
+		ctx, g, _ := seedChildWrittenAt(t, "owned-job-refused", lastWrite)
+		if err := runroute.ClearRefused(); err != nil {
+			t.Fatal(err)
+		}
+		writeFailedTurn(t, firstChildRun(t, ctx, g), deadRouteError, lastWrite)
+		running := true
+		stubOwnedJob(t, &running)
+		for i := range 2 {
+			if task := tick(t, ctx, g); task.State != TaskState_Stalled {
+				t.Fatalf("tick %d: a refused worker stalls, got %s", i+1, task.State)
+			}
+		}
+	})
+}
+
+// reviewerLost and the stage session's lost check read an idle session as one that ended without its verdict
+func TestSessionIdlePastGraceOnItsOwnedJobIsNotIdle(t *testing.T) {
+	stubTurnEnded(t, time.Now().Add(-TurnEndedGrace-time.Minute).UnixMilli())
+	run := &waveobj.Run{ID: "r"}
+	for _, running := range []bool{false, true} {
+		stubOwnedJob(t, &running)
+		if got := idlePastGrace(context.Background(), run, time.Now().UnixMilli()); got == running {
+			t.Fatalf("owned job running=%v: idlePastGrace = %v", running, got)
+		}
+	}
+}
+
 // a killed pi leaves its terminal's shell at its prompt, where typed text would run as a command
 func TestBlockRunsProgram(t *testing.T) {
 	shell, program := "sh", "sleep 30\n"

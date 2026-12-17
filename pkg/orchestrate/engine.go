@@ -905,10 +905,11 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		// fresh for all of StallThreshold while nobody hears of it (run 28caa81f's t-4). Its CPU still decides,
 		// because a turn can end on a background test run.
 		// silence is the transcript's and the CPU's together: a busy sample restarts it as a write would. Only a
-		// fresh idle sample, or none at all, lets a quiet task stall; a skipped or first reading defers a tick
+		// fresh idle sample, or none at all, lets a quiet task stall; a skipped or first reading defers a tick.
+		// a worker waiting on its owned job is quiet and idle at its prompt by design until the job's end line comes
 		quiet := t.LastActivity > 0 && now-max(t.LastActivity, t.BusyTs, t.AskTs) > StallThreshold.Milliseconds()
 		turnEnded := turnEndedPast(t, r.turnEndedAt, now)
-		if t.State == TaskState_Running && (quiet || turnEnded) &&
+		if t.State == TaskState_Running && (quiet || turnEnded) && !r.ownedJob &&
 			(verdict == cpuIdle || verdict == cpuNone) {
 			t.State = TaskState_Stalled
 		}

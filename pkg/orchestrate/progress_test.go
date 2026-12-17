@@ -7,6 +7,9 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
 
 // initRepoWithIgnore is a repo with a.txt and a .gitignore holding out/, both committed.
@@ -74,5 +77,23 @@ func TestSuspectReasonNamesWhatFired(t *testing.T) {
 	}
 	if got, want := suspectReason(22*60_000, ""), "worktree unchanged 22m while active"; got != want {
 		t.Fatalf("with no current tool, got %q, want %q", got, want)
+	}
+}
+
+// a worker waiting on its owned job edits nothing until the job ends: the wait is not stagnation, and its tree clock
+// restarts so the worker resumes with a whole threshold
+func TestProgressCheckWaitsOutAnOwnedJob(t *testing.T) {
+	prev := progressCheckEvery
+	progressCheckEvery = 0
+	t.Cleanup(func() { progressCheckEvery = prev })
+	now := time.Now().UnixMilli()
+	task := &waveobj.TaskNode{ID: "t-0", LastActivity: now, ProgressHash: "fp-1", ProgressTs: now - (StagnationThreshold + time.Minute).Milliseconds()}
+	run := &waveobj.Run{ID: "r", ProjectPath: "wt"}
+	r := workerReading{ownedJob: true, progress: &progressProbe{projectPath: "wt", fp: "fp-1"}}
+	if _, _, flagged := checkProgress(task, run, r, now); flagged || task.SuspectTs != 0 {
+		t.Fatalf("a worker waiting on its owned job is not suspect, got reason %q", task.SuspectReason)
+	}
+	if task.ProgressTs != now {
+		t.Fatalf("the wait restarts the unchanged-tree clock, got ts %d want %d", task.ProgressTs, now)
 	}
 }
