@@ -133,6 +133,19 @@ Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\arc-work"
 
 **Windows Search:** open Settings > Privacy & security > Searching Windows (`start ms-settings:cortana-windowssearch`). Under **Exclude folders from enhanced search**, click **Add an excluded folder**. `AppData` is hidden, so paste `%LOCALAPPDATA%\arc-work` into the picker's address bar and press Enter. This matters only in **Enhanced** mode; **Classic** mode indexes only libraries and the desktop, never AppData.
 
+**Go tests.** The backend's tests create thousands of small files and git repos in temp folders, and Defender scanning them holds it at ~25% CPU through a test run. `scripts/verify.mjs` (and so every run's Verify) points `TMP`/`TEMP` into the scratch root, which the exclusion above covers. A plain `go test` still writes to `%TEMP%`: `t.TempDir()` folders start with `Test`, and the wshserver tests' shared folder with `wshserver-test-`. Exclude those, and Go's build cache:
+
+```powershell
+Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\Temp\Test*","$env:LOCALAPPDATA\Temp\wshserver-test-*","$env:LOCALAPPDATA\go-build"
+```
+
+If Defender still spikes, record 60 seconds of it while it does and read what it scanned (admin PowerShell):
+
+```powershell
+New-MpPerformanceRecording -RecordTo "$env:USERPROFILE\mpperf.etl" -Seconds 60
+Get-MpPerformanceReport -Path "$env:USERPROFILE\mpperf.etl" -TopProcesses 10 -TopPaths 15 -TopExtensions 10 -TopFiles 15
+```
+
 **Legacy folders.** Before the root existed, Arc used `arc-wt`, `arc-final`, `arc-snap` and `arc-node-modules` directly under `%LOCALAPPDATA%`. Remove their exclusions once each folder is empty or gone (removing a path that was never excluded is a no-op):
 
 ```powershell
