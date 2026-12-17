@@ -80,9 +80,11 @@ get a line, and the same server-side line serves Claude and pi.
 **How long an attached job may run.** It keeps the timeout its command asked for and is stopped when it reaches it, as
 Claude would stop the command today, and the worker hears that it timed out. A background job has no limit beyond its
 task's life, as today. Progress lines to a worker waiting on one stop after about 50 minutes, once they would cost as
-much as the miss they prevent; the worker is then parked, as workers waiting on a job are today, and the job's end line
-brings it back. Why: a line reads the context once, about 0.1x against 1.25x for a miss, parking frees the worker's
-memory on a very long job, and a hung command is still ended by its timeout or its task.
+much as the miss they prevent; the worker is then left to today's rules. A worker another agent started is parked, as
+workers waiting on a job are today. A run worker, reviewer or final-stage session has no idle stop, so it stays alive
+and waits at its prompt. Either way, the job's end line brings the worker back. Why: a line reads the context once,
+about 0.1x against 1.25x for a miss, parking an agent-started worker frees its memory on a very long job, and a hung
+command is still ended by its timeout or its task.
 
 **When the worker goes away.** A swapped job belongs to its worker: it stops when the worker is stopped by the user or
 closed, or its task is cancelled. Parking a worker that waits on its job is not a stop: the job runs on and its end line
