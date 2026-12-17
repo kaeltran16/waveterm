@@ -7,8 +7,11 @@ import {
     querySessionsArgs,
     runCommandArgs,
     shouldAutoCompact,
+    withJobForm,
     withOrchestrationRules,
 } from "./waveterm-tools-core";
+
+const jobSession = { WAVETERM_BLOCKID: "b1", WAVETERM_JWT: "jwt", CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" };
 
 describe("waveterm-tools-core", () => {
     it.each([
@@ -35,6 +38,26 @@ describe("waveterm-tools-core", () => {
 
     it("leaves a request alone when there are no rules", () => {
         expect(withOrchestrationRules([{ role: "user", content: "hi", timestamp: 1 }], " \n", 5)).toBeUndefined();
+    });
+
+    it("appends the job form to the system prompt of a 5-minute-cache Arc session", () => {
+        const first = withJobForm("base prompt", jobSession);
+        expect(first?.startsWith("base prompt\n\n")).toBe(true);
+        expect(withJobForm("base prompt", jobSession)).toBe(first);
+        // the command lines a bash shell has to accept, each on a line of its own
+        const lines = first!.split("\n");
+        expect(lines).toContain("wsh job run --timeout <duration> <<'ARC_JOB_EOF'");
+        expect(lines).toContain("ARC_JOB_EOF");
+        expect(first).toContain("wsh job wait <id>");
+    });
+
+    it.each([
+        ["outside an Arc block", { WAVETERM_BLOCKID: undefined }],
+        ["without a token", { WAVETERM_JWT: undefined }],
+        ["with no cache TTL", { CLAUDE_CODE_PROMPT_CACHE_TTL: undefined }],
+        ["on the 1h cache", { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }],
+    ])("leaves the system prompt alone %s", (_name, env) => {
+        expect(withJobForm("base prompt", { ...jobSession, ...env })).toBeUndefined();
     });
 
     it("builds wsh run argv with an optional cwd", () => {
