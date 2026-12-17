@@ -227,7 +227,10 @@ function testSource(dir) {
 // half ends: the sharded packages run on for a minute or more after it on a few cores, which other work can use.
 // Resolves to whether every package passed.
 async function goTest(args, afterPlain = () => {}) {
-    const env = goTestEnv(process.env, process.platform, process.arch);
+    // tests' temp dirs (t.TempDir, go's build dirs) go under the scratch root, whose antivirus exclusion then covers
+    // the git repos they create; in the OS temp dir every git call there is scanned. windows reads TMP and TEMP.
+    const tmp = scratchTempDir();
+    const env = { ...goTestEnv(process.env, process.platform, process.arch), TMP: tmp, TEMP: tmp };
     const { sharded, plain } = partitionPackages(goPackages(args), (dir) => countTopLevelTests(testSource(dir)));
     const flaky = [];
     const [plainOk, shardedOk] = await Promise.all([
