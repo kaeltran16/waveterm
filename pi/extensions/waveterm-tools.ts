@@ -11,6 +11,7 @@ import {
     querySessionsArgs,
     runCommandArgs,
     shouldAutoCompact,
+    withJobForm,
     withOrchestrationRules,
 } from "./waveterm-tools-core";
 
@@ -116,6 +117,13 @@ export function registerWavetermTools(pi: any, wshPath: string): void {
             }
             return { content: [{ type: "text", text: "Notification sent." }], details: {} };
         },
+    });
+
+    // --- long commands as jobs ----------------------------------------------
+
+    pi.on("before_agent_start", (event: any) => {
+        const systemPrompt = withJobForm(event.systemPrompt, process.env);
+        return systemPrompt ? { systemPrompt } : undefined;
     });
 
     // --- B3: notification bridge (event → wsh notify) ----------------------

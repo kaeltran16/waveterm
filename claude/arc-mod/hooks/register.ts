@@ -11,6 +11,7 @@ import type { McpToggle, Session } from "./control-core";
 import { ALL_CATEGORIES, applyEdit, goalpostNote, goalpostRole, inspectChange, inspectCommand } from "./goalpost-core";
 import type { GoalpostFinding } from "./goalpost-core";
 import { denial } from "./guard-core";
+import { isJobSession, swapForJob } from "./jobs-core";
 import { judgeArgs, judgeText } from "./judge-core";
 import {
     actionEnded,
@@ -55,6 +56,9 @@ const WSH = "__WSH_PATH__";
 
 // set at session.start; a reload runs register and session.start again, so it never goes stale
 let active = false;
+
+// whether long and background Bash commands run as Arc jobs; set at session.start beside `active`
+let isJobSwapping = false;
 
 // the last turn's cache miss, shown above the prompt until the next turn starts; null when none is
 const cacheMiss = atom({ plugin: "arc", key: "cacheMiss" } as const, null);
@@ -589,6 +593,7 @@ function typeaheadAgents($: EngineInterface, token: string, start: number): Prom
 export const register: Register = (on) => {
     on("session.start", async ($, e, next) => {
         active = Boolean((await $.env.get("WAVETERM_BLOCKID")) && (await $.env.get("WAVETERM_JWT")));
+        isJobSwapping = isJobSession(active, await $.env.get("CLAUDE_CODE_PROMPT_CACHE_TTL"));
         isKnownNonWorker = false;
         mentionCache = null;
         // a reload or a /clear starts empty
@@ -757,7 +762,10 @@ export const register: Register = (on) => {
         if (why !== null) {
             return { deny: why };
         }
-        return withGoalposts($, await goalposts($, () => inspectCommand(e.command, ALL_CATEGORIES)), e, next);
+        // a subagent's background command wakes it through claude's own task, which a job's end line cannot reach
+        const patch = isJobSwapping && !e.agentId ? swapForJob(e, WSH) : null;
+        const call = patch === null ? e : { ...e, ...patch };
+        return withGoalposts($, await goalposts($, () => inspectCommand(e.command, ALL_CATEGORIES)), call, next);
     });
 
     on("tool.call", { tool: "PowerShell" }, async ($, e, next) => {

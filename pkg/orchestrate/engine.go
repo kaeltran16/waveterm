@@ -883,8 +883,10 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 			}
 		}
 		// a worker waiting on an ask is quiet by design and is the question queue's: the wait counts toward no
-		// stall clock below, or a run with no lead retries a worker that was only waiting for its answer
-		if t.State == TaskState_Running && r.asking {
+		// stall clock below, or a run with no lead retries a worker that was only waiting for its answer. One waiting
+		// on its owned job is idle at its prompt by design too, and its clocks run from the last tick that saw the
+		// job: a tick can land between the job's end and the worker reacting to its end line
+		if t.State == TaskState_Running && (r.asking || r.ownedJob) {
 			t.AskTs = now
 		}
 		// no readable activity source: the spawn-time seed would age into a stall on its own and hand
@@ -906,11 +908,9 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		// because a turn can end on a background test run.
 		// silence is the transcript's and the CPU's together: a busy sample restarts it as a write would. Only a
 		// fresh idle sample, or none at all, lets a quiet task stall; a skipped or first reading defers a tick.
-		// a worker waiting on its owned job is quiet and idle at its prompt by design until the job's end line comes
 		quiet := t.LastActivity > 0 && now-max(t.LastActivity, t.BusyTs, t.AskTs) > StallThreshold.Milliseconds()
 		turnEnded := turnEndedPast(t, r.turnEndedAt, now)
-		if t.State == TaskState_Running && (quiet || turnEnded) && !r.ownedJob &&
-			(verdict == cpuIdle || verdict == cpuNone) {
+		if t.State == TaskState_Running && (quiet || turnEnded) && (verdict == cpuIdle || verdict == cpuNone) {
 			t.State = TaskState_Stalled
 		}
 		// a refused turn ends the worker's work as surely as an exit, so it skips the wait. Only an idle worker is

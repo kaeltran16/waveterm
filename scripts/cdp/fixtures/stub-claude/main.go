@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/util/shellutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,6 +29,10 @@ const (
 	modelName   = "stub-claude"
 	// the bound on a wsh command, which a worker's start can hold for a while; claude's Bash tool allows 2 minutes too
 	commandTimeout = 2 * time.Minute
+	// claude's Bash maximum, which a long command asks for
+	scriptTimeout = 10 * time.Minute
+	// what the Arc mod raises a lone `wsh job wait` to, past the wait's own slice
+	jobWaitTimeout = 5 * time.Minute
 	hookTimeout    = 10 * time.Second
 	waitPoll       = 250 * time.Millisecond
 	// a scenario that never writes the file a worker waits for must not leave the worker running
@@ -48,10 +53,12 @@ var valueFlags = map[string]bool{
 var (
 	waitFileRe = regexp.MustCompile("Wait until the file `([^`]+)` exists")
 	answerRe   = regexp.MustCompile("(?m)answer with exactly `([^`]+)`")
-	fenceRe    = regexp.MustCompile("(?s)```[a-z]*\n(.*?)```")
+	fenceRe    = regexp.MustCompile("(?s)```([a-z]*)\n(.*?)```")
 	// the one command an Arc line itself tells its reader to run: a worker's notice
 	readAnswerRe = regexp.MustCompile(`read its answer with (wsh agents read \S+)`)
-	slugRe       = regexp.MustCompile(`[^A-Za-z0-9]`)
+	// what wsh job run and wsh job wait name when the job outlives one slice of the wait
+	jobWaitRe = regexp.MustCompile("`(wsh job wait \\S+)`")
+	slugRe    = regexp.MustCompile(`[^A-Za-z0-9]`)
 )
 
 func main() {
@@ -157,8 +164,13 @@ func (s *session) turn(text string) {
 	if m := waitFileRe.FindStringSubmatch(text); m != nil {
 		answer = s.tool("cat '"+m[1]+"'", func() (string, error) { return waitForFile(m[1]) })
 	}
-	for _, command := range commandsIn(text) {
-		s.tool(command, func() (string, error) { return s.runWsh(command) })
+	for _, c := range callsIn(text) {
+		out := s.tool(c.command, c.run)
+		// a worker continues a job's wait in the same turn, as the call's output says to
+		for m := jobWaitRe.FindStringSubmatch(out); m != nil; m = jobWaitRe.FindStringSubmatch(out) {
+			wait := m[1]
+			out = s.tool(wait, func() (string, error) { return runWsh(wait, jobWaitTimeout) })
+		}
 	}
 	if m := answerRe.FindStringSubmatch(text); m != nil {
 		answer = m[1]
@@ -168,19 +180,30 @@ func (s *session) turn(text string) {
 	fmt.Printf("%s\r\n", strings.ReplaceAll(answer, "\n", "\r\n"))
 }
 
-// commandsIn lists the wsh commands a message tells its reader to run: the lines of its fenced blocks that start with
-// wsh, and the read a worker's notice names. Nothing else is run.
-func commandsIn(text string) []string {
-	var out []string
+// call is one Bash call a message tells its reader to make.
+type call struct {
+	command string
+	run     func() (string, error)
+}
+
+// callsIn lists the Bash calls a message tells its reader to make: each ```bash block as one script, the lines of its
+// other fenced blocks that start with wsh, and the read a worker's notice names. Nothing else is run.
+func callsIn(text string) []call {
+	var out []call
 	for _, block := range fenceRe.FindAllStringSubmatch(text, -1) {
-		for line := range strings.SplitSeq(block[1], "\n") {
+		if block[1] == "bash" {
+			script := strings.TrimSuffix(block[2], "\n")
+			out = append(out, call{script, func() (string, error) { return runScript(script) }})
+			continue
+		}
+		for line := range strings.SplitSeq(block[2], "\n") {
 			if line = strings.TrimSpace(line); strings.HasPrefix(line, "wsh ") {
-				out = append(out, line)
+				out = append(out, call{line, func() (string, error) { return runWsh(line, commandTimeout) }})
 			}
 		}
 	}
 	for _, m := range readAnswerRe.FindAllStringSubmatch(text, -1) {
-		out = append(out, m[1])
+		out = append(out, call{m[1], func() (string, error) { return runWsh(m[1], commandTimeout) }})
 	}
 	return out
 }
@@ -197,7 +220,12 @@ func (s *session) tool(command string, do func() (string, error)) string {
 	out, err := do()
 	out = strings.TrimSpace(out)
 	event := "PostToolUse"
-	if err != nil {
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		// as claude records a command that failed
+		event, out = "PostToolUseFailure", strings.TrimSpace(fmt.Sprintf("Exit code %d\n%s", exit.ExitCode(), out))
+	case err != nil:
 		event, out = "PostToolUseFailure", strings.TrimSpace(out+"\n"+err.Error())
 	}
 	fmt.Printf("%s\r\n", strings.ReplaceAll(out, "\n", "\r\n"))
@@ -208,12 +236,21 @@ func (s *session) tool(command string, do func() (string, error)) string {
 	return out
 }
 
-func (s *session) runWsh(command string) (string, error) {
+func runWsh(command string, timeout time.Duration) (string, error) {
 	words, err := splitWords(command)
 	if err != nil {
 		return "", err
 	}
-	return runCommand(words, nil, commandTimeout)
+	return runCommand(words, nil, timeout)
+}
+
+// runScript runs a bash block as one script, in Git Bash as claude's Bash tool does on Windows.
+func runScript(script string) (string, error) {
+	bash := shellutil.FindGitBash(nil, false)
+	if bash == "" {
+		return "", errors.New("no Git Bash found")
+	}
+	return runCommand([]string{bash, "-c", script}, nil, scriptTimeout)
 }
 
 func waitForFile(path string) (string, error) {

@@ -120,6 +120,16 @@ func captureJobOutput(t *testing.T) (stdout, stderr *bytes.Buffer) {
 	return stdout, stderr
 }
 
+// setJobStdin gives wsh job run s as its stdin for one test, and returns the reader to see what was left unread.
+func setJobStdin(t *testing.T, s string) *strings.Reader {
+	t.Helper()
+	saved := WrappedStdin
+	t.Cleanup(func() { WrappedStdin = saved })
+	r := strings.NewReader(s)
+	WrappedStdin = r
+	return r
+}
+
 func endedWait(end string, code int) fakeWait {
 	return fakeWait{rtn: &wshrpc.CommandJobWaitRtnData{Job: &waveobj.Job{OID: "job-1", End: end, ExitCode: code, TimeoutMs: 600000}}}
 }
@@ -236,16 +246,53 @@ func TestJobRunStart(t *testing.T) {
 	})
 }
 
+func TestJobRunScriptOnStdin(t *testing.T) {
+	const script = "cd /tmp && echo \"$HOME\" 'a b'\nfor i in 1 2; do\n\techo \\$i\ndone\n"
+	cases := []struct {
+		name       string
+		args       []string
+		dashAt     int
+		background bool
+		want       string
+		wantUnread bool
+	}{
+		{name: "waits on the script as written", dashAt: -1, want: script},
+		{name: "starts it in the background as written", dashAt: -1, background: true, want: script},
+		{name: "a command after -- leaves stdin unread", args: []string{"make test"}, dashAt: 0, want: "make test", wantUnread: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeJobRPC{waits: []fakeWait{runningWait}}
+			f.install(t)
+			captureJobOutput(t)
+			stdin := setJobStdin(t, script)
+			t.Setenv("WAVETERM_BLOCKID", "blk")
+			if _, err := jobRun(tc.args, tc.dashAt, "", tc.background); err != nil {
+				t.Fatal(err)
+			}
+			if f.started == nil || f.started.Command != tc.want || f.started.Attach == tc.background {
+				t.Fatalf("started %+v, want command %q", f.started, tc.want)
+			}
+			if unread := stdin.Len() == len(script); unread != tc.wantUnread {
+				t.Fatalf("stdin unread %v, want %v", unread, tc.wantUnread)
+			}
+		})
+	}
+}
+
 func TestJobRunUsage(t *testing.T) {
 	cases := []struct {
 		name       string
 		args       []string
 		dashAt     int
+		stdin      string
 		timeout    string
 		background bool
 		wantErr    string
 	}{
-		{name: "no --", args: []string{"echo", "ran"}, dashAt: -1, wantErr: "--"},
+		{name: "no --", args: []string{"echo", "ran"}, dashAt: -1, stdin: "echo ran", wantErr: "--"},
+		{name: "no -- and nothing on stdin", dashAt: -1, wantErr: "stdin"},
+		{name: "no -- and only blank lines on stdin", dashAt: -1, stdin: " \n\t\r\n", wantErr: "stdin"},
 		{name: "nothing after --", args: []string{}, dashAt: 0, wantErr: "command"},
 		{name: "an argument before --", args: []string{"x", "echo ran"}, dashAt: 1, wantErr: `"x"`},
 		{name: "a bad duration", args: []string{"echo ran"}, dashAt: 0, timeout: "10", wantErr: "--timeout"},
@@ -255,6 +302,7 @@ func TestJobRunUsage(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, stderr := captureJobOutput(t)
+			setJobStdin(t, tc.stdin)
 			// no block, so a fallback would run the command
 			t.Setenv("WAVETERM_BLOCKID", "")
 			_, err := jobRun(tc.args, tc.dashAt, tc.timeout, tc.background)
@@ -276,9 +324,11 @@ func TestJobRunFallback(t *testing.T) {
 		realRPC    bool // the real connect, which reads WAVETERM_JWT
 		startErr   error
 		background bool
+		onStdin    bool // the script is on stdin, with no --
 		wantWhy    string
 	}{
 		{name: "no block", wantWhy: "WAVETERM_BLOCKID"},
+		{name: "a script on stdin", blockId: "blk", startErr: errors.New("refused"), onStdin: true, wantWhy: "refused"},
 		{name: "no jwt", blockId: "blk", realRPC: true, wantWhy: "WAVETERM_JWT"},
 		{name: "the start errors", blockId: "blk", startErr: errors.New("EC-TIME: timeout"), wantWhy: "EC-TIME"},
 		{name: "a background start errors", blockId: "blk", startErr: errors.New("refused"), background: true, wantWhy: "refused"},
@@ -293,7 +343,13 @@ func TestJobRunFallback(t *testing.T) {
 			t.Setenv(wshutil.WaveJwtTokenVarName, tc.jwt)
 			dir := t.TempDir()
 			t.Chdir(dir)
-			code, err := jobRun([]string{"echo ran > here.txt; echo out; echo err >&2; exit 3"}, 0, "", tc.background)
+			const script = "echo ran > here.txt; echo out; echo err >&2; exit 3"
+			args, dashAt := []string{script}, 0
+			if tc.onStdin {
+				args, dashAt = nil, -1
+				setJobStdin(t, script+"\n")
+			}
+			code, err := jobRun(args, dashAt, "", tc.background)
 			if err != nil {
 				t.Fatal(err)
 			}
