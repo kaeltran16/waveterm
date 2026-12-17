@@ -21,9 +21,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/panichandler"
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 const (
@@ -107,7 +109,7 @@ func Start(ctx context.Context, job *waveobj.Job, base []string, env map[string]
 	}
 	c.Env = jobEnv(base, env)
 	c.Stdout, c.Stderr = out, out
-	tree, err := startTree(c)
+	tree, err := startTree(c, treeOwner(ctx, job))
 	if err != nil {
 		out.Close()
 		return fmt.Errorf("starting the job: %w", err)
@@ -136,6 +138,21 @@ func Start(ctx context.Context, job *waveobj.Job, base []string, env map[string]
 		watch(job, c, out, r)
 	}()
 	return nil
+}
+
+// treeOwner is the owner an owned job's tree registers under: its worker's block plus the job, so the memory gate
+// counts it as the worker's. The zero owner, which stays unregistered, for a plain job or one whose worker block is
+// not found: that only leaves the job outside its worker's claim, so it never fails the start.
+func treeOwner(ctx context.Context, job *waveobj.Job) jobobject.Owner {
+	if !job.Owned {
+		return jobobject.Owner{}
+	}
+	tab, err := wstore.DBGet[*waveobj.Tab](ctx, job.TabId)
+	if err != nil || tab == nil || len(tab.BlockIds) == 0 {
+		log.Printf("jobs: job %s runs outside its worker's claim: no block found for tab %s (err %v)", job.OID, job.TabId, err)
+		return jobobject.Owner{}
+	}
+	return jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: tab.BlockIds[0], Job: job.OID}
 }
 
 // Kill ends a running job's whole process tree; its watcher records it killed from its row.

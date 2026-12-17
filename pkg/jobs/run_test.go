@@ -8,13 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 const testJobWait = 20 * time.Second
@@ -288,5 +292,35 @@ func TestStopOwnedStopsOnlyTheTabsOwnedJobs(t *testing.T) {
 		if got := waitEnded(t, j.OID); got.End != EndExited {
 			t.Fatalf("End %q, want exited", got.End)
 		}
+	}
+}
+
+// an owned job's tree counts as its worker's at the gate: registered under the worker's block, by the job's oid
+func TestOwnedJobRegistersUnderItsWorkersBlock(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("job objects are windows-only")
+	}
+	ctx := context.Background()
+	routedToAgent(t)
+	workerBlock := uuid.NewString()
+	tab := &waveobj.Tab{OID: uuid.NewString(), BlockIds: []string{workerBlock, uuid.NewString()}}
+	if err := wstore.DBInsert(ctx, tab); err != nil {
+		t.Fatal(err)
+	}
+	command, release := held(t)
+	owned := startJob(t, ctx, &waveobj.Job{Command: command, TabId: tab.OID, Owned: true}, nil)
+	plain := startJob(t, ctx, &waveobj.Job{Command: command, TabId: tab.OID}, nil)
+
+	var got []jobobject.Owner
+	for _, j := range jobobject.LiveJobs() {
+		got = append(got, j.Owner)
+	}
+	want := []jobobject.Owner{{Kind: jobobject.OwnerKind_Block, Id: workerBlock, Job: owned.OID}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("registered owners %+v, want only the owned job's %+v", got, want)
+	}
+	releaseJob(t, release)
+	for _, j := range []*waveobj.Job{owned, plain} {
+		waitEnded(t, j.OID)
 	}
 }

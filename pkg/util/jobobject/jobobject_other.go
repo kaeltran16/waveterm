@@ -30,6 +30,10 @@ func LowerPriority(blockId string) error {
 	return nil
 }
 
+func LowerJobPriority(job uintptr) error {
+	return nil
+}
+
 func LiveUsage() []JobUsage {
 	return nil
 }

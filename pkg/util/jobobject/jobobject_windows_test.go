@@ -621,6 +621,57 @@ func TestKillSuspendedTree(t *testing.T) {
 	}
 }
 
+// a pause of a worker reaches the commands its owned jobs run outside its job; a kill through the worker's owner
+// stays inside its own job
+func TestWorkerOwnerReachesItsOwnedJobs(t *testing.T) {
+	worker := Owner{Kind: OwnerKind_Block, Id: "test-owned-reach"}
+	attachRegistered(t, startSleeper(t), worker)
+	jobCmd := startSleeper(t)
+	attachRegistered(t, jobCmd, Owner{Kind: worker.Kind, Id: worker.Id, Job: "job-1"})
+
+	for range 2 {
+		// a second round suspends both again only if Resume released the owned job's handle too
+		if n, err := Suspend(worker); err != nil || n != 2 {
+			t.Fatalf("Suspend(worker) = %d, %v; want 2 (its own job and its owned job), nil", n, err)
+		}
+		if err := Resume(worker); err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+	}
+	if err := TerminateMember(worker, jobCmd.Process.Pid); !errors.Is(err, ErrNotMember) {
+		t.Fatalf("TerminateMember(worker, owned job's pid) = %v, want ErrNotMember", err)
+	}
+}
+
+// a check a worker runs as an owned job keeps the priority it would have had inside the worker's job
+func TestOwnedJobFollowsItsWorkersPriority(t *testing.T) {
+	own := priorityClass(t, os.Getpid())
+	cases := []struct {
+		name  string
+		lower bool
+		want  uint32
+	}{
+		{"lowered worker", true, windows.BELOW_NORMAL_PRIORITY_CLASS},
+		{"worker never lowered", false, own},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			worker := Owner{Kind: OwnerKind_Block, Id: "test-owned-priority-" + c.name}
+			attachRegistered(t, startSleeper(t), worker)
+			if c.lower {
+				if err := LowerPriority(worker.Id); err != nil {
+					t.Fatalf("LowerPriority: %v", err)
+				}
+			}
+			jobCmd := startSleeper(t)
+			attachRegistered(t, jobCmd, Owner{Kind: worker.Kind, Id: worker.Id, Job: "job-1"})
+			if got := priorityClass(t, jobCmd.Process.Pid); got != c.want {
+				t.Fatalf("owned job's priority class = %#x, want %#x", got, c.want)
+			}
+		})
+	}
+}
+
 // the reason AttachForAccounting exists: a process the member starts after the attach, and that exits before anyone
 // reads the job, still has its CPU counted
 func TestAccountingJobCountsAnExitedLaterChild(t *testing.T) {

@@ -17,8 +17,8 @@ import (
 
 var refused = wshrpc.ResMonKillRtnData{Outcome: wshrpc.ResMonKill_Refused}
 
-// ownerJobs reads the live jobs of a block owner afresh. ok is false when there is none or its kind is
-// read-only (a run command or Arc itself is never killed through here).
+// ownerJobs reads the live jobs of a block owner afresh, its owned jobs included, with the block's own info. ok is
+// false when there is none or its kind is read-only (a run command or Arc itself is never killed through here).
 func ownerJobs(ctx context.Context, resolve Resolver, ownerId string) ([]jobobject.LiveJob, OwnerInfo, bool) {
 	var jobs []jobobject.LiveJob
 	for _, j := range jobobject.LiveJobs() {
@@ -29,7 +29,7 @@ func ownerJobs(ctx context.Context, resolve Resolver, ownerId string) ([]jobobje
 	if len(jobs) == 0 {
 		return nil, OwnerInfo{}, false
 	}
-	info := resolve(ctx, jobs[0].Owner)
+	info := resolve(ctx, jobs[0].Owner.Base())
 	return jobs, info, isKillable(info.Kind)
 }
 
@@ -39,7 +39,9 @@ type jobLayout struct {
 	core map[int]string
 }
 
+// readLayout reads j under the core rule of its block; a worker's owned job runs a command, never the agent.
 func readLayout(table map[int]proc, j jobobject.LiveJob, agent bool) jobLayout {
+	agent = agent && j.Owner.Job == ""
 	procs := map[int]proc{}
 	var members []int
 	for _, m := range j.Members {

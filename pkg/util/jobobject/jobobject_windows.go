@@ -181,10 +181,10 @@ func ntCall(proc *windows.LazyProc, h windows.Handle) error {
 	return nil
 }
 
-// Suspend suspends every member of each live job registered for o that this package has not already
-// suspended, keeping each one's handle open (it pins the pid, so Resume hits exactly these processes). It
-// returns how many it newly suspended; members that fail are skipped and their errors joined. ErrNotMember
-// when no job is registered for o.
+// Suspend suspends every member of each live job registered for o, a worker's owned jobs included, that this
+// package has not already suspended, keeping each one's handle open (it pins the pid, so Resume hits exactly these
+// processes). It returns how many it newly suspended; members that fail are skipped and their errors joined.
+// ErrNotMember when no job is registered for o.
 func Suspend(o Owner) (int, error) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
@@ -192,7 +192,7 @@ func Suspend(o Owner) (int, error) {
 	n := 0
 	var errs []error
 	for job, e := range registry.jobs {
-		if e.owner != o {
+		if !o.reaches(e.owner) {
 			continue
 		}
 		found = true
@@ -260,14 +260,14 @@ func suspendMember(job uintptr, pid int) (windows.Handle, error) {
 	return h, nil
 }
 
-// Resume resumes and closes every handle Suspend kept for o's jobs. A process that has since exited is not
-// an error.
+// Resume resumes and closes every handle Suspend kept for o's jobs, a worker's owned jobs included. A process that
+// has since exited is not an error.
 func Resume(o Owner) error {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 	var errs []error
 	for _, e := range registry.jobs {
-		if e.owner != o {
+		if !o.reaches(e.owner) {
 			continue
 		}
 		for pid, h := range e.suspended {
@@ -291,10 +291,18 @@ func releaseSuspended(pid int, h windows.Handle) error {
 
 // LowerPriority puts every process in the live job registered for block blockId at below-normal priority, so a
 // background worker's tree yields the CPU to the app. It ORs the limit into the job's current ones, keeping
-// KILL_ON_JOB_CLOSE. ErrNotMember when no live job is registered for the block.
+// KILL_ON_JOB_CLOSE, and marks the job lowered so the block's owned jobs registered later are lowered too. ErrNotMember
+// when no live job is registered for the block.
 func LowerPriority(blockId string) error {
 	o := Owner{Kind: OwnerKind_Block, Id: blockId}
-	found, err := anyOwnedJob(o, func(job uintptr) (bool, error) { return true, setBelowNormal(windows.Handle(job)) })
+	found, err := anyOwnedJob(o, func(job uintptr) (bool, error) {
+		if err := setBelowNormal(windows.Handle(job)); err != nil {
+			return false, err
+		}
+		// anyOwnedJob holds the registry lock
+		registry.jobs[job].lowered = true
+		return true, nil
+	})
 	if err != nil {
 		return fmt.Errorf("lowering priority of block %s: %w", blockId, err)
 	}

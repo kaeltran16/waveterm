@@ -933,3 +933,82 @@ func TestUnreadableCPUAdmits(t *testing.T) {
 	}
 	c.Release()
 }
+
+func ownedJob(worker jobobject.Owner, oid string) jobobject.Owner {
+	worker.Job = oid
+	return worker
+}
+
+// an owned job runs its worker's command outside the worker's job: its memory and CPU are the worker's
+func TestOwnedJobCountsInItsWorkersClaim(t *testing.T) {
+	_, m := newLoop(t, 8*gib)
+	m.readCPU(t, 8)
+	m.liveTree(t, "r1", "other", RoleWorker)
+	c, w := m.liveTree(t, "r1", "w", RoleWorker)
+	c.SetCacheExpiry(freshCache)
+	job := ownedJob(w, "job-1")
+	m.setLive(job)
+	tickN(m, 1)                  // the loop reads the worker's floor
+	m.addCPU(job, 7*time.Second) // 3.5 cores over the 2 s tick
+	m.mu.Lock()
+	m.rising[job] = true
+	m.mu.Unlock()
+	tickN(m, 1)
+	_, why := TryAdmitOrWhy(Request{Key: Key{Role: "Verify"}, Tag: Tag{"r1", "", "Verify", "", ""}})
+	if why == nil || why.Resource != ResourceCPU || why.FreeMillicores != 3500 {
+		t.Fatalf("shortfall %+v, want cpu with 8 - 1 for the other worker - 3.5 for w's job = 3500 millicores free", why)
+	}
+
+	m.free.Store(lowWater - mib)
+	tickN(m, 1)
+	if got := m.suspends(); !slices.Equal(got, []jobobject.Owner{w}) {
+		t.Fatalf("paused %v, want the worker %v, whose owned job spikes", got, w)
+	}
+}
+
+// an owned job's close is not its worker's: the worker stays claimed and paused, and the job's peak and CPU join
+// the worker's record at its own close; a job closing after its worker records nothing
+func TestOwnedJobCloseFoldsIntoItsWorkersRecord(t *testing.T) {
+	rec, m := newLoop(t, 8*gib)
+	m.liveTree(t, "r1", "other", RoleWorker)
+	k := Key{"c:\\proj", RoleWorker}
+	w := block("w")
+	restore := UncapForTest()
+	c := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "w", RoleWorker, "", ""}, Owner: w})
+	restore()
+	c.SetCacheExpiry(freshCache)
+	m.setLive(w)
+	m.mu.Lock()
+	m.rising[w] = true
+	m.mu.Unlock()
+	tickN(m, 1)
+	m.free.Store(gib)
+	tickN(m, 1)
+	if got := m.suspends(); !slices.Equal(got, []jobobject.Owner{w}) {
+		t.Fatalf("paused %v, want %v", got, w)
+	}
+
+	onJobClosed(ownedJob(w, "j1"), jobobject.JobStats{Peak: 2 * gib, CPU: 30 * time.Second, Wall: time.Minute})
+	onJobClosed(ownedJob(w, "j2"), jobobject.JobStats{Peak: 3 * gib, CPU: 30 * time.Second, Wall: time.Minute})
+	if got := LiveClaimsForTest(); got != 2 {
+		t.Fatalf("%d live claims after the owned jobs closed, want both workers'", got)
+	}
+	if got := rec.ofKind(EventResumed); len(got) != 0 {
+		t.Fatalf("resumed events after the owned jobs closed: %+v, want none", got)
+	}
+
+	onJobClosed(w, jobobject.JobStats{Peak: gib, CPU: 90 * time.Second, Wall: 2 * time.Minute})
+	flush()
+	if got := Estimate(k); got != 4*gib {
+		t.Fatalf("estimate %d, want the worker's 1 GiB peak + its largest job's 3 GiB", got)
+	}
+	if got := EstimateMillicores(k); got != 1250 {
+		t.Fatalf("estimate %d millicores, want (90+30+30) s over the worker's 120 s wall = 1250", got)
+	}
+
+	onJobClosed(ownedJob(w, "j3"), jobobject.JobStats{Peak: 9 * gib, CPU: time.Hour, Wall: time.Hour})
+	flush()
+	if got, gotMc := Estimate(k), EstimateMillicores(k); got != 4*gib || gotMc != 1250 {
+		t.Fatalf("after a job closed past its worker: estimate %d, %d millicores; want 4 GiB and 1250 unchanged", got, gotMc)
+	}
+}

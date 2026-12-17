@@ -33,6 +33,7 @@ const (
 	resMonRolePlanReviewer = "Plan reviewer"
 	resMonRoleVerifier     = "Verifier"
 	resMonRoleEndReviewer  = "End reviewer"
+	resMonRoleJob          = "Job"
 )
 
 func (ws *WshServer) ResMonSnapshotCommand(ctx context.Context, data wshrpc.CommandResMonSnapshotData) (*wshrpc.ResMonSnapshotData, error) {
@@ -64,8 +65,14 @@ func (ws *WshServer) ResMonKillShellTaskCommand(ctx context.Context, data wshrpc
 	return &rtn, nil
 }
 
-// resolveResMonOwner names a job's owner from the store; an owner it cannot resolve still gets a group.
+// resolveResMonOwner names a job's owner from the store; an owner it cannot resolve still gets a group. A worker's
+// owned job is labeled as its worker but is no agent, so only its root shell is core and its command can be killed.
 func resolveResMonOwner(ctx context.Context, o jobobject.Owner) resmon.OwnerInfo {
+	if o.Job != "" {
+		info := resolveResMonOwner(ctx, o.Base())
+		info.Agent, info.Role = false, resMonRoleJob
+		return info
+	}
 	if o.Kind == jobobject.OwnerKind_RunCmd {
 		run, err := wstore.DBGet[*waveobj.Run](ctx, o.Id)
 		if err != nil {

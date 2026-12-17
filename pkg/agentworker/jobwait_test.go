@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
@@ -19,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wps"
 )
 
 // runningJob stores a plain job the agent in tabId started that still runs.
@@ -162,6 +164,8 @@ func TestAgentWaitingOnItsJobIsCompactedNearItsCacheExpiry(t *testing.T) {
 		harness   string
 		tokens    int
 		jobEnded  bool
+		owned     bool
+		noPlain   bool
 		state     string
 		idleFor   time.Duration
 		compacted bool
@@ -169,6 +173,8 @@ func TestAgentWaitingOnItsJobIsCompactedNearItsCacheExpiry(t *testing.T) {
 		{name: "claude worker over 100k", tokens: 120_000, idleFor: workerWindow, compacted: true},
 		{name: "claude worker under 100k", tokens: 90_000, idleFor: workerWindow},
 		{name: "claude worker whose job ended", tokens: 120_000, jobEnded: true, idleFor: workerWindow},
+		{name: "claude worker with only an owned job", tokens: 120_000, owned: true, noPlain: true, idleFor: workerWindow},
+		{name: "claude worker with a plain and an owned job", tokens: 120_000, owned: true, idleFor: workerWindow},
 		{name: "pi worker", harness: "pi", tokens: 120_000, idleFor: workerWindow},
 		{name: "working worker", tokens: 120_000, state: baseds.AgentState_Working, idleFor: workerWindow},
 		{name: "worker idle before its window", tokens: 120_000, idleFor: workerWindow - time.Minute},
@@ -201,9 +207,14 @@ func TestAgentWaitingOnItsJobIsCompactedNearItsCacheExpiry(t *testing.T) {
 				waveobj.MetaKey_CmdEnv:     map[string]any{consult.PromptCacheTTLEnv: ttl},
 			})
 			f.running[blockId] = true
-			job := runningJob(t, tabId)
-			if tc.jobEnded {
-				endJob(t, job.OID)
+			if !tc.noPlain {
+				job := runningJob(t, tabId)
+				if tc.jobEnded {
+					endJob(t, job.OID)
+				}
+			}
+			if tc.owned {
+				backgroundJob(t, f, tabId, "building")
 			}
 			reportContext(blockId, tc.tokens)
 			state, hook := baseds.AgentState_Idle, baseds.AgentHook_Stop
@@ -298,5 +309,162 @@ func TestAgentIsCompactedAgainOnlyAfterItsNextPrompt(t *testing.T) {
 	sweepIdle(context.Background())
 	if len(*sent) != 2 {
 		t.Errorf("compactions %+v, want a second after its next prompt's idle", *sent)
+	}
+}
+
+// backgroundJob stores a running owned job of tabId that its worker no longer waits on, started at the fake now.
+func backgroundJob(t *testing.T, f *lifeFakes, tabId, lastLine string) *waveobj.Job {
+	t.Helper()
+	job := &waveobj.Job{Command: "go test ./...", TabId: tabId, Owned: true, StartedTs: f.now.UnixMilli(), LastLine: lastLine}
+	if err := jobs.Insert(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { jobs.Delete(context.Background(), job.OID) })
+	return job
+}
+
+func TestProgressLineGoesOncePerIdleStretchJustBeforeTheCacheExpires(t *testing.T) {
+	lead := orchestrate.WorkerCacheTTL - time.Minute
+	for _, tc := range []struct {
+		name    string
+		idleFor time.Duration
+		want    int
+	}{
+		{"idle under the lead", lead - time.Second, 0},
+		{"idle at the lead", lead, 1},
+		{"idle just under the cache's life", orchestrate.WorkerCacheTTL - time.Second, 1},
+		{"idle for the cache's life", orchestrate.WorkerCacheTTL, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeLife(t)
+			parentTab, _ := f.agent(t, "", false)
+			tabId, blockId := f.agent(t, parentTab, false)
+			job := backgroundJob(t, f, tabId, "ok  pkg/foo 3.2s")
+			f.reportAt(t, blockId, baseds.AgentState_Idle, baseds.AgentHook_Stop, f.now.Add(-tc.idleFor))
+
+			sweepProgress(context.Background())
+			sweepProgress(context.Background())
+
+			got := f.deliveredTo(blockId)
+			if len(got) != tc.want {
+				t.Fatalf("lines %q, want %d", got, tc.want)
+			}
+			if tc.want == 1 && (!strings.Contains(got[0], job.OID[:8]) || !strings.Contains(got[0], job.LastLine)) {
+				t.Errorf("line %q, want it to name job %s and its newest output %q", got[0], job.OID[:8], job.LastLine)
+			}
+		})
+	}
+}
+
+func TestNoProgressLineForAnAgentNotWaitingOnItsBackgroundJob(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		attached  bool
+		plain     bool
+		ended     bool
+		working   bool
+		asking    bool
+		longCache bool
+	}{
+		{name: "an attached owned job", attached: true},
+		{name: "a plain job", plain: true},
+		{name: "an ended agent", ended: true},
+		{name: "a working agent", working: true},
+		{name: "a prompt open", asking: true},
+		{name: "a block on the long cache", longCache: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeLife(t)
+			parentTab, _ := f.agent(t, "", false)
+			ttl := consult.ShortSessionCacheTTL
+			if tc.longCache {
+				ttl = consult.LongSessionCacheTTL
+			}
+			tabId, blockId := seedWorker(t, waveobj.MetaMapType{MetaParentTab: parentTab, metaTabHarness: "claude"}, waveobj.MetaMapType{
+				waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd,
+				waveobj.MetaKey_CmdEnv:     map[string]any{consult.PromptCacheTTLEnv: ttl},
+			})
+			f.running[blockId] = true
+			switch {
+			case tc.plain:
+				runningJob(t, tabId)
+			case tc.attached:
+				attachedJob(t, tabId, false)
+			default:
+				backgroundJob(t, f, tabId, "building")
+			}
+			if tc.asking {
+				oref := waveobj.MakeORef(waveobj.OType_Block, blockId).String()
+				agentask.GlobalRegistry.Set(oref, agentask.PendingAsk{})
+				t.Cleanup(func() { agentask.GlobalRegistry.Drop(oref) })
+			}
+			ev := blockcontroller.AgentStatusEvent(blockId, baseds.AgentState_Idle, "claude", f.now.Add(-(orchestrate.WorkerCacheTTL - time.Minute)).UnixMilli())
+			data := ev.Data.(baseds.AgentStatusData)
+			data.Hook = baseds.AgentHook_Stop
+			if tc.working {
+				data.State, data.Hook = baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit
+			}
+			if tc.ended {
+				data.Hook, data.Ended = "SessionEnd", true
+			}
+			ev.Data = data
+			wps.Broker.Publish(ev)
+			// the status alone, for an attached job: NoteStatus would detach it at the turn's end
+			if !tc.attached {
+				NoteStatus(context.Background(), &data)
+			}
+
+			sweepProgress(context.Background())
+
+			if got := f.deliveredTo(blockId); len(got) != 0 {
+				t.Errorf("lines %q, want none", got)
+			}
+		})
+	}
+}
+
+func TestProgressLinesRunAboutFiftyMinutesFromEachJobsFirst(t *testing.T) {
+	const span = 50 * time.Minute
+	f := fakeLife(t)
+	parentTab, _ := f.agent(t, "", false)
+	tabId, blockId := f.agent(t, parentTab, false)
+	start := f.now
+	first := backgroundJob(t, f, tabId, "first's output")
+	var second *waveobj.Job
+	var firstAt, secondAt time.Time
+	for f.now.Sub(start) < 2*span+30*time.Minute {
+		if second == nil && f.now.Sub(start) >= 30*time.Minute {
+			second = backgroundJob(t, f, tabId, "second's output")
+		}
+		f.report(t, blockId, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+		f.now = f.now.Add(orchestrate.WorkerCacheTTL - time.Minute)
+		if firstAt.IsZero() {
+			firstAt = f.now
+		}
+		if second != nil && secondAt.IsZero() {
+			secondAt = f.now
+		}
+		f.delivered = nil
+
+		sweepProgress(context.Background())
+
+		wantFirst := f.now.Sub(firstAt) < span
+		wantSecond := second != nil && f.now.Sub(secondAt) < span
+		got := f.deliveredTo(blockId)
+		if !wantFirst && !wantSecond {
+			if len(got) != 0 {
+				t.Fatalf("at %v: lines %q after every job's span", f.now.Sub(start), got)
+			}
+		} else if len(got) != 1 ||
+			strings.Contains(got[0], first.OID[:8]) != wantFirst ||
+			(second != nil && strings.Contains(got[0], second.OID[:8]) != wantSecond) {
+			t.Fatalf("at %v: lines %q, want one naming the first job %v and the second %v", f.now.Sub(start), got, wantFirst, wantSecond)
+		}
+		// the line opens a turn the worker ends at once
+		f.now = f.now.Add(10 * time.Second)
+		f.report(t, blockId, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+	}
+	if secondAt.IsZero() || f.now.Sub(secondAt) < span {
+		t.Fatal("the loop ended before the second job's span did")
 	}
 }

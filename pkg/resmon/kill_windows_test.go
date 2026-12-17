@@ -374,3 +374,30 @@ func TestKillCoreIsProtectedAndKillChildrenSparesIt(t *testing.T) {
 	}
 	assertRunning(t, "core", tr.root, agent)
 }
+
+// a worker's owned job registers under the worker's block: kill-all of the worker reaches the job's command and
+// spares the worker's agent, whichever job the registry lists first
+func TestKillChildrenOfAWorkerWithAnOwnedJob(t *testing.T) {
+	worker := blockOwner(t)
+	wt := startTree(t, worker, "2,1", "cmd.exe", "/c")
+	agent := wt.kidsOf(wt.root)[0]
+	// a launcher-shaped job: read as an agent, its command would be core
+	jt := startTree(t, jobobject.Owner{Kind: worker.Kind, Id: worker.Id, Job: "job-1"}, "1", "cmd.exe", "/c")
+	resolve := func(ctx context.Context, o jobobject.Owner) OwnerInfo {
+		return OwnerInfo{Kind: wshrpc.ResMonOwner_RunWorker, Label: o.Id, Agent: o.Job == ""}
+	}
+
+	got := KillChildren(context.Background(), resolve, wshrpc.CommandResMonKillChildrenData{OwnerId: worker.Id})
+	if got.Outcome != wshrpc.ResMonKill_Killed {
+		t.Fatalf("result = %+v, want killed", got)
+	}
+	for _, tr := range []*testTree{wt, jt} {
+		for pid := range tr.ppid {
+			if pid != agent {
+				waitForExit(t, pid)
+			}
+		}
+	}
+	// the job's cmd /c root ends with its command, so only the worker's core is still running
+	assertRunning(t, "core", wt.root, agent)
+}

@@ -1116,8 +1116,9 @@ func TestAgentExitDetachesItsAttachedJobs(t *testing.T) {
 	}
 }
 
-// the idle sweep parks a worker as it does for a plain job: its owned job keeps running, and its end resumes it
-func TestIdleSweepParksAWorkerWithItsOwnedJobRunning(t *testing.T) {
+// the idle sweep keeps a worker while a progress line is still due to it, then parks it as it does for a plain job:
+// its owned job keeps running, and its end resumes it
+func TestIdleSweepParksAWorkerWithItsOwnedJobRunningOnceItsLinesEnd(t *testing.T) {
 	f := fakeLife(t)
 	isolateGate(t)
 	started := make(chan string, 1)
@@ -1142,10 +1143,28 @@ func TestIdleSweepParksAWorkerWithItsOwnedJobRunning(t *testing.T) {
 	f.report(t, blockId, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
 	f.report(t, blockId, baseds.AgentState_Idle, baseds.AgentHook_Stop)
 
-	f.now = f.now.Add(orchestrate.WorkerCacheTTL)
+	f.now = f.now.Add(orchestrate.WorkerCacheTTL - time.Minute)
+	sweepProgress(context.Background())
+	if len(f.deliveredTo(blockId)) != 1 {
+		t.Fatalf("lines %q, want the job's first progress line", f.deliveredTo(blockId))
+	}
+	// the worker never takes a turn on the line, so it idles past its cache with lines still due
+	f.now = f.now.Add(10 * time.Minute)
+	sweepIdle(context.Background())
+	if !armed(t, blockId) {
+		t.Fatal("the worker was parked while a progress line is still due to it")
+	}
+
+	f.now = f.now.Add(45 * time.Minute)
 	sweepIdle(context.Background())
 	if armed(t, blockId) {
-		t.Fatal("the parked worker still runs past its cache")
+		t.Fatal("the parked worker still runs past its lines' span")
+	}
+	if !blockMeta(t, blockId).GetBool(MetaNoticeOwed, false) {
+		t.Error("the parked worker's notice is no longer owed")
+	}
+	if job, err := jobs.Get(context.Background(), oid); err != nil || job.End != "" {
+		t.Fatalf("owned job %+v (%v), want it still running past the park", job, err)
 	}
 	release()
 

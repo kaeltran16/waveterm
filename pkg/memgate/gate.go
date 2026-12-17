@@ -146,6 +146,9 @@ func (c *Claim) countedMillicoresLocked(t time.Time) uint64 {
 type ownerKey struct {
 	key Key
 	n   int
+	// the largest peak and the summed CPU of the owner's owned jobs closed so far, folded into its next record
+	jobPeak uint64
+	jobCPU  time.Duration
 }
 
 // now is the clock; a var so tests can step it past the loop's limits.

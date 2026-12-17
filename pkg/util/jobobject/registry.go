@@ -21,6 +21,18 @@ type Owner struct {
 	Id   string // block id, or the run id that owns the dag
 	Cmd  string // run commands: "Setup" | "Verify" | "Check" | "Final"
 	Task string // run commands at a task's merge: the task id; else ""
+	Job  string // a worker's owned job: its oid; else ""
+}
+
+// Base is the owner without its job: the worker an owned job runs for, or o itself.
+func (o Owner) Base() Owner {
+	o.Job = ""
+	return o
+}
+
+// reaches is whether a pause of o covers a job registered for other: o's own jobs and, for a worker, its owned jobs.
+func (o Owner) reaches(other Owner) bool {
+	return other == o || other.Base() == o
 }
 
 type LiveJob struct {
@@ -68,6 +80,7 @@ type regEntry struct {
 	owner     Owner
 	rootPid   int
 	since     time.Time       // when Register recorded it: the start of its wall time
+	lowered   bool            // LowerPriority put the block's job below normal
 	suspended map[int]uintptr // pid -> the process handle Suspend keeps open until Resume or Close
 }
 
@@ -86,14 +99,29 @@ func SetCloseHook(fn CloseHook) {
 	registry.closeHook = fn
 }
 
-// Register records job (already attached to the process rootPid) as owned by o.
+// Register records job (already attached to the process rootPid) as owned by o. An owned job of a worker whose job
+// was lowered is lowered too, so a command keeps the priority it had inside the worker's job.
 func Register(job uintptr, rootPid int, o Owner) {
 	if job == 0 || !jobsSupported {
 		return
 	}
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
+	if o.Job != "" && loweredLocked(o.Base()) {
+		if err := LowerJobPriority(job); err != nil {
+			log.Printf("jobobject: lowering priority of job %s of block %s: %v", o.Job, o.Id, err)
+		}
+	}
 	registry.jobs[job] = &regEntry{owner: o, rootPid: rootPid, since: time.Now()}
+}
+
+func loweredLocked(o Owner) bool {
+	for _, e := range registry.jobs {
+		if e.owner == o && e.lowered {
+			return true
+		}
+	}
+	return false
 }
 
 // unregister removes job and returns its entry (nil when it was not registered) and the close hook.
@@ -121,7 +149,7 @@ func LiveJobs() []LiveJob {
 	return rtn
 }
 
-// anyOwnedJob reports whether match holds for some job registered for o, under the registry lock.
+// anyOwnedJob reports whether match holds for some job registered for exactly o, under the registry lock.
 func anyOwnedJob(o Owner, match func(job uintptr) (bool, error)) (bool, error) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
