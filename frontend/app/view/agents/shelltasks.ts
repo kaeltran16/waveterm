@@ -344,6 +344,18 @@ function addEvent(
     task.events.push({ ...(Number.isFinite(ts) ? { ts } : {}), lines: event.body.split(/\r?\n/) });
 }
 
+// `wsh job run`, the wsh bare, pathed or quoted, anywhere in the command
+const JOB_RUN_CALL = /(?:^|[\s;|&(/\\"'])wsh(?:\.exe)?["']?\s+job\s+run(?![\w-])/;
+
+/** Pure: the tasks an agent's tree rows show. A `wsh job run` task is left out while its agent has a running owned
+ *  job, whose row is already that command; with none, the command ran directly and the task is all that shows it. */
+export function shellTaskRowsShown(tasks: ShellTask[], jobs: readonly Job[], tabId: string): ShellTask[] {
+    if (!jobs.some((j) => j.owned && !j.end && j.tabid === tabId)) {
+        return tasks;
+    }
+    return tasks.filter((t) => !JOB_RUN_CALL.test(t.command ?? ""));
+}
+
 /** Pure: idle with a shell task running, or a background subagent still working. */
 export function isStandingBy(state: string, tasks: ShellTask[], subagents: SubagentVM[]): boolean {
     return state === "idle" && (tasks.length > 0 || subagents.some((s) => s.background && s.state === "working"));
