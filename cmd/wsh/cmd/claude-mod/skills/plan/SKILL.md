@@ -114,13 +114,20 @@ Before you hand the plan over, read the spec again beside it and fix what you fi
    lazily instead of when it happens, folded or dropped input, a check moved off the server. Each one found
    is built as the spec says, or asked.
 2. **Criteria:** every criterion is checkable by a test; "works correctly", "handles edge cases" and "TBD"
-   decide nothing. Every UI task names its scenario step.
+   decide nothing. Every UI task names its scenario step, one that shows the view or performs the
+   interaction: a step that only opens the surface or panel the view sits in does not count.
 3. **Interfaces:** a name or signature used in one task matches the task that defines it.
 4. **Shared state:** for each thing the work stores, offers or decides (a verdict, a pending change, a lock, a
    count), list every place that can hold or change it. Where there are two or more, the plan says which one
    owns it, or which wins when they disagree and what happens to the others, and an acceptance criterion
    covers the case.
-5. **Edges and files:** no two tasks that can run at once list the same file, and every edge between tasks
+5. **Lifecycle:** each state model or interface a task defines covers its whole lifecycle, not only the path
+   the spec walks: what it does when what it depends on is absent, closed, crashed, restarted, replaced,
+   re-ordered or owned elsewhere. Each case is decided in the task, not left to its worker.
+6. **Claims about code:** each thing the plan says existing code does (what a function calls, who calls it,
+   what a test asserts, how a binary is built) is checked in the tree, not recalled. Grep the callers of
+   everything a task changes or removes.
+7. **Edges and files:** no two tasks that can run at once list the same file, and every edge between tasks
    that share no file says what it uses.
-6. **Proportion:** a plan longer than the code it describes has written the code instead. Cut it back to
+8. **Proportion:** a plan longer than the code it describes has written the code instead. Cut it back to
    decisions.
