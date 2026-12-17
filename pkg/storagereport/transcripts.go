@@ -229,13 +229,9 @@ func (s *scanner) probeRunTranscripts(item wshrpc.StorageItem) (wshrpc.StorageIt
 	if len(folders) == 0 {
 		return item, ErrGone
 	}
-	var trees []string
-	for _, root := range orchestrate.WorktreeRoots() {
-		names, err := listDirs(root)
-		if err != nil {
-			return item, err
-		}
-		trees = append(trees, names...)
+	trees, err := treeNames()
+	if err != nil {
+		return item, err
 	}
 	runs, err := runsByPrefix(s.ctx)
 	if err != nil {
@@ -246,6 +242,51 @@ func (s *scanner) probeRunTranscripts(item wshrpc.StorageItem) (wshrpc.StorageIt
 		return fresh, skipped(notLeft)
 	}
 	return fresh, nil
+}
+
+// treeNames is every run tree folder's name under both worktree roots.
+func treeNames() ([]string, error) {
+	var trees []string
+	for _, root := range orchestrate.WorktreeRoots() {
+		names, err := listDirs(root)
+		if err != nil {
+			return nil, err
+		}
+		trees = append(trees, names...)
+	}
+	return trees, nil
+}
+
+// pruneRunTranscripts clears every run's left-over transcript folders as Clear would, and returns the ids of the
+// rows it cleared. A row that fails or is skipped is logged and left for the next pass.
+func pruneRunTranscripts(ctx context.Context) (map[string]bool, error) {
+	home, err := userHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("finding the home folder: %w", err)
+	}
+	trees, err := treeNames()
+	if err != nil {
+		return nil, err
+	}
+	rows, _, err := newScanner(ctx).runTranscriptItems(home, trees)
+	if err != nil {
+		return nil, err
+	}
+	cleared := map[string]bool{}
+	var freed int64
+	for _, row := range rows {
+		n, err := clearFn(ctx, row, false, "")
+		if err != nil {
+			log.Printf("storage prune %s: %v", row.Id, err)
+			continue
+		}
+		cleared[row.Id] = true
+		freed += n
+	}
+	if len(cleared) > 0 {
+		log.Printf("storage prune: cleared %d runs' transcripts, %d bytes", len(cleared), freed)
+	}
+	return cleared, nil
 }
 
 // removeRunTranscripts keeps the folders' usage, then deletes them; a failed keep deletes nothing.

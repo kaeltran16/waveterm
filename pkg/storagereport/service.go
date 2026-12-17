@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -138,6 +139,33 @@ func StartClear(ids []string) error {
 	}
 	startClearLocked(items, false, "")
 	return nil
+}
+
+// PruneRunTranscripts clears every run's transcript folders once they are left over (runTranscriptsMinAge after
+// the run finished) and drops the cleared rows from the report. A scan or clear in progress skips the pass.
+func PruneRunTranscripts(ctx context.Context) error {
+	state.mu.Lock()
+	ensureLoadedLocked()
+	if state.busy {
+		state.mu.Unlock()
+		return nil
+	}
+	state.busy = true
+	state.mu.Unlock()
+	var cleared map[string]bool
+	defer func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.busy = false
+		if len(cleared) == 0 {
+			return
+		}
+		state.report.Items = slices.DeleteFunc(state.report.Items, func(item wshrpc.StorageItem) bool { return cleared[item.Id] })
+		persistLocked()
+	}()
+	var err error
+	cleared, err = pruneRunTranscripts(ctx)
+	return err
 }
 
 // StartDelete deletes one Left over item Clear skips for its commits or uncommitted files, if its branch is

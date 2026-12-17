@@ -32,6 +32,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/remote/fileshare/wshfs"
 	"github.com/wavetermdev/waveterm/pkg/remotemode"
 	"github.com/wavetermdev/waveterm/pkg/service"
+	"github.com/wavetermdev/waveterm/pkg/storagereport"
 	"github.com/wavetermdev/waveterm/pkg/usagestats"
 	"github.com/wavetermdev/waveterm/pkg/util/envutil"
 	"github.com/wavetermdev/waveterm/pkg/util/shellutil"
@@ -68,7 +69,8 @@ const (
 
 // usageKeepLoop keeps every transcript's usage all-time, shortly after start and then daily, so a session counts
 // on Usage after its transcript is purged even when Usage is not opened before then. It waits a little so the
-// read of the sessions written since the last keep does not compete with startup.
+// read of the sessions written since the last keep does not compete with startup. Each pass then prunes the
+// transcript folders of runs left over in Storage, which keeps their usage before deleting them.
 func usageKeepLoop() {
 	defer func() {
 		panichandler.PanicHandler("usageKeepLoop", recover())
@@ -82,6 +84,9 @@ func usageKeepLoop() {
 	for {
 		if err := usagestats.KeepChanged(context.Background()); err != nil {
 			log.Printf("usage keep: %v", err)
+		}
+		if err := storagereport.PruneRunTranscripts(context.Background()); err != nil {
+			log.Printf("storage prune: %v", err)
 		}
 		time.Sleep(usageKeepInterval)
 	}

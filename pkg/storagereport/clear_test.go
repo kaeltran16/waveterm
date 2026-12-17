@@ -518,6 +518,31 @@ func TestClearRunTranscriptsKeepsTheirUsageFirst(t *testing.T) {
 	}
 }
 
+func TestPruneRunTranscriptsClearsOnlyLeftOverRuns(t *testing.T) {
+	env := useScanEnv(t)
+	useService(t)
+	row, _ := leftOverRunTranscripts(t, env)
+	seed(t, row)
+	recent := storeRun(t, &waveobj.Run{Status: "done", CompletedTs: time.Now().Add(-3 * day).UnixMilli()})
+	recentFolder := claudeRunFolder(env, env.root, recent.OID[:8])
+	writeFile(t, filepath.Join(recentFolder, uuid.NewString()+".jsonl"), "{}\n")
+
+	if err := PruneRunTranscripts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range row.Paths {
+		if exists(p) {
+			t.Errorf("%s is still on disk", p)
+		}
+	}
+	if !exists(recentFolder) {
+		t.Errorf("%s was deleted though its run finished 3 days ago", recentFolder)
+	}
+	if items := Snapshot().Items; len(items) != 0 {
+		t.Errorf("report rows %+v, want the cleared row dropped", items)
+	}
+}
+
 func TestClearRunTranscriptsDeletesNothingWhenKeepingFails(t *testing.T) {
 	env := useScanEnv(t)
 	row, _ := leftOverRunTranscripts(t, env)
