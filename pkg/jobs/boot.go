@@ -41,8 +41,9 @@ func StartAtBoot(ctx context.Context) {
 	}()
 }
 
-// cutOffAndRoute marks each job still recorded running as cut off by the restart, with its line, then routes every
-// line still owed, each once.
+// cutOffAndRoute marks each job still recorded running as cut off by the restart, with its line, turns every attached
+// or awaited job into a background one owing its line (no wait outlives the restart), then routes every line still
+// owed, each once.
 func cutOffAndRoute(ctx context.Context) {
 	all, err := All(ctx)
 	if err != nil {
@@ -51,12 +52,15 @@ func cutOffAndRoute(ctx context.Context) {
 	}
 	now := time.Now().UnixMilli()
 	for i, job := range all {
-		if job.End != "" {
+		if job.End != "" && job.LineState != LineAwaited {
 			continue
 		}
 		cut, err := Update(ctx, job.OID, func(j *waveobj.Job) error {
-			j.End, j.EndedTs = EndCutoff, now
-			j.Line = endLine(j, tail(j.OutputPath))
+			if j.End == "" {
+				j.End, j.EndedTs = EndCutoff, now
+				j.Line = endLine(j, tail(j.OutputPath))
+			}
+			j.Attached = false
 			j.LineState = LineOwed
 			return nil
 		})

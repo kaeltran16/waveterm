@@ -36,6 +36,10 @@ func TestCutOffAtBoot(t *testing.T) {
 		j.EndedTs = time.Now().UnixMilli()
 		j.LineState = LineDelivered
 	})
+	attached := seed(t, func(j *waveobj.Job) { j.Owned, j.Attached, j.TimeoutMs = true, true, 60000 })
+	awaited := seed(t, func(j *waveobj.Job) {
+		j.Owned, j.Attached, j.End, j.EndedTs, j.LineState = true, true, EndExited, time.Now().UnixMilli(), LineAwaited
+	})
 
 	cutOffAndRoute(ctx)
 
@@ -47,7 +51,13 @@ func TestCutOffAtBoot(t *testing.T) {
 	if got.End != EndCutoff || got.LineState != LineOwed || got.EndedTs == 0 || !regexp.MustCompile(head).MatchString(got.Line) {
 		t.Fatalf("got End %q LineState %q EndedTs %d Line %q", got.End, got.LineState, got.EndedTs, got.Line)
 	}
-	want := map[string]int{running.OID: 1, owed.OID: 1}
+	for _, j := range []*waveobj.Job{attached, awaited} {
+		got, _ := Get(ctx, j.OID)
+		if got.Attached || got.LineState != LineOwed || got.End == "" {
+			t.Fatalf("attached job %s at boot: Attached %v End %q LineState %q, want an ended background job owing its line", j.OID, got.Attached, got.End, got.LineState)
+		}
+	}
+	want := map[string]int{running.OID: 1, owed.OID: 1, attached.OID: 1, awaited.OID: 1}
 	counts := map[string]int{}
 	for _, oid := range routed {
 		counts[oid]++

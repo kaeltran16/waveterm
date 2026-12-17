@@ -6,6 +6,7 @@ package wshserver
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,12 @@ func TestJobStartRefuses(t *testing.T) {
 		{"a done initiative", with(func(d *wshrpc.CommandJobStartData) { d.EffortOID, d.Chunk = done.OID, "c1" }), "done"},
 		{"an initiative hosted elsewhere", with(func(d *wshrpc.CommandJobStartData) { d.EffortOID, d.Chunk = elsewhere.OID, "c1" }), "another machine"},
 		{"a chunk the initiative lacks", with(func(d *wshrpc.CommandJobStartData) { d.EffortOID, d.Chunk = plain.OID, "c9" }), "c9"},
+		{"attach without owned", with(func(d *wshrpc.CommandJobStartData) { d.Attach = true }), "owned"},
+		{"a timeout without owned", with(func(d *wshrpc.CommandJobStartData) { d.Attach, d.TimeoutMs = true, 1000 }), "owned"},
+		{"an env without owned", with(func(d *wshrpc.CommandJobStartData) { d.Env = map[string]string{"A": "1"} }), "owned"},
+		{"a timeout without attach", with(func(d *wshrpc.CommandJobStartData) { d.Owned, d.TimeoutMs = true, 1000 }), "timeout"},
+		{"a timeout below 0", with(func(d *wshrpc.CommandJobStartData) { d.Owned, d.Attach, d.TimeoutMs = true, true, -1 }), "timeout"},
+		{"an owned chunk job", with(func(d *wshrpc.CommandJobStartData) { d.Owned, d.EffortOID, d.Chunk = true, plain.OID, "c1" }), "--chunk"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,5 +172,86 @@ func TestJobStartTakesAChunkOfALiveInitiative(t *testing.T) {
 	job := waitJobEnded(t, rtn.JobId)
 	if job.EffortOID != e.OID || job.Chunk != "c2" {
 		t.Fatalf("recorded effort %q chunk %q", job.EffortOID, job.Chunk)
+	}
+}
+
+func TestJobStartRunsAnOwnedJobInTheGivenEnv(t *testing.T) {
+	useJobSigningKey(t)
+	prevA := jobs.ToAgent
+	jobs.ToAgent = nil
+	t.Cleanup(func() { jobs.ToAgent = prevA })
+	tabId, blockId := seedAgentBlock(t, nil)
+	t.Setenv("JOBS_TEST_SERVER_ONLY", "server")
+	probeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(probeDir, "arc-probe"), []byte("#!/bin/sh\necho probed\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"JOBS_TEST_FOO": "bar", "WAVETERM_BLOCKID": blockId}
+	for _, kv := range os.Environ() {
+		name, val, _ := strings.Cut(kv, "=")
+		switch {
+		case name == "JOBS_TEST_SERVER_ONLY":
+		case strings.EqualFold(name, "PATH"):
+			env[name] = probeDir + string(os.PathListSeparator) + val
+		default:
+			env[name] = val
+		}
+	}
+	command := `echo "foo=$JOBS_TEST_FOO server=${JOBS_TEST_SERVER_ONLY:-none} jwt=${WAVETERM_JWT:+set} tab=$WAVETERM_TABID block=${WAVETERM_BLOCKID:-none}"; arc-probe`
+	rtn, err := (&WshServer{}).JobStartCommand(context.Background(), wshrpc.CommandJobStartData{
+		BlockId: blockId, Cwd: t.TempDir(), Command: command, Owned: true, Attach: true, TimeoutMs: 60000, Env: env,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := waitJobEnded(t, rtn.JobId)
+	if !job.Owned || !job.Attached || job.TimeoutMs != 60000 {
+		t.Fatalf("recorded Owned %v Attached %v TimeoutMs %d", job.Owned, job.Attached, job.TimeoutMs)
+	}
+	out, err := os.ReadFile(rtn.OutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "foo=bar server=none jwt=set tab=" + tabId + " block=none\nprobed\n"
+	if string(out) != want {
+		t.Fatalf("output %q, want %q", out, want)
+	}
+}
+
+func TestJobWaitAnswersWithinTheCallLimit(t *testing.T) {
+	useJobSigningKey(t)
+	prevA := jobs.ToAgent
+	jobs.ToAgent = nil
+	t.Cleanup(func() { jobs.ToAgent = prevA })
+	_, blockId := seedAgentBlock(t, nil)
+	_, otherBlockId := seedAgentBlock(t, nil)
+	release := filepath.Join(t.TempDir(), "release")
+	command := `echo started; while [ ! -e '` + filepath.ToSlash(release) + `' ]; do sleep 0.1; done`
+	ws := &WshServer{}
+	rtn, err := ws.JobStartCommand(context.Background(), wshrpc.CommandJobStartData{
+		BlockId: blockId, Cwd: t.TempDir(), Command: command, Owned: true, Attach: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.WriteFile(release, nil, 0o644) })
+	deadline := time.Now().Add(20 * time.Second)
+	for b, _ := os.ReadFile(rtn.OutputPath); len(b) == 0; b, _ = os.ReadFile(rtn.OutputPath) {
+		if time.Now().After(deadline) {
+			t.Fatal("the job wrote no output")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	start := time.Now()
+	got, err := ws.JobWaitCommand(context.Background(), wshrpc.CommandJobWaitData{JobId: rtn.JobId, BlockId: blockId})
+	if took := time.Since(start); took > 3500*time.Millisecond {
+		t.Fatalf("the wait answered after %s, past the 3 s limit", took)
+	}
+	if err != nil || got.Job.End != "" || got.Tail != "started" {
+		t.Fatalf("got %+v, err %v; want the running job with its tail", got, err)
+	}
+	if _, err := ws.JobWaitCommand(context.Background(), wshrpc.CommandJobWaitData{JobId: rtn.JobId, BlockId: otherBlockId}); err == nil {
+		t.Fatal("a wait from another tab's block was not refused")
 	}
 }

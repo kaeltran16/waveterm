@@ -21,7 +21,10 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -981,5 +984,180 @@ func TestChildsStopLeavesAParentMidTurnRunning(t *testing.T) {
 				t.Error("the worker was stopped mid-turn")
 			}
 		})
+	}
+}
+
+// ownedJob starts a real owned job in tabId that runs until its release. At cleanup, which runs before the fakes the
+// test set up earlier are restored, it is released and its line left settled.
+func ownedJob(t *testing.T, tabId string, attached bool) (oid string, release func()) {
+	t.Helper()
+	gate := filepath.Join(t.TempDir(), "release")
+	command := `while [ ! -e '` + filepath.ToSlash(gate) + `' ]; do sleep 0.1; done`
+	job := &waveobj.Job{Command: command, Cwd: t.TempDir(), TabId: tabId, Owned: true, Attached: attached}
+	if err := jobs.Start(context.Background(), job, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	release = func() { os.WriteFile(gate, nil, 0o644) }
+	t.Cleanup(func() {
+		release()
+		settledJob(t, job.OID)
+	})
+	return job.OID, release
+}
+
+// settledJob waits until the job has ended and its line left owed, and returns it.
+func settledJob(t *testing.T, oid string) *waveobj.Job {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		job, err := jobs.Get(context.Background(), oid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job.LineState != "" && job.LineState != jobs.LineOwed {
+			return job
+		}
+	}
+	t.Fatalf("job %s did not end and settle its line", oid)
+	return nil
+}
+
+// attachedJob stores an attached owned job of tabId: still running, or ended with its end awaited.
+func attachedJob(t *testing.T, tabId string, awaited bool) *waveobj.Job {
+	t.Helper()
+	job := &waveobj.Job{Command: "go test ./...", TabId: tabId, Owned: true, Attached: true, StartedTs: time.Now().UnixMilli()}
+	if awaited {
+		job.End, job.EndedTs, job.LineState = jobs.EndExited, time.Now().UnixMilli(), jobs.LineAwaited
+		job.Line = "job " + uuid.NewString()[:8] + " exited 0 after 2m: go test ./...\nok"
+	}
+	if err := jobs.Insert(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { jobs.Delete(context.Background(), job.OID) })
+	return job
+}
+
+// a turn's end is the one moment the worker stops waiting on its attached jobs: each goes background, and one that
+// already ended routes its line, which takes lifeMu, so the detach runs outside it
+func TestTurnEndDetachesTheTabsAttachedJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		parented   bool
+		state      string
+		hook       string
+		ended      bool
+		wantDetach bool
+	}{
+		{"a worker's idle", true, baseds.AgentState_Idle, baseds.AgentHook_Stop, false, true},
+		{"a top-level agent's idle", false, baseds.AgentState_Idle, baseds.AgentHook_Stop, false, true},
+		{"an ended agent", true, baseds.AgentState_Idle, "SessionEnd", true, true},
+		{"a working report", true, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, false, false},
+		{"a session start's idle", true, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeLife(t)
+			parentTab := ""
+			if tc.parented {
+				parentTab, _ = f.agent(t, "", false)
+			}
+			tabId, blockId := f.agent(t, parentTab, false)
+			running, awaited := attachedJob(t, tabId, false), attachedJob(t, tabId, true)
+
+			ev := blockcontroller.AgentStatusEvent(blockId, tc.state, "claude", f.now.UnixMilli())
+			data := ev.Data.(baseds.AgentStatusData)
+			data.Hook, data.Ended = tc.hook, tc.ended
+			ev.Data = data
+			wps.Broker.Publish(ev)
+			NoteStatus(context.Background(), &data)
+
+			gotRunning, err := jobs.Get(context.Background(), running.OID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotRunning.Attached == tc.wantDetach {
+				t.Errorf("running job attached %v, want detached %v", gotRunning.Attached, tc.wantDetach)
+			}
+			if got := lineState(t, awaited.OID); (got != jobs.LineAwaited) != tc.wantDetach {
+				t.Errorf("ended job's line %q, want it routed %v", got, tc.wantDetach)
+			}
+		})
+	}
+}
+
+// an exit with no turn-end report still ends the wait: a crash, or a stop whose exit is absorbed
+func TestAgentExitDetachesItsAttachedJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stopped bool
+	}{
+		{"a crash", false},
+		{"a stop's absorbed exit", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeLife(t)
+			parentTab, _ := f.agent(t, "", false)
+			tabId, blockId := f.agent(t, parentTab, false)
+			oid, _ := ownedJob(t, tabId, true)
+			if tc.stopped {
+				if err := StopWorker(context.Background(), tabId); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.running[blockId] = false
+			onAgentExit(context.Background(), tabId, blockId)
+
+			if err := jobs.Kill(context.Background(), oid); err != nil {
+				t.Fatal(err)
+			}
+			got := settledJob(t, oid)
+			if got.End != jobs.EndKilled || got.LineState == jobs.LineAwaited {
+				t.Errorf("End %q line %q, want killed with its line routed", got.End, got.LineState)
+			}
+		})
+	}
+}
+
+// the idle sweep parks a worker as it does for a plain job: its owned job keeps running, and its end resumes it
+func TestIdleSweepParksAWorkerWithItsOwnedJobRunning(t *testing.T) {
+	f := fakeLife(t)
+	isolateGate(t)
+	started := make(chan string, 1)
+	t.Cleanup(SetStartForTest(func(_ context.Context, tabId, _ string) error {
+		started <- tabId
+		return nil
+	}))
+	parentTab, _ := f.agent(t, "", false)
+	tabId, blockId := seedWorker(t,
+		waveobj.MetaMapType{MetaParentTab: parentTab, metaTabHarness: "claude"},
+		waveobj.MetaMapType{
+			waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd,
+			waveobj.MetaKey_CmdCwd:     t.TempDir(),
+			waveobj.MetaKey_CmdArgs:    []string{"--session-id", "sess-1", "the task"},
+			MetaSessionId:              "sess-1",
+			"agent:baseargs":           []string{},
+			MetaNoticeOwed:             true,
+		})
+	f.running[blockId] = true
+	t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: blockId}) })
+	oid, release := ownedJob(t, tabId, true)
+	f.report(t, blockId, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+	f.report(t, blockId, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+
+	f.now = f.now.Add(orchestrate.WorkerCacheTTL)
+	sweepIdle(context.Background())
+	if armed(t, blockId) {
+		t.Fatal("the parked worker still runs past its cache")
+	}
+	release()
+
+	select {
+	case got := <-started:
+		if got != tabId {
+			t.Errorf("resumed tab %s, want the worker's %s", got, tabId)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the owned job's end did not resume its parked worker")
+	}
+	if got := settledJob(t, oid); got.End != jobs.EndExited {
+		t.Errorf("owned job ended %q, want it left to exit", got.End)
 	}
 }

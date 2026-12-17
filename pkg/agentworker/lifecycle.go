@@ -20,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -135,10 +136,19 @@ func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
 		opened, ended = turnEnded(blockId, data)
 	}
 	lifeMu.Unlock()
+	if endsTurn(data) {
+		jobs.Detach(ctx, tab.OID)
+	}
 	if ended {
 		tabId, transcript, harness := tab.OID, data.TranscriptPath, tab.Meta.GetString(metaTabHarness, data.Agent)
 		goSettle(func() { settleAfterAnswer(tabId, blockId, transcript, harness, opened) })
 	}
+}
+
+// endsTurn reports a status that ends any agent's turn, open or not: its attached jobs then go background, since a
+// worker that ends its turn has stopped waiting on them. The idle rule is turnEnded's.
+func endsTurn(data *baseds.AgentStatusData) bool {
+	return data.Ended || (data.State == baseds.AgentState_Idle && data.Hook != baseds.AgentHook_SessionStart)
 }
 
 // turnEnded reports whether the status ends the worker's open turn, and when that turn opened.
@@ -351,7 +361,8 @@ func StopWorker(ctx context.Context, tabId string) error {
 func stopLocked(ctx context.Context, tabId string, recheckParent bool) error {
 	_, blockId := loadTab(ctx, tabId)
 	running := blockId != "" && shellRunning(blockId)
-	if err := jarvis.StopRunWorker(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); err != nil {
+	// a disarm, not a stop: a parked worker's owned job runs on, and its line resumes the worker
+	if err := jarvis.DisarmRunWorker(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); err != nil {
 		return fmt.Errorf("stopping worker %s: %w", tabId, err)
 	}
 	if running {
@@ -409,8 +420,10 @@ func BackgroundEndedSilently(ctx context.Context, tabId string) {
 // onAgentExit disarms a worker whose process exited on its own, so a terminal remount never replays its first prompt;
 // one that owes its notice (a failed launch, a crash) tells its parent it exited, since no turn end will settle it.
 // The exit of a process a stop here ended is absorbed: that stop settled its parent, and a resume may have re-armed
-// the block since.
+// the block since. Any exit, absorbed or not, ends the process's waits on its attached jobs.
 func onAgentExit(ctx context.Context, tabId, blockId string) {
+	// outside lifeMu, which routing an awaited line takes
+	jobs.Detach(ctx, tabId)
 	lifeMu.Lock()
 	defer lifeMu.Unlock()
 	if absorbExit[blockId] {
@@ -419,7 +432,7 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 	}
 	// this process has exited, so a stop below has no exit left to absorb
 	defer delete(absorbExit, blockId)
-	markUserKilledLocked(ctx, blockId)
+	markUserKilledLocked(ctx, tabId, blockId)
 	// its tasks died with it
 	delete(standingBy, blockId)
 	delete(standByTold, blockId)

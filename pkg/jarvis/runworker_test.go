@@ -2,9 +2,14 @@ package jarvis
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -138,5 +143,77 @@ func TestStopRunWorkerDisarmsTheBlockForResync(t *testing.T) {
 	// the scrollback the evidence snapshot reads must survive the stop
 	if got.Meta.GetString(waveobj.MetaKey_Cmd, "") != "claude" {
 		t.Fatalf("stopping a worker must not erase the block's command, got %#v", got.Meta[waveobj.MetaKey_Cmd])
+	}
+}
+
+// heldJob starts a real job in tabId that runs until its release, and at cleanup releases it and waits for its end.
+func heldJob(t *testing.T, tabId string, owned bool) (oid string, release func()) {
+	t.Helper()
+	gate := filepath.Join(t.TempDir(), "release")
+	command := `while [ ! -e '` + filepath.ToSlash(gate) + `' ]; do sleep 0.1; done`
+	job := &waveobj.Job{Command: command, Cwd: t.TempDir(), TabId: tabId, Owned: owned, Attached: owned}
+	if err := jobs.Start(context.Background(), job, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	release = func() { os.WriteFile(gate, nil, 0o644) }
+	t.Cleanup(func() {
+		release()
+		jobEnd(t, job.OID)
+	})
+	return job.OID, release
+}
+
+// jobEnd waits for the job's end and returns it.
+func jobEnd(t *testing.T, oid string) string {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		job, err := jobs.Get(context.Background(), oid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job.LineState != "" {
+			return job.End
+		}
+	}
+	t.Fatalf("job %s did not end", oid)
+	return ""
+}
+
+// StopRunWorker abandons the worker for good, so its owned jobs stop with it; a disarm (a park, a settle) leaves them
+// running for their end line to resume it. A plain job outlives either.
+func TestStopRunWorkerStopsTheTabsOwnedJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		stop         func(context.Context, string) error
+		wantOwnedEnd string
+	}{
+		{"stop", StopRunWorker, jobs.EndStopped},
+		{"disarm", DisarmRunWorker, jobs.EndExited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tabId, blockId := uuid.NewString(), uuid.NewString()
+			if err := wstore.DBInsert(ctx, &waveobj.Tab{OID: tabId, BlockIds: []string{blockId}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := wstore.DBInsert(ctx, &waveobj.Block{OID: blockId, ParentORef: "tab:" + tabId}); err != nil {
+				t.Fatal(err)
+			}
+			owned, releaseOwned := heldJob(t, tabId, true)
+			plain, releasePlain := heldJob(t, tabId, false)
+
+			if err := tc.stop(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			releaseOwned()
+			releasePlain()
+
+			if got := jobEnd(t, owned); got != tc.wantOwnedEnd {
+				t.Errorf("owned job ended %q, want %q", got, tc.wantOwnedEnd)
+			}
+			if got := jobEnd(t, plain); got != jobs.EndExited {
+				t.Errorf("plain job ended %q, want it left to exit", got)
+			}
+		})
 	}
 }

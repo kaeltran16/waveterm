@@ -990,14 +990,17 @@ type Job struct {
 	Chunk       string      `json:"chunk,omitempty"`
 	Total       int         `json:"total,omitempty"`
 	Count       string      `json:"count,omitempty"`
+	Owned       bool        `json:"owned,omitempty"`     // a worker's own command, stopped with its worker
+	Attached    bool        `json:"attached,omitempty"`  // an owned job its worker waits on; its end goes to the wait
+	TimeoutMs   int64       `json:"timeoutms,omitempty"` // an attached start's limit, kept for the job's life
 	Done        int         `json:"done,omitempty"`
 	LastLine    string      `json:"lastline,omitempty"`
 	StartedTs   int64       `json:"startedts"`
 	EndedTs     int64       `json:"endedts,omitempty"`
-	End         string      `json:"end,omitempty"` // "" running | "exited" | "killed" | "cutoff"
+	End         string      `json:"end,omitempty"` // "" running | "exited" | "killed" | "cutoff" | "timeout" | "stopped"
 	ExitCode    int         `json:"exitcode,omitempty"`
 	Line        string      `json:"line,omitempty"`      // the line owed at its end, without any initiative prefix
-	LineState   string      `json:"linestate,omitempty"` // "" running | "owed" | "delivered" | "held" | "notified"
+	LineState   string      `json:"linestate,omitempty"` // "" running | "owed" | "awaited" | "delivered" | "held" | "notified"
 }
 
 func (*Job) GetOType() string { return OType_Job }

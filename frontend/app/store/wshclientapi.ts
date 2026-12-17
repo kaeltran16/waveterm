@@ -1020,6 +1020,12 @@ export class RpcApiType {
         return client.wshRpcCall("jobstart", data, opts);
     }
 
+    // command "jobwait" [call]
+    JobWaitCommand(client: WshClient, data: CommandJobWaitData, opts?: RpcOpts): Promise<CommandJobWaitRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "jobwait", data, opts);
+        return client.wshRpcCall("jobwait", data, opts);
+    }
+
     // command "judgelist" [call]
     JudgeListCommand(client: WshClient, data: CommandJudgeListData, opts?: RpcOpts): Promise<JudgeRecord[]> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "judgelist", data, opts);

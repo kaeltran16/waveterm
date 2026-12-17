@@ -18,6 +18,9 @@ type JobCommands interface {
 	JobKillCommand(ctx context.Context, data CommandJobKillData) error
 	// marks a held or notified line read, which takes its row away
 	JobDismissCommand(ctx context.Context, data CommandJobDismissData) error
+	// waits a few seconds on an owned job of the caller's tab: an ended attached job comes back with its end taken, a
+	// running one with its output's tail
+	JobWaitCommand(ctx context.Context, data CommandJobWaitData) (*CommandJobWaitRtnData, error)
 }
 
 type CommandJobStartData struct {
@@ -28,6 +31,11 @@ type CommandJobStartData struct {
 	Chunk     string `json:"chunk,omitempty"`
 	Total     int    `json:"total,omitempty"`
 	Count     string `json:"count,omitempty"` // each output line containing it adds one to the job's done count
+	// an owned job is the worker's own command: it stops with its worker
+	Owned     bool              `json:"owned,omitempty"`
+	Attach    bool              `json:"attach,omitempty"`    // owned: its worker waits on it with JobWaitCommand
+	TimeoutMs int64             `json:"timeoutms,omitempty"` // attached: killed past it
+	Env       map[string]string `json:"env,omitempty"`       // owned: the environment it runs in, in place of wavesrv's
 }
 
 type CommandJobStartRtnData struct {
@@ -41,4 +49,14 @@ type CommandJobKillData struct {
 
 type CommandJobDismissData struct {
 	JobId string `json:"jobid"`
+}
+
+type CommandJobWaitData struct {
+	JobId   string `json:"jobid"`
+	BlockId string `json:"blockid"` // the waiting agent's block
+}
+
+type CommandJobWaitRtnData struct {
+	Job  *waveobj.Job `json:"job"`
+	Tail string       `json:"tail,omitempty"` // a running job's newest output
 }

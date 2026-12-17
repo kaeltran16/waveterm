@@ -66,7 +66,9 @@ the job form for long commands. Why: that is where the misses are.
 A wait that ends early says the command is still running, shows its newest output, and names the one command that
 continues the wait. If the worker ends its turn without continuing the wait, the job becomes its background job from
 that moment and sends its one end line when it ends. A worker never hears the same ending twice: an attached job sends no end line; a background job
-sends its single end line, as jobs do today. Why: a worker must read a check's result exactly as it does now.
+sends its single end line, as jobs do today. The same holds when the worker's process exits mid-wait, and when the user
+interrupts the wait (Esc): the command is not stopped, and the job becomes the worker's background job at its turn end
+or exit. Why: a worker must read a check's result exactly as it does now.
 
 **Waiting on a background command.** A worker that has nothing left to do but wait for its swapped background job ends its
 turn as it does today, and the job's end line wakes it when the job ends. If the job is still running when the worker's

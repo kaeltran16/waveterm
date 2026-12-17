@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
 
@@ -37,7 +38,7 @@ func startJob(t *testing.T, ctx context.Context, job *waveobj.Job, env map[strin
 	if job.TabId == "" {
 		job.TabId = "tab-run"
 	}
-	if err := Start(ctx, job, env); err != nil {
+	if err := Start(ctx, job, nil, env); err != nil {
 		t.Fatal(err)
 	}
 	return job
@@ -142,32 +143,150 @@ func TestStartExitLine(t *testing.T) {
 	}
 }
 
-func TestKillEndsTheWholeTree(t *testing.T) {
-	routedToAgent(t)
-	dir := t.TempDir()
-	// the beat comes from a grandchild: a background loop under the job's shell
-	command := `(while true; do echo tick >> beat; sleep 0.1; done) & echo started; wait`
-	job := startJob(t, context.Background(), &waveobj.Job{Command: command, Cwd: dir}, nil)
-	beat := filepath.Join(dir, "beat")
-	waitFor(t, "the grandchild's first beat", func() bool { _, err := os.Stat(beat); return err == nil })
-	if err := Kill(context.Background(), job.OID); err != nil {
+// held is a command that prints started, then runs until release exists.
+func held(t *testing.T) (command, release string) {
+	t.Helper()
+	release = filepath.Join(t.TempDir(), "release")
+	return `echo started; while [ ! -e '` + filepath.ToSlash(release) + `' ]; do sleep 0.1; done; echo finished`, release
+}
+
+func releaseJob(t *testing.T, release string) {
+	t.Helper()
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := waitEnded(t, job.OID)
-	if got.End != EndKilled {
-		t.Fatalf("End %q, want %q", got.End, EndKilled)
+}
+
+func TestEndsTheWholeTree(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		job       waveobj.Job
+		end       func(oid string) error
+		wantEnd   string
+		wantWhat  string
+		wantState string
+	}{
+		{"killed from its row", waveobj.Job{}, func(oid string) error { return Kill(context.Background(), oid) }, EndKilled, "killed from its row", LineOwed},
+		{"an attached job past its timeout", waveobj.Job{Owned: true, Attached: true, TimeoutMs: 1500}, func(string) error { return nil }, EndTimeout, "timed out", LineAwaited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			routed := routedToAgent(t)
+			dir := t.TempDir()
+			// the beat comes from a grandchild: a background loop under the job's shell
+			job := tc.job
+			job.Command = `(while true; do echo tick >> beat; sleep 0.1; done) & echo started; wait`
+			job.Cwd = dir
+			startJob(t, context.Background(), &job, nil)
+			beat := filepath.Join(dir, "beat")
+			waitFor(t, "the grandchild's first beat", func() bool { _, err := os.Stat(beat); return err == nil })
+			if err := tc.end(job.OID); err != nil {
+				t.Fatal(err)
+			}
+			got := waitEnded(t, job.OID)
+			if got.End != tc.wantEnd || got.LineState != tc.wantState {
+				t.Fatalf("End %q LineState %q, want %q %q", got.End, got.LineState, tc.wantEnd, tc.wantState)
+			}
+			if wantRouted := map[bool]int32{true: 1, false: 0}[tc.wantState == LineOwed]; routed.Load() != wantRouted {
+				t.Fatalf("routed %d lines, want %d", routed.Load(), wantRouted)
+			}
+			want := regexp.MustCompile("^" + regexp.QuoteMeta("job "+job.OID[:8]+" "+tc.wantWhat+" after ") + `\d+s: `)
+			if !want.MatchString(got.Line) {
+				t.Fatalf("Line %q does not say %q", got.Line, tc.wantWhat)
+			}
+			before, _ := os.ReadFile(beat)
+			time.Sleep(500 * time.Millisecond)
+			after, _ := os.ReadFile(beat)
+			if len(after) != len(before) {
+				t.Fatalf("the grandchild still beats after the end (%d -> %d bytes)", len(before), len(after))
+			}
+			if err := Kill(context.Background(), job.OID); err == nil {
+				t.Fatal("killing an ended job should fail")
+			}
+		})
 	}
-	want := regexp.MustCompile("^" + regexp.QuoteMeta("job "+job.OID[:8]+" killed from its row after ") + `\d+s: `)
-	if !want.MatchString(got.Line) {
-		t.Fatalf("Line %q does not say it was killed from its row", got.Line)
+}
+
+func TestAttachedJobEndsAwaitingItsWait(t *testing.T) {
+	ctx := context.Background()
+	routed := routedToAgent(t)
+	job := startJob(t, ctx, &waveobj.Job{Command: `echo out; exit 3`, Owned: true, Attached: true}, nil)
+	if got := waitEnded(t, job.OID); got.LineState != LineAwaited || routed.Load() != 0 {
+		t.Fatalf("LineState %q routed %d, want awaited and nothing routed", got.LineState, routed.Load())
 	}
-	before, _ := os.ReadFile(beat)
-	time.Sleep(500 * time.Millisecond)
-	after, _ := os.ReadFile(beat)
-	if len(after) != len(before) {
-		t.Fatalf("the grandchild still beats after the kill (%d -> %d bytes)", len(before), len(after))
+	got, _, err := Wait(ctx, job.OID, job.TabId, time.Second)
+	if err != nil || got.End != EndExited || got.ExitCode != 3 || got.LineState != LineDelivered {
+		t.Fatalf("wait got %+v, err %v; want it exited 3 and delivered", got, err)
 	}
-	if err := Kill(context.Background(), job.OID); err == nil {
-		t.Fatal("killing an ended job should fail")
+	if _, _, err := Wait(ctx, job.OID, job.TabId, time.Second); err == nil {
+		t.Fatal("a second wait on a delivered job was not refused")
+	}
+	if routed.Load() != 0 {
+		t.Fatalf("routed %d lines", routed.Load())
+	}
+}
+
+func TestDetachedRunningJobRoutesItsEnd(t *testing.T) {
+	ctx := context.Background()
+	routed := routedToAgent(t)
+	command, release := held(t)
+	job := startJob(t, ctx, &waveobj.Job{Command: command, Owned: true, Attached: true, TabId: uuid.NewString()}, nil)
+	waitFor(t, "the job's first output", func() bool {
+		b, _ := os.ReadFile(job.OutputPath)
+		return len(b) > 0
+	})
+	const max = 300 * time.Millisecond
+	start := time.Now()
+	got, outTail, err := Wait(ctx, job.OID, job.TabId, max)
+	if took := time.Since(start); took > max+time.Second {
+		t.Fatalf("the wait took %s, past its %s", took, max)
+	}
+	if err != nil || got.End != "" || outTail != "started" {
+		t.Fatalf("wait got End %q tail %q err %v; want running with its tail", got.End, outTail, err)
+	}
+
+	Detach(ctx, job.TabId)
+	releaseJob(t, release)
+	if got := waitEnded(t, job.OID); got.LineState != LineOwed || routed.Load() != 1 {
+		t.Fatalf("LineState %q routed %d, want owed and routed once", got.LineState, routed.Load())
+	}
+	if _, _, err := Wait(ctx, job.OID, job.TabId, max); err == nil || !strings.Contains(err.Error(), "went background") {
+		t.Fatalf("err %v, want a refusal saying it went background", err)
+	}
+}
+
+func TestStopOwnedStopsOnlyTheTabsOwnedJobs(t *testing.T) {
+	ctx := context.Background()
+	routed := routedToAgent(t)
+	tab := uuid.NewString()
+	command, release := held(t)
+	stopped := startJob(t, ctx, &waveobj.Job{Command: command, TabId: tab, Owned: true, Attached: true}, nil)
+	detached := startJob(t, ctx, &waveobj.Job{Command: command, TabId: tab, Owned: true}, nil)
+	plain := startJob(t, ctx, &waveobj.Job{Command: command, TabId: tab}, nil)
+	other := startJob(t, ctx, &waveobj.Job{Command: command, TabId: uuid.NewString(), Owned: true}, nil)
+
+	StopOwned(ctx, tab)
+
+	for _, j := range []*waveobj.Job{stopped, detached} {
+		got := waitEnded(t, j.OID)
+		if got.End != EndStopped || got.LineState != LineDelivered {
+			t.Fatalf("End %q LineState %q, want stopped and delivered", got.End, got.LineState)
+		}
+		if w, _, err := Wait(ctx, j.OID, tab, time.Second); err != nil || w.End != EndStopped {
+			t.Fatalf("wait on a stopped job got %+v, err %v; want the stopped job", w, err)
+		}
+	}
+	if routed.Load() != 0 {
+		t.Fatalf("a stop routed %d lines", routed.Load())
+	}
+	for _, j := range []*waveobj.Job{plain, other} {
+		if got, _ := Get(ctx, j.OID); got.End != "" {
+			t.Fatalf("StopOwned ended job %s (End %q)", j.OID, got.End)
+		}
+	}
+	releaseJob(t, release)
+	for _, j := range []*waveobj.Job{plain, other} {
+		if got := waitEnded(t, j.OID); got.End != EndExited {
+			t.Fatalf("End %q, want exited", got.End)
+		}
 	}
 }
