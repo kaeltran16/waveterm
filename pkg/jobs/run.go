@@ -48,24 +48,26 @@ const (
 type runningJob struct {
 	mu     sync.Mutex
 	tree   *procTree
-	killed bool
+	killed string // the End of the first kill, "" for none
 	ended  bool
 }
 
-// kill ends the tree unless the job already ended, and reports whether it did.
-func (r *runningJob) kill() bool {
+// kill ends the tree unless the job already ended, records why as the job's End, and reports whether it did.
+func (r *runningJob) kill(end string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ended {
 		return false
 	}
-	r.killed = true
+	if r.killed == "" {
+		r.killed = end
+	}
 	r.tree.kill()
 	return true
 }
 
-// end releases the tree of a job whose shell exited, and reports whether a kill ended it.
-func (r *runningJob) end() bool {
+// end releases the tree of a job whose shell exited, and returns the End of the kill that ended it, "" for none.
+func (r *runningJob) end() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ended = true
@@ -79,9 +81,9 @@ var (
 )
 
 // Start runs job's command under bash in job.Cwd, its stdout and stderr merged into a file in the wave data dir, with
-// env set over wavesrv's own environment. It fills the job's OID, OutputPath and StartedTs, records it, and watches it
-// until it ends. The process is not bound to ctx: a job outlives the call that started it.
-func Start(ctx context.Context, job *waveobj.Job, env map[string]string) error {
+// env set over base (wavesrv's own environment when nil). It fills the job's OID, OutputPath and StartedTs, records
+// it, and watches it until it ends. The process is not bound to ctx: a job outlives the call that started it.
+func Start(ctx context.Context, job *waveobj.Job, base []string, env map[string]string) error {
 	if job.OID == "" {
 		job.OID = uuid.NewString()
 	}
@@ -100,7 +102,10 @@ func Start(ctx context.Context, job *waveobj.Job, env map[string]string) error {
 		return err
 	}
 	c.Dir = job.Cwd
-	c.Env = jobEnv(os.Environ(), env)
+	if base == nil {
+		base = os.Environ()
+	}
+	c.Env = jobEnv(base, env)
 	c.Stdout, c.Stderr = out, out
 	tree, err := startTree(c)
 	if err != nil {
@@ -108,18 +113,22 @@ func Start(ctx context.Context, job *waveobj.Job, env map[string]string) error {
 		return fmt.Errorf("starting the job: %w", err)
 	}
 	job.StartedTs = time.Now().UnixMilli()
+	// registered before it is recorded, so a stop that lists it always finds it
+	r := &runningJob{tree: tree}
+	runningMu.Lock()
+	running[job.OID] = r
+	runningMu.Unlock()
 	if err := Insert(ctx, job); err != nil {
 		// unrecorded, nothing could show or kill it
+		runningMu.Lock()
+		delete(running, job.OID)
+		runningMu.Unlock()
 		tree.kill()
 		c.Wait()
 		tree.close()
 		out.Close()
 		return fmt.Errorf("recording the job: %w", err)
 	}
-	r := &runningJob{tree: tree}
-	runningMu.Lock()
-	running[job.OID] = r
-	runningMu.Unlock()
 	go func() {
 		defer func() {
 			panichandler.PanicHandler("jobs:watch", recover())
@@ -140,10 +149,25 @@ func Kill(ctx context.Context, oid string) error {
 		}
 		return fmt.Errorf("job %s is not running", oid)
 	}
-	if !r.kill() {
+	if !r.kill(EndKilled) {
 		return fmt.Errorf("job %s has already ended", oid)
 	}
 	return nil
+}
+
+// StopOwned ends the whole tree of each owned job the worker in tabId runs. A stopped job's line is dropped: routing
+// it would resume the worker that was stopped.
+func StopOwned(ctx context.Context, tabId string) {
+	for _, job := range OwnedBy(ctx, tabId) {
+		runningMu.Lock()
+		r := running[job.OID]
+		runningMu.Unlock()
+		if r == nil {
+			log.Printf("jobs: stopping job %s of tab %s: no process here runs it", job.OID, tabId)
+			continue
+		}
+		r.kill(EndStopped)
+	}
 }
 
 // jobEnv is base with env set over it, without the starting agent's block id.
@@ -174,12 +198,21 @@ func watch(job *waveobj.Job, c *exec.Cmd, out *os.File, r *runningJob) {
 	p := &progress{count: job.Count}
 	ticker := time.NewTicker(progressEvery)
 	defer ticker.Stop()
+	var timeout <-chan time.Time
+	if job.TimeoutMs > 0 {
+		timer := time.NewTimer(time.Duration(job.TimeoutMs) * time.Millisecond)
+		defer timer.Stop()
+		timeout = timer.C
+	}
 	var waitErr error
 loop:
 	for {
 		select {
 		case waitErr = <-exited:
 			break loop
+		case <-timeout:
+			r.kill(EndTimeout)
+			timeout = nil
 		case <-ticker.C:
 			if p.readFrom(reader) {
 				saveProgress(ctx, job.OID, p)
@@ -197,22 +230,32 @@ loop:
 		reader.Close()
 	}
 	end, code := EndExited, exitCode(job.OID, waitErr)
-	if killed {
-		end = EndKilled
+	if killed != "" {
+		end = killed
 	}
 	endedTs := time.Now().UnixMilli()
 	ended, err := Update(ctx, job.OID, func(j *waveobj.Job) error {
 		j.Done, j.LastLine = p.done, p.last
 		j.End, j.ExitCode, j.EndedTs = end, code, endedTs
 		j.Line = endLine(j, tail(j.OutputPath))
-		j.LineState = LineOwed
+		// the stored record's Attached decides, so a detach racing this end routes the line exactly once
+		switch {
+		case end == EndStopped:
+			j.LineState = LineDelivered
+		case j.Attached:
+			j.LineState = LineAwaited
+		default:
+			j.LineState = LineOwed
+		}
 		return nil
 	})
 	if err != nil {
 		log.Printf("jobs: recording the end of job %s: %v", job.OID, err)
 		return
 	}
-	Ended(ctx, ended)
+	if ended.LineState == LineOwed {
+		Ended(ctx, ended)
+	}
 }
 
 func saveProgress(ctx context.Context, oid string, p *progress) {
@@ -356,6 +399,10 @@ func endLine(job *waveobj.Job, outTail string) string {
 		what = "killed from its row"
 	case EndCutoff:
 		what = "cut off by an Arc restart"
+	case EndTimeout:
+		what = "timed out"
+	case EndStopped:
+		what = "stopped with its worker"
 	default:
 		what = fmt.Sprintf("exited %d", job.ExitCode)
 	}

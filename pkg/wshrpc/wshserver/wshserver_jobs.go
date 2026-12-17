@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/conductor"
@@ -20,6 +21,9 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wshutil"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
+
+// jobWaitSlice is how long one JobWaitCommand blocks, under the 5 s wshrpc call limit.
+const jobWaitSlice = 3 * time.Second
 
 // JobStartCommand runs a command for the agent in data.BlockId, outside that agent's process tree.
 func (ws *WshServer) JobStartCommand(ctx context.Context, data wshrpc.CommandJobStartData) (*wshrpc.CommandJobStartRtnData, error) {
@@ -34,6 +38,15 @@ func (ws *WshServer) JobStartCommand(ctx context.Context, data wshrpc.CommandJob
 	}
 	if (data.EffortOID != "") != (data.Chunk != "") {
 		return nil, errors.New("--chunk takes an initiative and a chunk label")
+	}
+	if !data.Owned && (data.Attach || data.TimeoutMs != 0 || len(data.Env) > 0) {
+		return nil, errors.New("attach, a timeout and an env are for an owned job")
+	}
+	if data.TimeoutMs < 0 || (data.TimeoutMs > 0 && !data.Attach) {
+		return nil, errors.New("a timeout is for an attached job, and is not below 0")
+	}
+	if data.Owned && data.EffortOID != "" {
+		return nil, errors.New("--chunk is for a plain job: an owned job's end goes to its worker")
 	}
 	if data.EffortOID != "" {
 		if err := checkJobChunk(ctx, data.EffortOID, data.Chunk); err != nil {
@@ -61,8 +74,18 @@ func (ws *WshServer) JobStartCommand(ctx context.Context, data wshrpc.CommandJob
 		Chunk:       data.Chunk,
 		Total:       data.Total,
 		Count:       data.Count,
+		Owned:       data.Owned,
+		Attached:    data.Attach,
+		TimeoutMs:   data.TimeoutMs,
 	}
-	if err := jobs.Start(ctx, job, env); err != nil {
+	var base []string
+	if data.Owned && len(data.Env) > 0 {
+		base = make([]string, 0, len(data.Env))
+		for k, v := range data.Env {
+			base = append(base, k+"="+v)
+		}
+	}
+	if err := jobs.Start(ctx, job, base, env); err != nil {
 		return nil, err
 	}
 	return &wshrpc.CommandJobStartRtnData{JobId: job.OID, OutputPath: job.OutputPath}, nil
@@ -125,6 +148,22 @@ func (ws *WshServer) JobListCommand(ctx context.Context) ([]*waveobj.Job, error)
 
 func (ws *WshServer) JobKillCommand(ctx context.Context, data wshrpc.CommandJobKillData) error {
 	return jobs.Kill(ctx, data.JobId)
+}
+
+// JobWaitCommand waits up to jobWaitSlice on an owned job of the tab of data.BlockId.
+func (ws *WshServer) JobWaitCommand(ctx context.Context, data wshrpc.CommandJobWaitData) (*wshrpc.CommandJobWaitRtnData, error) {
+	if data.BlockId == "" {
+		return nil, errors.New("a job is waited on by the agent that started it, and this caller has no WAVETERM_BLOCKID")
+	}
+	tabId, err := wstore.DBFindTabForBlockId(ctx, data.BlockId)
+	if err != nil {
+		return nil, fmt.Errorf("finding the tab of block %s: %w", data.BlockId, err)
+	}
+	job, tail, err := jobs.Wait(ctx, data.JobId, tabId, jobWaitSlice)
+	if err != nil {
+		return nil, err
+	}
+	return &wshrpc.CommandJobWaitRtnData{Job: job, Tail: tail}, nil
 }
 
 func (ws *WshServer) JobDismissCommand(ctx context.Context, data wshrpc.CommandJobDismissData) error {

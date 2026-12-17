@@ -1953,12 +1953,28 @@ declare global {
         chunk?: string;
         total?: number;
         count?: string;
+        owned?: boolean;
+        attach?: boolean;
+        timeoutms?: number;
+        env?: {[key: string]: string};
     };
 
     // wshrpc.CommandJobStartRtnData
     type CommandJobStartRtnData = {
         jobid: string;
         outputpath: string;
+    };
+
+    // wshrpc.CommandJobWaitData
+    type CommandJobWaitData = {
+        jobid: string;
+        blockid: string;
+    };
+
+    // wshrpc.CommandJobWaitRtnData
+    type CommandJobWaitRtnData = {
+        job: Job;
+        tail?: string;
     };
 
     // wshrpc.CommandJudgeListData
@@ -3417,6 +3433,9 @@ declare global {
         chunk?: string;
         total?: number;
         count?: string;
+        owned?: boolean;
+        attached?: boolean;
+        timeoutms?: number;
         done?: number;
         lastline?: string;
         startedts: number;

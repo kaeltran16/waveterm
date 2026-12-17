@@ -7,10 +7,13 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -249,6 +252,7 @@ func TestEndedRouting(t *testing.T) {
 func TestRowsAndDismiss(t *testing.T) {
 	ctx := context.Background()
 	running := seed(t, nil)
+	ownedRunning := seed(t, func(j *waveobj.Job) { j.Owned = true; j.Attached = true })
 	held := seed(t, func(j *waveobj.Job) { j.End = EndExited; j.LineState = LineHeld })
 	notified := seed(t, func(j *waveobj.Job) { j.End = EndKilled; j.LineState = LineNotified })
 	owed := seed(t, func(j *waveobj.Job) { j.End = EndExited; j.LineState = LineOwed })
@@ -266,7 +270,7 @@ func TestRowsAndDismiss(t *testing.T) {
 		return out
 	}
 	got := oids()
-	for _, j := range []*waveobj.Job{running, held, notified} {
+	for _, j := range []*waveobj.Job{running, ownedRunning, held, notified} {
 		if !got[j.OID] {
 			t.Errorf("job %s (state %q) is not listed", j.OID, j.LineState)
 		}
@@ -303,15 +307,132 @@ func TestRowsAndDismiss(t *testing.T) {
 	}
 }
 
-func TestRunningStartedBy(t *testing.T) {
-	ctx := context.Background()
-	mine := seed(t, func(j *waveobj.Job) { j.TabId = "tab-solo" })
-	seed(t, func(j *waveobj.Job) { j.TabId = "tab-solo"; j.End = EndExited; j.LineState = LineDelivered })
-	seed(t, func(j *waveobj.Job) { j.TabId = "tab-solo"; j.EffortOID = "eff-1"; j.Chunk = "c1" })
-	seed(t, func(j *waveobj.Job) { j.TabId = "tab-other" })
+func oidSet(js []*waveobj.Job) map[string]bool {
+	out := map[string]bool{}
+	for _, j := range js {
+		out[j.OID] = true
+	}
+	return out
+}
 
-	got := RunningStartedBy(ctx, "tab-solo")
-	if len(got) != 1 || got[0].OID != mine.OID {
-		t.Fatalf("running plain jobs of tab-solo: %+v, want only %s", got, mine.OID)
+func TestRunningStartedByAndOwnedBy(t *testing.T) {
+	ctx := context.Background()
+	tab := uuid.NewString()
+	plain := seed(t, func(j *waveobj.Job) { j.TabId = tab })
+	owned := seed(t, func(j *waveobj.Job) { j.TabId = tab; j.Owned = true; j.Attached = true })
+	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.End = EndExited; j.LineState = LineDelivered })
+	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.Owned = true; j.End = EndExited; j.LineState = LineAwaited })
+	seed(t, func(j *waveobj.Job) { j.TabId = tab; j.EffortOID = "eff-1"; j.Chunk = "c1" })
+	seed(t, func(j *waveobj.Job) { j.TabId = "tab-other"; j.Owned = true })
+
+	if got, want := oidSet(RunningStartedBy(ctx, tab)), map[string]bool{plain.OID: true, owned.OID: true}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("running non-chunk jobs of the tab: %v, want %v", got, want)
+	}
+	if got, want := oidSet(OwnedBy(ctx, tab)), map[string]bool{owned.OID: true}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("running owned jobs of the tab: %v, want %v", got, want)
+	}
+}
+
+func TestWait(t *testing.T) {
+	ctx := context.Background()
+	routed := routedToAgent(t)
+	const tab = "tab-wait"
+	owned := func(f func(*waveobj.Job)) func(*waveobj.Job) {
+		return func(j *waveobj.Job) {
+			j.TabId, j.Owned = tab, true
+			f(j)
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		mutate    func(*waveobj.Job)
+		wantErr   string // "" when the job comes back
+		wantEnd   string
+		wantState string // the line state after the wait
+	}{
+		{"another tab's job", func(j *waveobj.Job) { j.TabId, j.Owned, j.Attached = "tab-other", true, true }, "tab", "", ""},
+		{"a plain job", func(j *waveobj.Job) { j.TabId = tab }, "wsh job start", "", ""},
+		{"a stopped job that had detached", owned(func(j *waveobj.Job) { j.End, j.LineState = EndStopped, LineDelivered }), "", EndStopped, LineDelivered},
+		{"an ended job that went background", owned(func(j *waveobj.Job) { j.End, j.LineState = EndExited, LineOwed }), "went background", "", LineOwed},
+		{"a running job that went background", owned(func(j *waveobj.Job) {}), "went background", "", ""},
+		{"an awaited job", owned(func(j *waveobj.Job) { j.Attached, j.End, j.ExitCode, j.LineState = true, EndExited, 3, LineAwaited }), "", EndExited, LineDelivered},
+		{"an attached job still running", owned(func(j *waveobj.Job) { j.Attached = true }), "", "", ""},
+		{"an attached job already delivered", owned(func(j *waveobj.Job) { j.Attached, j.End, j.LineState = true, EndExited, LineDelivered }), "delivered", "", LineDelivered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := seed(t, tc.mutate)
+			const max = 200 * time.Millisecond
+			start := time.Now()
+			got, _, err := Wait(ctx, job.OID, tab, max)
+			if took := time.Since(start); took > max+time.Second {
+				t.Fatalf("the wait took %s, past its %s", took, max)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err %v, want a refusal naming %q", err, tc.wantErr)
+				}
+			} else if err != nil || got.OID != job.OID || got.End != tc.wantEnd {
+				t.Fatalf("got %+v, err %v; want the job with End %q", got, err, tc.wantEnd)
+			}
+			if after, _ := Get(ctx, job.OID); after.LineState != tc.wantState {
+				t.Fatalf("line state %q, want %q", after.LineState, tc.wantState)
+			}
+		})
+	}
+	if routed.Load() != 0 {
+		t.Fatalf("a wait routed %d lines", routed.Load())
+	}
+}
+
+func TestDetach(t *testing.T) {
+	ctx := context.Background()
+	var routed []string
+	prevC, prevA := ToConductor, ToAgent
+	ToConductor = nil
+	ToAgent = func(_ context.Context, j *waveobj.Job) { routed = append(routed, j.OID) }
+	t.Cleanup(func() { ToConductor, ToAgent = prevC, prevA })
+	tab := uuid.NewString()
+	running := seed(t, func(j *waveobj.Job) { j.TabId, j.Owned, j.Attached = tab, true, true })
+	awaited := seed(t, func(j *waveobj.Job) {
+		j.TabId, j.Owned, j.Attached, j.End, j.LineState = tab, true, true, EndExited, LineAwaited
+	})
+	other := seed(t, func(j *waveobj.Job) { j.TabId, j.Owned, j.Attached = "tab-other", true, true })
+
+	Detach(ctx, tab)
+
+	if got, _ := Get(ctx, running.OID); got.Attached || got.End != "" || got.LineState != "" {
+		t.Fatalf("running job after detach: Attached %v End %q LineState %q", got.Attached, got.End, got.LineState)
+	}
+	if got, _ := Get(ctx, awaited.OID); got.Attached || got.LineState != LineOwed {
+		t.Fatalf("awaited job after detach: Attached %v LineState %q, want owed", got.Attached, got.LineState)
+	}
+	if !reflect.DeepEqual(routed, []string{awaited.OID}) {
+		t.Fatalf("routed %v, want only the awaited job", routed)
+	}
+	if got, _ := Get(ctx, other.OID); !got.Attached {
+		t.Fatal("detach reached another tab's job")
+	}
+}
+
+func TestWaitAndDetachDeliverOnce(t *testing.T) {
+	ctx := context.Background()
+	routed := routedToAgent(t)
+	for range 20 {
+		routed.Store(0)
+		tab := uuid.NewString()
+		job := seed(t, func(j *waveobj.Job) {
+			j.TabId, j.Owned, j.Attached, j.End, j.LineState = tab, true, true, EndExited, LineAwaited
+		})
+		var waited bool
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_, _, err := Wait(ctx, job.OID, tab, 100*time.Millisecond)
+			waited = err == nil
+		})
+		wg.Go(func() { Detach(ctx, tab) })
+		wg.Wait()
+		if waited == (routed.Load() == 1) || routed.Load() > 1 {
+			t.Fatalf("wait returned it %v, routed %d: want exactly one of the two", waited, routed.Load())
+		}
 	}
 }

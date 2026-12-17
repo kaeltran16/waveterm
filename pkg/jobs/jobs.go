@@ -1,12 +1,14 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package jobs is the store and the routing of the long commands an agent starts with `wsh job start`. Every
-// write to a job goes through it, so every change publishes the whole record as a job:update event.
+// Package jobs is the store and the routing of the long commands an agent starts with `wsh job start`, and of the
+// owned jobs a worker runs its own commands as. Every write to a job goes through it, so every change publishes the
+// whole record as a job:update event.
 //
 // It is the low layer: it imports neither pkg/agentworker nor pkg/conductor, which set ToAgent and ToConductor
 // in init. An ended job owes one line to one party; TakeLine is how a deliverer takes it, so two paths can never
-// both deliver it.
+// both deliver it. An attached job's end is awaited instead: its worker's Wait takes it, or a Detach turns it into an
+// owed line, whichever comes first.
 package jobs
 
 import (
@@ -15,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -24,15 +27,18 @@ import (
 
 // Job.End values; "" while the job runs.
 const (
-	EndExited = "exited"
-	EndKilled = "killed" // from its row
-	EndCutoff = "cutoff" // by an Arc restart
+	EndExited  = "exited"
+	EndKilled  = "killed"  // from its row
+	EndCutoff  = "cutoff"  // by an Arc restart
+	EndTimeout = "timeout" // an attached start's limit reached
+	EndStopped = "stopped" // with its worker
 )
 
 // Job.LineState values; "" while the job runs. A held or notified line stays unread on the job's row until the user
 // dismisses it or a deliverer takes it.
 const (
 	LineOwed      = "owed"
+	LineAwaited   = "awaited" // an attached job's end, kept for its worker's wait
 	LineDelivered = "delivered"
 	LineHeld      = "held"
 	LineNotified  = "notified"
@@ -50,6 +56,12 @@ var (
 
 // errUnchanged aborts an update that finds nothing to change, so it writes and publishes nothing.
 var errUnchanged = errors.New("jobs: unchanged")
+
+// ErrWentBackground refuses a wait on an owned job its worker detached from.
+var ErrWentBackground = errors.New("went background: its end line comes when it ends")
+
+// a wait rereads a running job this often
+const waitPoll = 100 * time.Millisecond
 
 func publish(job *waveobj.Job) {
 	rec := *job
@@ -145,7 +157,8 @@ func Rows(ctx context.Context) ([]*waveobj.Job, error) {
 	}), nil
 }
 
-// RunningStartedBy returns the plain jobs the agent in tabId started that are still running.
+// RunningStartedBy returns the jobs, owned ones included, that the agent in tabId started and that still run, but
+// chunk jobs.
 func RunningStartedBy(ctx context.Context, tabId string) []*waveobj.Job {
 	all, err := All(ctx)
 	if err != nil {
@@ -166,5 +179,102 @@ func Ended(ctx context.Context, job *waveobj.Job) {
 	}
 	if ToAgent != nil {
 		ToAgent(ctx, job)
+	}
+}
+
+// OwnedBy returns the owned jobs of the worker in tabId that still run.
+func OwnedBy(ctx context.Context, tabId string) []*waveobj.Job {
+	return slices.DeleteFunc(RunningStartedBy(ctx, tabId), func(j *waveobj.Job) bool { return !j.Owned })
+}
+
+// Wait waits up to max on an owned job of the worker in tabId. A job that ended attached comes back with its awaited
+// line taken, so its worker hears its end from this wait and from nothing else; a stopped one comes back as it is;
+// one still running comes back at max with its output's tail. A job that went background is refused with
+// ErrWentBackground, as is any job whose end this tab cannot take.
+func Wait(ctx context.Context, oid, tabId string, max time.Duration) (*waveobj.Job, string, error) {
+	deadline := time.Now().Add(max)
+	for {
+		job, err := Get(ctx, oid)
+		if err != nil {
+			return nil, "", fmt.Errorf("waiting on job %s: %w", oid, err)
+		}
+		switch {
+		case job.TabId != tabId:
+			return nil, "", fmt.Errorf("job %s belongs to another tab", oid)
+		case !job.Owned:
+			return nil, "", fmt.Errorf("job %s was started with wsh job start: its end line comes when it ends", oid)
+		case job.End == EndStopped:
+			return job, "", nil
+		case !job.Attached && job.LineState != LineAwaited:
+			return nil, "", fmt.Errorf("job %s %w", oid, ErrWentBackground)
+		case job.LineState == LineAwaited:
+			took, err := takeAwaited(ctx, oid)
+			if err != nil || took != nil {
+				return took, "", err
+			}
+			// a detach took it first; the next read refuses it as gone background
+			continue
+		case job.End != "":
+			return nil, "", fmt.Errorf("job %s's end was already delivered", oid)
+		}
+		if !time.Now().Before(deadline) {
+			return job, tail(job.OutputPath), nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		case <-time.After(min(waitPoll, time.Until(deadline))):
+		}
+	}
+}
+
+// takeAwaited moves an awaited line to delivered and returns the job, or nil when its line was no longer awaited.
+func takeAwaited(ctx context.Context, oid string) (*waveobj.Job, error) {
+	took := false
+	job, err := Update(ctx, oid, func(j *waveobj.Job) error {
+		if j.LineState != LineAwaited {
+			return errUnchanged
+		}
+		j.LineState = LineDelivered
+		took = true
+		return nil
+	})
+	if err != nil || !took {
+		return nil, err
+	}
+	return job, nil
+}
+
+// Detach turns each attached job of the worker in tabId into a background job: one still running routes its line
+// when it ends, and one whose end was awaited routes it now.
+func Detach(ctx context.Context, tabId string) {
+	all, err := All(ctx)
+	if err != nil {
+		log.Printf("jobs: listing the jobs tab %s attached: %v", tabId, err)
+		return
+	}
+	for _, job := range all {
+		if job.TabId != tabId || !job.Attached {
+			continue
+		}
+		owed := false
+		detached, err := Update(ctx, job.OID, func(j *waveobj.Job) error {
+			if !j.Attached || (j.End != "" && j.LineState != LineAwaited) {
+				return errUnchanged
+			}
+			j.Attached = false
+			if j.LineState == LineAwaited {
+				j.LineState = LineOwed
+				owed = true
+			}
+			return nil
+		})
+		if err != nil {
+			log.Printf("jobs: detaching job %s: %v", job.OID, err)
+			continue
+		}
+		if owed {
+			Ended(ctx, detached)
+		}
 	}
 }

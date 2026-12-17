@@ -1014,6 +1014,12 @@ func JobStartCommand(w *wshutil.WshRpc, data wshrpc.CommandJobStartData, opts *w
 	return resp, err
 }
 
+// command "jobwait", wshserver.JobWaitCommand
+func JobWaitCommand(w *wshutil.WshRpc, data wshrpc.CommandJobWaitData, opts *wshrpc.RpcOpts) (*wshrpc.CommandJobWaitRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandJobWaitRtnData](w, "jobwait", data, opts)
+	return resp, err
+}
+
 // command "judgelist", wshserver.JudgeListCommand
 func JudgeListCommand(w *wshutil.WshRpc, data wshrpc.CommandJudgeListData, opts *wshrpc.RpcOpts) ([]*wshrpc.JudgeRecord, error) {
 	resp, err := sendRpcRequestCallHelper[[]*wshrpc.JudgeRecord](w, "judgelist", data, opts)
