@@ -121,6 +121,26 @@ Vite serves the frontend on `localhost:5174` with hot reload. The native app sta
 
 Once open, register your repository and use **+ New agent** for an interactive session or **+ Run** in Jarvis for tracked work.
 
+### Exclude Arc's scratch folder from Defender and Search
+
+Arc keeps every disposable folder it makes (run trees, Final builds, the snapshot app, shared `node_modules`, worker worktrees, temp files) under one root, `%LOCALAPPDATA%\arc-work`. Real-time scanning and indexing of those trees slow builds and installs, so exclude the root once. The folder layout is in the [orchestrator guide](docs/orchestrator-guide.md#2-where-a-run-lands).
+
+**Defender**, in an admin PowerShell:
+
+```powershell
+Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\arc-work"
+```
+
+**Windows Search:** open Settings > Privacy & security > Searching Windows (`start ms-settings:cortana-windowssearch`). Under **Exclude folders from enhanced search**, click **Add an excluded folder**. `AppData` is hidden, so paste `%LOCALAPPDATA%\arc-work` into the picker's address bar and press Enter. This matters only in **Enhanced** mode; **Classic** mode indexes only libraries and the desktop, never AppData.
+
+**Legacy folders.** Before the root existed, Arc used `arc-wt`, `arc-final`, `arc-snap` and `arc-node-modules` directly under `%LOCALAPPDATA%`. Remove their exclusions once each folder is empty or gone (removing a path that was never excluded is a no-op):
+
+```powershell
+Remove-MpPreference -ExclusionPath "$env:LOCALAPPDATA\arc-snap","$env:LOCALAPPDATA\arc-node-modules","$env:LOCALAPPDATA\arc-final"
+```
+
+In Search, remove them from the same list (**...** > **Remove**). `arc-wt` empties as its runs finish or are cleared on the Storage surface: it holds unlanded work, so never delete it whole, and keep its exclusion until it is empty.
+
 ### Build an installer
 
 ```sh
